@@ -327,7 +327,9 @@ jobs:
       - name: The image has no setuid or setgid files
         run: python3 scripts/check_image_setuid.py cpp-starter:ci
       - name: Image size
-        run: docker save cpp-starter:ci | gzip | wc -c | awk '{printf "compressed image: %.1f MB\n", $1 / 1048576}'
+        run: |
+          bytes=$(docker save cpp-starter:ci | gzip | wc -c)
+          echo "compressed image: $((bytes / 1048576)) MB"
 
   protocol-doc-mirror:
     # docs/EXTERNAL-API-BOT-PROTOCOL.md is the CANONICAL copy; the private
