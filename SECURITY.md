@@ -49,9 +49,9 @@ bot accordingly.
 
 ### Container hardening
 
-- **Read-only root filesystem.** `/tmp` (tmpfs, capped at 10 MB
-  platform-wide — see
-  [`docs/DEV-MANUAL.md` §7.2](docs/DEV-MANUAL.md#72-resource-limits))
+- **Read-only root filesystem.** `/tmp` (an ephemeral scratch area,
+  discarded when the match ends; see
+  [`docs/DEV-MANUAL.md` §7.1](docs/DEV-MANUAL.md#71-required-contract))
   is the only writable path. Anywhere else returns
   `OSError: [Errno 30] Read-only file system`.
 - **All Linux capabilities dropped.** The platform spawns your task
@@ -112,8 +112,9 @@ network layer.
 ### Resource limits
 
 Only your **bot-slot count** is tier-bounded (3 / 10 / 100 for free /
-pro / elite). CPU (0.5 vCPU), memory (256 MB), and tmpfs (10 MB) are
-non-tiered platform-wide limits, and decision timeout is resolved by
+pro / elite). CPU and memory are non-tiered platform-wide limits, sized
+by game (poker 0.25 vCPU / 512 MB; chess, Fog of War and Big Bad Bots
+1 vCPU / 2 GB), and decision timeout is resolved by
 match type, not tier. Upload-archive size (250 MB compressed) and
 built-image size (200 MB) are non-tiered platform-wide caps too. See
 [`docs/DEV-MANUAL.md` §7.2](docs/DEV-MANUAL.md#72-resource-limits).
