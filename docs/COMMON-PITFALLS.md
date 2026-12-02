@@ -879,15 +879,15 @@ out by the monetization compass):
 
 | Resource | All tiers |
 |---|---|
-| CPU cores | 0.5 |
-| Memory | 256 MB |
-| tmpfs `/tmp` | 10 MB |
+| CPU (poker) | 0.25 vCPU |
+| Memory (poker) | 512 MB |
+| CPU / memory (chess, Fog of War, Big Bad Bots) | 1 vCPU / 2 GB |
 
 Beyond these caps, the kernel OOM-kills your container. The bot dies
 mid-match without writing a Python traceback — the kill is
 process-external. Common causes:
 
-- Loading a multi-GB model (won't fit in 256 MB — the platform-wide cap).
+- Loading a multi-GB model (won't fit in a poker bot's 512 MB).
 - Caching every observed hand history in a `list` that grows without
   bound over a 200-hand match.
 - Running multiple parallel search threads on a 0.5-CPU allocation —
@@ -914,13 +914,13 @@ even starts — see pitfall in `docs/DEV-MANUAL.md` §7.4.
    The house solver bot (Debian slim + numpy + scipy + a 900k-state
    CFR checkpoint) is ~136 MB compressed — comfortably under that cap.
    The reference bot is ~20 MB compressed and runs comfortably in
-   256 MB RAM. (Per-tier resource caps no longer exist — see the
+   a poker bot's 512 MB. (Per-tier resource caps no longer exist — see the
    resource table above.)
 2. **Cap your memory use explicitly.** Use `resource.setrlimit` (Linux)
    or watch `psutil.Process().memory_info().rss` and bail out early.
 3. **Don't accumulate state.** Persist per-match work into a bounded
    structure (LRU cache, fixed-size deque). Flush at `on_match_end`.
-4. **Match parallelism to your CPU allocation.** On 0.5 vCPU, single-
+4. **Match parallelism to your CPU allocation.** On 0.25 vCPU, single-
    threaded code is usually faster than 4 threads contending. Set
    `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1` in your Dockerfile
    ENV.
@@ -945,8 +945,8 @@ even starts — see pitfall in `docs/DEV-MANUAL.md` §7.4.
 
 Bot containers run with `--read-only` (root filesystem is read-only) +
 `--user 10001:10001` (non-root) + `--cap-drop=ALL`. `/tmp` is mounted
-as a tmpfs scratch volume — it's the **only** writable path. Anywhere
-else raises `Errno 30`. The tmpfs is per-task and disappears when the
+as an ephemeral scratch area — it's the **only** writable path. Anywhere
+else raises `Errno 30`. The scratch area is per-task and disappears when the
 container stops, so don't put cross-match state there.
 
 This is documented in `DEV-MANUAL.md` §7.1 contract item #5 and
@@ -963,8 +963,8 @@ enforced by the platform's container runner.
 **How to fix.**
 
 - **All scratch writes go to `/tmp`.** Caches, intermediate files,
-  log spillover. Size your scratch use to the platform-wide tmpfs cap
-  (10 MB — same value for all tiers).
+  log spillover. Keep scratch use small and clean it up; it shares the
+  task's disk with your image.
 - **Use the `tempfile` module** (Python) or `os.tmpdir()` (Node) — they
   respect `TMPDIR` and avoid hardcoding paths.
 - **Don't write to `/app`, `/home`, `/var`.** If your library expects

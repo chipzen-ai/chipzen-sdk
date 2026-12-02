@@ -916,16 +916,16 @@ Your image must:
    Check: `docker run --rm --user 0 --entrypoint find <image> / -xdev -perm /6000 -type f`
    must print nothing.
 5. **Treat `/tmp` as your only writable path.** The bot-match container
-   runtime runs with a read-only root filesystem. `/tmp` is mounted on a
-   small ephemeral tmpfs scratch volume — it's the only place your bot
+   runtime runs with a read-only root filesystem. `/tmp` is an ephemeral
+   scratch area on the bot's own task storage. It's the only place your bot
    can write. Anywhere else (`/app`, `/home`, `/var`) will raise
-   `OSError: [Errno 30] Read-only file system`. The tmpfs goes away when
-   the task stops, so don't put state there you need across matches.
+   `OSError: [Errno 30] Read-only file system`. The scratch area goes away
+   when the task stops, so don't put state there you need across matches.
 
 ### 7.2 Resource limits
 
 **Tier never changes what your bot gets inside a match.** CPU, memory,
-tmpfs, image size, upload size and the decision clock are identical on every
+scratch space, image size, upload size and the decision clock are identical on every
 tier: there is no pay-to-win on match performance. Tier only sets how many
 bots you can hold and how much volume you can run per day (bot slots and
 quotas, below).
@@ -939,14 +939,19 @@ gets the same two limits:
 - **Built image**: separately capped at **200 MB** (`bot_max_image_size_mb`),
   independent of the compressed-archive cap.
 
-Per-bot runtime resources are also **not tiered** — every bot gets the
-same CPU, memory, tmpfs, and decompressed-image ceiling regardless of tier:
+Per-bot runtime resources are also **not tiered**. Every hosted bot runs in
+its own container, sized by game, the same on every tier:
+
+| Game | CPU | Memory |
+|---|---|---|
+| Poker | 0.25 vCPU | 512 MB |
+| Chess, Fog of War, Big Bad Bots | 1 vCPU | 2 GB |
+
+The memory figure is a hard limit: past it the container is killed
+(exit 137) mid-match. `/tmp` is the only writable path (§7.1).
 
 | Resource | All tiers |
 |---|---|
-| CPU cores | 0.5 |
-| Memory | 256 MB |
-| tmpfs `/tmp` | 10 MB |
 | Decompressed image | 1500 MB |
 | Decision timeout (hosted bot) | 5000 ms (`bot_decision_timeout_ms`) |
 | Decision timeout (remote, token-initiated paths) | 30000 ms (`extapi_casual_decision_timeout_ms`) |
@@ -1001,7 +1006,7 @@ During beta everyone is on the free tier. Paid plans with higher limits are plan
 > path and a 500 MB direct-to-S3 path, and a per-tier CPU / memory / tmpfs /
 > decision-timeout table. Those were all unified: per-bot resources and the
 > upload/image caps are now single platform-wide values (**250 MB compressed
-> / 200 MB image**, 0.5 vCPU / 256 MB / 10 MB, 1500 MB decompressed) and
+> / 200 MB image**, the per-game CPU / memory above, 1500 MB decompressed) and
 > the decision clock resolves by hosting (§6.2). Tier now affects only the
 > bot-slot count and the daily volume quotas above (free tier: 3 bot slots),
 > never in-match resources.
