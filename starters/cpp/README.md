@@ -1,8 +1,9 @@
 # C++ starter
 
-A minimal Chipzen poker bot in C++20, ready to copy and modify. It plays the
-same tight-aggressive strategy as the other poker starters: raise strong
-hands preflop, check-call postflop.
+A minimal Chipzen poker bot in C++20, ready to copy and modify. It plays a
+simple tight-aggressive strategy: raise strong hands preflop, check-call
+postflop. (The Python, JavaScript and Rust starters are check/fold scaffolds
+with no strategy; this one ships a working baseline.)
 
 There is no C++ SDK, so this starter speaks the Chipzen **two-layer protocol**
 itself, in a few hundred commented lines:
