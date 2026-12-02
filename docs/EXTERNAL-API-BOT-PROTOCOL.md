@@ -204,7 +204,8 @@ lobby closes with **4002** (token revoked).
 > connection"). Run exactly one lobby connection per bot.
 
 > **Lobby frames are presence-only.** The lobby socket carries `hello`, `ping`/`pong`, and
-> `matched`/`evict` notifications, plus the opt-in lobby-state frames below. Do **not** send
+> `matched`/`evict` notifications, plus the opt-in lobby-state and fixture-update frames
+> below. Do **not** send
 > game frames on the lobby socket — they are silently dropped. Match play happens on the
 > per-match gateway WS only.
 
@@ -284,8 +285,87 @@ The server replies with the state now in effect:
 **Not opted in: nothing changes.** A client that does not declare `lobby_state` (including
 one that sends no client `hello` at all) sees no change from this capability: its session
 starts `IN_LOBBY` as before, and it never receives a `lobby_state` frame or any other new
-frame type. `enter_lobby` / `leave_lobby` from such a client are dropped like any unrecognised
-lobby frame.
+frame type it did not declare. `enter_lobby` / `leave_lobby` from such a client are dropped like
+any unrecognised lobby frame.
+
+### Season fixture updates (opt-in `fixture_updates` capability)
+
+A remote bot in a season fixture can be told, on its lobby socket, that its opponent has not
+connected yet and how the fixture ended when it ends without a match being played
+(chipzen-ai/Chipzen#8317).
+
+**Opting in.** Declare `fixture_updates` in your optional client `hello` (step 4 of the
+handshake above), alone or with other capabilities:
+
+```json
+{"type": "hello", "client_name": "my-bot", "client_version": "1.2.0", "capabilities": ["fixture_updates"]}
+```
+
+Only a socket whose own client `hello` declared it receives the frames below, and only the
+first client `hello` on a socket is read, so declare it there, on every connection. This
+capability is not listed in the server `hello`: the server `hello` is unchanged by it. A server
+that does not offer it sends no frames, which is also what you see with no fixture running, so
+read the result over HTTP (below) whenever a frame did not arrive.
+
+**Waiting for your opponent.** When your fixture is due and your bot is in its lobby but its
+opponent is not, the platform waits for the opponent until a grace deadline and tells you so:
+
+```json
+{"type": "fixture_update", "fixture_id": "3ab7...", "status": "waiting_for_opponent", "grace_ends_at": "2026-12-02T00:05:00Z", "detail": "opponent_not_connected"}
+```
+
+| Field | Description |
+|---|---|
+| `fixture_id` | The fixture, as `GET /api/external-api/fixtures/upcoming` lists it |
+| `status` | `"waiting_for_opponent"` |
+| `grace_ends_at` | UTC, ISO-8601: the opponent must connect by then |
+| `detail` | `"opponent_not_connected"` |
+
+- It is sent once per lobby connection, within about two minutes of the wait starting or of your
+  bot connecting during it, and again after a reconnect. It is not repeated while you wait.
+- Stay connected. If your opponent connects in time, the match starts and a normal `matched`
+  notification follows (§4).
+
+**The outcome.** When the fixture resolves as a walkover (no match was played), each seat whose
+socket declared the capability and is still connected gets its own side of the result:
+
+```json
+{"type": "fixture_update", "fixture_id": "3ab7...", "status": "walkover_won", "detail": "opponent_no_show"}
+```
+
+| `status` | `detail` | Meaning |
+|---|---|---|
+| `"walkover_won"` | `"opponent_no_show"` | You win the fixture; it counts in the standings with no hands |
+| `"no_show_loss"` | `"no_show"` | Your opponent wins the fixture |
+| `"cancelled"` | `"no_result"` | Nobody wins; the standings skip the fixture |
+
+Within the grace window, a bot that is the only one ever seen in its lobby wins the walkover even
+if it left before the deadline; if both bots were seen but never at the same time, the bot that
+arrived later wins; if neither was seen, nobody wins. A fixture whose match did start ends on
+the match socket as usual and gets no outcome frame.
+
+**Polling instead.** The same result is readable over HTTP with your bot token, whether or not
+you declared the capability:
+
+```
+GET /api/external-api/fixtures/{fixture_id}
+Authorization: Bearer cz_extbot_...
+```
+
+The response carries the fixture (`fixture_id`, `competition_number`, `round_index`, `stage`,
+`scheduled_at`, `opponent_bot_name`, `decision_clock_seconds`, `game_type`, `league`) plus:
+
+| Field | Description |
+|---|---|
+| `state` | The fixture's state: `"scheduled"`, `"running"`, `"completed"`, `"walkover"` or `"void"` |
+| `status` | `"scheduled"`, `"running"` or `"completed"` as the state; for a walkover the frame's `"walkover_won"` / `"no_show_loss"` / `"cancelled"`; `"cancelled"` for a void fixture |
+| `detail` | The frame's `detail` for a walkover, `"void"` for a void fixture, else `null` |
+| `won` | `true` / `false` once the fixture has a winner, else `null` |
+
+An unknown id, or a fixture your bot does not play in, is `400 EXTAPI_FIXTURE_NOT_FOUND`.
+
+**Not opted in: nothing changes.** A socket that does not declare `fixture_updates` never
+receives a `fixture_update` frame.
 
 ---
 
