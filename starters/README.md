@@ -70,6 +70,21 @@ cargo add chipzen-bot
 chipzen-sdk init my-bot   # scaffold a project that uses the SDK
 ```
 
+### C++
+
+[`cpp/`](cpp/): a C++20 starter with a CMake build. There is no C++ SDK, so it
+speaks the two-layer protocol itself, on two small dependencies: Boost.Beast
+(header-only WebSocket over TLS) and nlohmann/json (single header). It runs as
+an uploaded bot (multi-stage Dockerfile, ~31 MB compressed image) and as a
+remote bot over the External-API (`bot run-external`). See
+[`cpp/README.md`](cpp/README.md).
+
+```bash
+cd cpp
+cmake -S . -B build && cmake --build build
+./build/bot ws://localhost:8001/ws/match/{match_id}/bot
+```
+
 ## Environment Variables
 
 All the starters accept the same configuration via env vars (useful for
@@ -113,6 +128,11 @@ docker run --rm -e CHIPZEN_TOKEN=... my-bot ws://host.docker.internal:8001/ws/ma
 
 # Rust example
 cd ../packages/rust/starters/rust
+docker build -t my-bot .
+docker run --rm -e CHIPZEN_TOKEN=... my-bot ws://host.docker.internal:8001/ws/match/{match_id}/bot
+
+# C++ example
+cd cpp
 docker build -t my-bot .
 docker run --rm -e CHIPZEN_TOKEN=... my-bot ws://host.docker.internal:8001/ws/match/{match_id}/bot
 ```

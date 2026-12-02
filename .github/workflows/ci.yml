@@ -284,6 +284,51 @@ jobs:
       - name: Cargo clippy
         run: cargo clippy --all-targets -- -D warnings
 
+  cpp-starter:
+    # The C++ starter (issue #305) has no SDK package behind it: it speaks the
+    # wire protocol itself, so it cannot run an SDK's in-process conformance
+    # harness the way the other starters do. scripts/check_cpp_starter.py
+    # serves the same four scenarios (chipzen.conformance) from a local
+    # WebSocket server, plus a mock External-API lobby and match gateway, and
+    # plays them against both the native build and the built image. Nothing
+    # here reaches a Chipzen environment.
+    name: C++ starter (build + conformance)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the build dependencies (Boost headers, OpenSSL)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libboost-dev libssl-dev
+      - name: Build with warnings as errors, and run the unit test
+        working-directory: starters/cpp
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-Werror"
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+      - name: Install the Python SDK (the conformance scenarios come from it)
+        run: pip install -e packages/python
+      - name: Conformance, native build
+        run: python scripts/check_cpp_starter.py --binary starters/cpp/build/bot
+      - name: Build the starter image
+        run: docker build --platform linux/amd64 -t cpp-starter:ci starters/cpp
+      - name: Conformance, image (run with the poker limits, 0.25 vCPU / 512 MB)
+        run: python scripts/check_cpp_starter.py --image cpp-starter:ci
+      - name: The image runs as non-root and holds only the binary
+        run: |
+          set -euo pipefail
+          uid=$(docker run --rm --entrypoint id cpp-starter:ci -u)
+          if [ "$uid" = "0" ]; then echo "::error::the image runs as root"; exit 1; fi
+          files=$(docker run --rm --entrypoint ls cpp-starter:ci -A /bot)
+          if [ "$files" != "bot" ]; then echo "::error::/bot holds more than the binary: $files"; exit 1; fi
+      - name: The image has no setuid or setgid files
+        run: python3 scripts/check_image_setuid.py cpp-starter:ci
+      - name: Image size
+        run: docker save cpp-starter:ci | gzip | wc -c | awk '{printf "compressed image: %.1f MB\n", $1 / 1048576}'
+
   protocol-doc-mirror:
     # docs/EXTERNAL-API-BOT-PROTOCOL.md is the CANONICAL copy; the private
     # platform repo keeps a mirror of it. They had drifted in both directions

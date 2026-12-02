@@ -115,7 +115,9 @@ chipzen-sdk/
                    format. For day-to-day bot development use the
                    SDK-based starters under packages/<lang>/starters/
                    instead. (The Python entry here now just points at
-                   packages/python/starters/python/.)
+                   packages/python/starters/python/.) starters/cpp/ is
+                   the C++ poker starter: no C++ SDK exists, so it
+                   speaks the protocol itself, uploaded or remote.
   examples/        Worked examples. reference-bot/ is the smallest
                    possible Chipzen bot (~40 LOC) — read this first.
   docs/            QUICKSTART, BIGBADBOTS-QUICKSTART, DEV-MANUAL,
