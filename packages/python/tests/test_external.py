@@ -885,3 +885,64 @@ async def test_after_a_takeover_a_new_match_plays_and_the_old_one_is_not_retaken
     assert len(results) == 1
     assert results[0]["end"]["reason"] == "complete"
     assert len(_seat_replaced_lines(caplog)) == 1
+
+
+# ---------------------------------------------------------------------------
+# A lobby the server refuses before its hello (chipzen-ai/Chipzen#7405)
+# ---------------------------------------------------------------------------
+#
+# An invalid or revoked token is closed with 4001 right after ``authenticate``,
+# before the server's ``hello``. That is not a dropped session: the backoff must
+# keep growing and the budget must apply, or the process retries forever and
+# burns the per-IP connect budget its owner's other bots need.
+
+
+@pytest.mark.asyncio
+async def test_lobby_refused_before_hello_backs_off_and_gives_up(monkeypatch):
+    policy = RetryPolicy(max_reconnect_attempts=3, initial_backoff_ms=100, max_backoff_ms=10_000)
+    calls = _install_scripted_transport(
+        monkeypatch,
+        lobby_scripts=[[_CLOSE]] * 4,  # refused every time
+        gateway_scripts=[],
+    )
+    with pytest.raises(ConnectionRefusedError, match="revoked"):
+        await run_external_bot(
+            _CollectBot(), url=LOBBY_URL, token="cz_extbot_x", retry_policy=policy
+        )
+    assert len(calls["lobby"]) == 4  # first try + 3 retries, then stop
+    assert calls["sleeps"] == [policy.backoff_ms(n) / 1000.0 for n in (1, 2, 3)]
+    assert calls["sleeps"][0] < calls["sleeps"][1] < calls["sleeps"][2]
+
+
+@pytest.mark.asyncio
+async def test_lobby_refused_after_a_session_gives_up_quietly(monkeypatch):
+    # A process that had a session (its token was revoked later, for example by
+    # a newer process of the same bot) stops after the budget, without raising.
+    policy = RetryPolicy(max_reconnect_attempts=2, initial_backoff_ms=1, max_backoff_ms=1)
+    calls = _install_scripted_transport(
+        monkeypatch,
+        lobby_scripts=[[_server_hello_lobby(), _CLOSE]] + [[_CLOSE]] * 2,
+        gateway_scripts=[],
+    )
+    results = await run_external_bot(
+        _CollectBot(), url=LOBBY_URL, token="cz_extbot_x", retry_policy=policy
+    )
+    assert results == []
+    # The session drops (attempt 1), refused (attempt 2), refused (3 > 2: stop).
+    assert len(calls["lobby"]) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_then_a_session_resets_the_budget(monkeypatch):
+    # One refusal (a token race on deploy, say), then the lobby lets us in and a
+    # match arrives: the bot plays it as before.
+    calls = _install_scripted_transport(
+        monkeypatch,
+        lobby_scripts=[[_CLOSE], [_server_hello_lobby(), _matched()]],
+        gateway_scripts=[_full_match()],
+    )
+    results = await run_external_bot(
+        _CollectBot(), url=LOBBY_URL, token="cz_extbot_x", max_matches=1
+    )
+    assert len(calls["lobby"]) == 2
+    assert results[0]["end"]["reason"] == "complete"

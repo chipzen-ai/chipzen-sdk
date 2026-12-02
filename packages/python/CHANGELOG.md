@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **A lobby the server refuses is no longer retried forever**
+  ([#306](https://github.com/chipzen-ai/chipzen-sdk/issues/306)). When the
+  server closed the lobby before its `hello` (an invalid or revoked token),
+  `run_external_bot` reconnected about every 1.5s with no backoff and no end,
+  and on a shared IP that used up the platform's per-IP connect budget for the
+  owner's other bots. Such a close now counts as a failed connect: the backoff
+  grows, the retry budget applies, and a process that never got in raises
+  `ConnectionRefusedError`.
+
 ## [0.7.1] — 2026-11-22
 
 Patch release. No public API change; bots written for 0.7 keep working
