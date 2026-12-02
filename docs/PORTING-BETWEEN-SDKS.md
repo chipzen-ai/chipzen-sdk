@@ -6,6 +6,13 @@ returns the same five action kinds, and the same `GameState` fields drive
 your decisions. What differs is naming idiom — each SDK follows its host
 language's convention rather than mechanically copying another's.
 
+There is also a C++ poker starter, [`starters/cpp/`](../starters/cpp/). C++ has
+no SDK: the starter speaks the wire protocol itself, so none of the names
+below apply to it. Its `decide()` takes a `TurnState` built from the
+`turn_request` (Layer 2 field names, `snake_case`) and returns a `Decision`
+whose `action` is the wire string (`fold`, `check`, `call`, `raise`, with the
+raise-to `amount`).
+
 If you have a working bot in one language and want to port it to another,
 this page is the cheat-sheet. Logic translation is the easy part; the only
 mechanical work is renaming.

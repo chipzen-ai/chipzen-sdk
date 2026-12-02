@@ -1,0 +1,13 @@
+build/
+out/
+.git/
+.gitignore
+.env
+.env.*
+*.md
+README*
+LICENSE*
+*.log
+.DS_Store
+.vscode/
+.idea/

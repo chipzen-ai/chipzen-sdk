@@ -32,7 +32,14 @@ STRIP = "find / -xdev -perm /6000 -type f -exec chmod a-s {} +"
 # The Dockerfiles
 # ---------------------------------------------------------------------------
 
-STARTER_DOCKERFILES = sorted(REPO_ROOT.glob("packages/*/starters/**/Dockerfile"))
+# SDK starters live under packages/<lang>/starters/; starters for a language
+# with no SDK package (C++) live under the top-level starters/.
+STARTER_DOCKERFILES = sorted(
+    [
+        *REPO_ROOT.glob("packages/*/starters/**/Dockerfile"),
+        *REPO_ROOT.glob("starters/**/Dockerfile"),
+    ]
+)
 
 
 def _final_stage(text: str) -> list[str]:
@@ -45,9 +52,10 @@ def _final_stage(text: str) -> list[str]:
 
 
 def test_every_starter_dockerfile_is_found():
-    # Python (poker + 3 Big Bad Bots), JavaScript (poker + 1), Rust: a glob
-    # that matched nothing would pass every check below vacuously.
-    assert len(STARTER_DOCKERFILES) >= 7, STARTER_DOCKERFILES
+    # Python (poker + 3 Big Bad Bots), JavaScript (poker + 1), Rust, C++: a
+    # glob that matched nothing would pass every check below vacuously.
+    assert len(STARTER_DOCKERFILES) >= 8, STARTER_DOCKERFILES
+    assert REPO_ROOT / "starters/cpp/Dockerfile" in STARTER_DOCKERFILES
 
 
 @pytest.mark.parametrize(
