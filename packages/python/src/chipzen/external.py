@@ -407,6 +407,10 @@ async def _run_lobby_once(
     * ``"closed"``    — the lobby connection closed unexpectedly, or no frame
       arrived for ``silence_timeout`` seconds (a half-open socket, for example
       after the host slept). The caller may reconnect per the retry policy.
+    * ``"refused"``   — the server closed the socket before its ``hello``: it
+      refused this connection (an invalid or revoked token is closed with
+      4001 right after the ``authenticate`` frame). No session ran, so the
+      caller counts it as a failed attempt, not as a dropped session.
 
     Each ``matched`` is played in its own task, appended to ``match_tasks``
     (which the CALLER owns) so the lobby heartbeat is answered during matches
@@ -472,6 +476,7 @@ async def _run_lobby_once(
         await ws.send(json.dumps({"type": "authenticate", "token": token}))
         liveness = _LobbyLiveness(silence_timeout)
         hello_sent = False  # one client hello per lobby connection
+        established = False  # the server's hello arrived: auth passed
         while not stop.is_set():
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=_LOBBY_RECV_TIMEOUT_S)
@@ -490,6 +495,8 @@ async def _run_lobby_once(
                     return "closed"
                 continue
             except (websockets.ConnectionClosed, ConnectionError):
+                if not established:
+                    return "refused"
                 logger.info("lobby: connection closed")
                 return "closed"
 
@@ -499,6 +506,7 @@ async def _run_lobby_once(
             if mtype == "ping":
                 await ws.send(json.dumps({"type": "pong"}))
             elif mtype == "hello":
+                established = True
                 logger.info("lobby: connected (endpoint=%s)", msg.get("endpoint", "lobby"))
                 if not hello_sent:
                     # Optional and additive: a server that predates it drops
@@ -663,6 +671,10 @@ async def run_external_bot(
     Raises:
         ValueError: If no token can be resolved, or neither ``url`` nor a
             ``bot_id`` is available to build the lobby URL.
+        ConnectionRefusedError: If the lobby never let this process in: the
+            server closed every attempt before its ``hello`` (an invalid or
+            revoked token) until the retry budget ran out. A process that had
+            a session earlier gives up quietly instead and returns its results.
     """
     if config is None:
         config = load_chipzen_config()
@@ -734,7 +746,8 @@ async def run_external_bot(
                 replaced=replaced,
                 silence_timeout=lobby_silence_timeout,
             )
-            ever_connected = True
+            if status != "refused":
+                ever_connected = True
         except (OSError, websockets.WebSocketException) as exc:
             # connect() itself failed — count it as a reconnect attempt.
             consecutive_failures += 1
@@ -749,6 +762,41 @@ async def run_external_bot(
             logger.warning(
                 "lobby: connect failed (%s); retrying in %.1fs (attempt %d/%d)",
                 exc,
+                delay,
+                consecutive_failures,
+                policy.max_reconnect_attempts,
+            )
+            await asyncio.sleep(delay)
+            match_tasks[:] = [t for t in match_tasks if not t.done()]
+            continue
+
+        if status == "refused":
+            # The server closed the lobby before its hello (an invalid or
+            # revoked token). Count it like a failed connect: the backoff keeps
+            # growing and the budget applies. Resetting the counter here, as
+            # for a session that ran, retried a revoked token every ~1.5s
+            # forever, and that burned the per-IP connect budget the bot's
+            # other sockets need (chipzen-ai/Chipzen#7405).
+            consecutive_failures += 1
+            if consecutive_failures > policy.max_reconnect_attempts:
+                logger.error(
+                    "lobby: the server refused the connection %d times in a row "
+                    "(is the token valid and not revoked?); giving up",
+                    consecutive_failures,
+                )
+                if not ever_connected:
+                    giveup_exc = ConnectionRefusedError(
+                        "the lobby refused the connection before its hello "
+                        f"{consecutive_failures} times in a row: is the token "
+                        "valid and not revoked?"
+                    )
+                break
+            delay = policy.backoff_ms(consecutive_failures) / 1000.0
+            # The connect-failed template on purpose: the MCP bridge routes
+            # on it (``T_LOBBY_CONNECT_FAILED``), and this is a failed connect.
+            logger.warning(
+                "lobby: connect failed (%s); retrying in %.1fs (attempt %d/%d)",
+                "the server closed it before its hello: invalid or revoked token?",
                 delay,
                 consecutive_failures,
                 policy.max_reconnect_attempts,
