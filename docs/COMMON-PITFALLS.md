@@ -413,8 +413,17 @@ return {"action": "raise", "params": {"amount": target}}
 
 Always **clamp to `[min_raise, max_raise]`** as a safety net. Pot-sized
 raises in particular can over-shoot `max_raise` (your effective
-all-in) — when that happens, use `Action.all_in()`, not
-`raise_to(max_raise+1)`.
+all-in). When that happens, send `raise_to(max_raise)`, not
+`raise_to(max_raise+1)` and not `Action.all_in()`: poker tables do not
+offer `all_in`, so it ends up as a check or fold
+([#313](https://github.com/chipzen-ai/chipzen-sdk/issues/313)).
+
+**Short stacks.** `min_raise` is not capped by your stack. With less
+behind than a full raise you see `min_raise > max_raise` and `raise` still
+in `valid_actions`; the only legal raise is then the all-in,
+`raise_to(max_raise)` (`state.is_all_in_only_raise` is `True`). A bot that
+raises only when `min_raise <= max_raise` never shoves a short stack: it
+calls or folds instead.
 
 **Cross-references.**
 

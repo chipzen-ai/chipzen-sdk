@@ -308,7 +308,7 @@ The `reason` field is currently a sentence rather than a stable enum string — 
 
 **What it means.** The action string is not legal for this decision point.
 
-**Typical cause.** Choosing `check` when `to_call > 0`; choosing `raise` when your stack is below `min_raise` (`all_in` is the right action there); using a non-canonical action string (`bet`, `BET`, `raise-to`, etc. — the only legal strings are `fold`, `check`, `call`, `raise`, `all_in`).
+**Typical cause.** Choosing `check` when `to_call > 0`; choosing `all_in`, which poker tables never offer (shove with `raise` and `amount = max_raise`; when you can more than call but not make a full raise, `raise` is still offered and that all-in is its only legal amount); using a non-canonical action string (`bet`, `BET`, `raise-to`, etc.; the only legal strings are `fold`, `check`, `call`, `raise`).
 
 **Remediation.** Always filter your candidate action through the `valid_actions` array from the `turn_request`. Use the literal strings from [POKER-GAME-STATE-PROTOCOL §2](protocol/POKER-GAME-STATE-PROTOCOL.md#2-action-vocabulary) — they're case-sensitive.
 
@@ -318,9 +318,9 @@ The `reason` field is currently a sentence rather than a stable enum string — 
 
 **Note.** Under the current validator, raises with an out-of-range `amount` are **clamped** to `[min_raise, max_raise]` and applied — you'll see a `turn_result` rather than `action_rejected`. The server logs the clamp at INFO. Treat this as advisory: don't depend on clamping, send a legal amount.
 
-**Typical cause.** Forgetting that `min_raise` / `max_raise` are **total bet sizes**, not increments above the current bet. Forgetting that `min_raise` can be `0` (raise unavailable) and you must use `all_in` instead.
+**Typical cause.** Forgetting that `min_raise` / `max_raise` are **total bet sizes**, not increments above the current bet. Gating the raise on `min_raise <= max_raise`: a short stack sees `min_raise > max_raise`, and the only legal raise is then `amount = max_raise`, the all-in.
 
-**Remediation.** Read [POKER-GAME-STATE-PROTOCOL §5.4 Raise Sizing](protocol/POKER-GAME-STATE-PROTOCOL.md#54-raise-sizing). Compute `amount = clamp(your_target, min_raise, max_raise)` yourself before sending.
+**Remediation.** Read [POKER-GAME-STATE-PROTOCOL §5.4 Raise Sizing](protocol/POKER-GAME-STATE-PROTOCOL.md#54-raise-sizing). Compute `amount = clamp(your_target, min(min_raise, max_raise), max_raise)` yourself before sending.
 
 ### No valid actions available
 

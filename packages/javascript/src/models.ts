@@ -395,7 +395,13 @@ export interface GameState {
    */
   readonly dealerSeat: number;
   readonly toCall: number;
+  /**
+   * Minimum full raise-to (total bet): the current bet plus the last raise
+   * increment. Not capped by your stack, so it can be larger than
+   * `maxRaise`; see {@link isAllInOnlyRaise}.
+   */
   readonly minRaise: number;
+  /** Maximum raise-to (total bet): your bet this round plus your stack. */
   readonly maxRaise: number;
   readonly validActions: readonly string[];
   readonly actionHistory: readonly ActionHistoryEntry[];
@@ -484,6 +490,27 @@ export interface GameState {
    * seat. A progress indicator must read this, not a match-level phase list.
    */
   readonly phaseSequence?: readonly string[];
+}
+
+/**
+ * True when the bot may raise but only all-in: `Action.raiseTo(state.maxRaise)`.
+ *
+ * The server does not cap `minRaise` at the stack. With less behind than a
+ * full raise, `minRaise` is larger than `maxRaise` and `raise` is still in
+ * `validActions`. The only legal raise is then the all-in,
+ * `Action.raiseTo(state.maxRaise)` (the server would clamp any other amount
+ * to it). A bot that raises only when `minRaise <= maxRaise` never shoves a
+ * short stack.
+ *
+ * In general a legal raise is `min(minRaise, maxRaise) <= amount <= maxRaise`
+ * (POKER-GAME-STATE-PROTOCOL section 5.4). Shove with
+ * `raiseTo(state.maxRaise)`, not `Action.allIn()`: poker tables do not offer
+ * `all_in` (chipzen-ai/chipzen-sdk#313).
+ */
+export function isAllInOnlyRaise(
+  state: Pick<GameState, "validActions" | "minRaise" | "maxRaise">,
+): boolean {
+  return state.validActions.includes("raise") && state.maxRaise < state.minRaise;
 }
 
 interface RawTurnRequest {

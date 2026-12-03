@@ -140,8 +140,10 @@ STEPS
    typescript: bot.js `decide`; rust: src/lib.rs `impl Bot for MyBot`). Keep
    the starter's entry point / main() and the SDK plumbing intact — I only want
    to replace the decision logic. Map my action outputs to the SDK Action API
-   (fold / check / call / raise_to(<total bet>) / all_in). Raise amounts are
-   TOTAL bet sizes, not increments, and must be in [min_raise, max_raise].
+   (fold / check / call / raise_to(<total bet>)). Raise amounts are
+   TOTAL bet sizes, not increments, and must be in
+   [min(min_raise, max_raise), max_raise]. To shove, use raise_to(max_raise):
+   when min_raise > max_raise (a short stack) that is the only legal raise.
 3. Add any dependencies my strategy needs to the starter's manifest
    (python: requirements.txt; typescript: package.json; rust: Cargo.toml).
    PREFER PURE-<LANGUAGE> DEPS. If a dependency pulls a native/C extension,

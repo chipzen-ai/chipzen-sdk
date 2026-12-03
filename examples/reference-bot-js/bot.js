@@ -114,7 +114,10 @@ function madeHandClass(holeCards, board) {
  */
 function boundedRaise(target, state) {
   if (state.minRaise === 0 || state.maxRaise === 0) return null;
-  if (target < state.minRaise) return state.minRaise;
+  // A short stack sees minRaise > maxRaise: the only legal raise is then
+  // the all-in, maxRaise (POKER-GAME-STATE-PROTOCOL section 5.4).
+  const floor = Math.min(state.minRaise, state.maxRaise);
+  if (target < floor) return floor;
   if (target > state.maxRaise) return state.maxRaise;
   return target;
 }

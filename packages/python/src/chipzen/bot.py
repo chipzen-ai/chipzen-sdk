@@ -53,7 +53,16 @@ class ChipzenBot(ABC):
                    the board, pot size, and valid actions.
 
         Returns:
-            The action to take.
+            The action to take. Its ``action`` must be in
+            ``state.valid_actions``. A raise is ``Action.raise_to(amount)``
+            with ``amount`` the total bet, and a legal amount satisfies
+            ``min(state.min_raise, state.max_raise) <= amount <=
+            state.max_raise``. ``min_raise`` is not capped by your stack:
+            when it is larger than ``max_raise`` (see
+            ``state.is_all_in_only_raise``) the only legal raise is the
+            all-in, ``Action.raise_to(state.max_raise)``. Shove that way,
+            not with ``Action.all_in()``, which poker tables do not offer
+            (chipzen-ai/chipzen-sdk#313).
         """
         ...
 

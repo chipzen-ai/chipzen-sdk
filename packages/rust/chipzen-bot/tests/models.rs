@@ -124,3 +124,46 @@ fn parse_game_state_skips_unparseable_cards() {
     // rather than raising — robustness against an upstream wire bug.
     assert_eq!(state.hole_cards.len(), 2);
 }
+
+/// chipzen-sdk#272: `min_raise` is not capped by the stack. The live 6-max
+/// spot from the issue: small blind with 3,986 behind facing a 2,000 big blind.
+fn short_stack_turn(min_raise: i64, max_raise: i64, valid: &[&str]) -> chipzen_bot::GameState {
+    parse_game_state(&json!({
+        "type": "turn_request",
+        "request_id": "r1",
+        "valid_actions": valid,
+        "state": {
+            "hand_number": 7,
+            "phase": "preflop",
+            "board": [],
+            "your_hole_cards": ["Qs", "Qh"],
+            "pot": 3000,
+            "your_stack": 3986,
+            "opponent_stacks": [20000, 20000],
+            "to_call": 2000,
+            "min_raise": min_raise,
+            "max_raise": max_raise,
+            "action_history": [],
+        }
+    }))
+}
+
+#[test]
+fn short_stack_raise_is_all_in_only() {
+    let state = short_stack_turn(8000, 5986, &["fold", "call", "raise"]);
+    assert_eq!(state.min_raise, 8000);
+    assert_eq!(state.max_raise, 5986);
+    assert!(state.is_all_in_only_raise());
+}
+
+#[test]
+fn full_raise_is_not_all_in_only() {
+    assert!(!short_stack_turn(4000, 5986, &["fold", "call", "raise"]).is_all_in_only_raise());
+    assert!(!short_stack_turn(5986, 5986, &["fold", "call", "raise"]).is_all_in_only_raise());
+}
+
+#[test]
+fn all_in_only_raise_needs_raise_offered() {
+    assert!(!short_stack_turn(8000, 5986, &["fold", "call"]).is_all_in_only_raise());
+    assert!(!chipzen_bot::GameState::default().is_all_in_only_raise());
+}

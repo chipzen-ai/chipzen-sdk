@@ -99,9 +99,18 @@ Called every time the server sends a `turn_request` for your seat.
 - **Return contract:** one of `Action.fold()`, `Action.check()`,
   `Action.call()`, `Action.raise_to(amount)`, `Action.all_in()`. The
   `action.action` string must be present in `state.valid_actions`; if
-  raising, `amount` must satisfy `state.min_raise <= amount <=
-  state.max_raise`. Both are **total bet sizes**, not increments above the
-  current bet.
+  raising, a legal `amount` satisfies `min(state.min_raise,
+  state.max_raise) <= amount <= state.max_raise`. Both are **total bet
+  sizes**, not increments above the current bet.
+- **Short stacks:** `min_raise` is not capped by your stack. With less
+  behind than a full raise, `min_raise > max_raise` while `raise` is still
+  in `valid_actions`, and the only legal raise is the all-in:
+  `Action.raise_to(state.max_raise)`. `state.is_all_in_only_raise` is
+  `True` in exactly that spot (`isAllInOnlyRaise(state)` in JS,
+  `state.is_all_in_only_raise()` in Rust). Do not gate raising on
+  `min_raise <= max_raise`, or a short stack never shoves. Shove with
+  `raise_to(max_raise)`, not `Action.all_in()`: poker tables do not offer
+  `all_in` ([#313](https://github.com/chipzen-ai/chipzen-sdk/issues/313)).
 - **Timeout:** you must return within `turn_timeout_ms` (announced in
   `match_start`, default 5000 ms — see §6). Exceptions are caught by the
   SDK, which sends `fold` on your behalf and logs the traceback at
@@ -253,8 +262,11 @@ Action.all_in()
 ```
 
 The SDK serializes these into the two-layer wire format. Raise amounts are
-total bets; the server rejects `min_raise <= amount <= max_raise`
-violations with `action_rejected` (see §3.3).
+total bets. A legal amount is `min(min_raise, max_raise) <= amount <=
+max_raise`; the server clamps an amount outside that range into it rather
+than rejecting it (POKER-GAME-STATE-PROTOCOL section 5.4). When
+`min_raise > max_raise` (a short stack) that range is just the all-in,
+`max_raise`.
 
 ### 2.5 Runner — connecting to a live server
 
@@ -545,7 +557,7 @@ The full error-code taxonomy is sourced from the TRANSPORT spec at
 | `fold` | `{}` |
 | `check` | `{}` |
 | `call` | `{}` |
-| `raise` | `{"amount": <int>}` where `min_raise <= amount <= max_raise` |
+| `raise` | `{"amount": <int>}` where `min(min_raise, max_raise) <= amount <= max_raise` |
 | `all_in` | `{}` |
 
 **Raise amounts are total bet sizes, not increments.** `raise` with
