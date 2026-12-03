@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`run_external_bot()` no longer drops the result of a match that ends as
+  the session stops.** On Python 3.12 and later, a match that finished in the
+  same event-loop turn as the teardown (after an `evict`, or when
+  `max_matches` was reached) could be missing from the returned results,
+  because its done callback had not run yet. The teardown now gives those
+  callbacks one more loop turn.
+
 ## [0.7.2] — 2026-12-03
 
 Patch release. No public API change; bots written for 0.7 keep working

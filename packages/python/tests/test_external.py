@@ -887,6 +887,30 @@ async def test_after_a_takeover_a_new_match_plays_and_the_old_one_is_not_retaken
     assert len(_seat_replaced_lines(caplog)) == 1
 
 
+@pytest.mark.asyncio
+async def test_teardown_runs_the_done_callback_of_a_match_that_just_finished():
+    # The match finishes in the same loop turn that wakes the teardown, so the
+    # teardown sees the task done before its done callback (which records the
+    # result) has run. Since Python 3.12, gather() over done tasks does not
+    # yield, and the result was lost (the takeover test above failed in CI).
+    loop = asyncio.get_running_loop()
+    wake = loop.create_future()
+    recorded: list[str] = []
+
+    async def match() -> str:
+        wake.set_result(None)  # queues the teardown's wake-up first...
+        return "m1"  # ...then this task's done callback
+
+    task = asyncio.create_task(match())
+    task.add_done_callback(lambda t: recorded.append(t.result()))
+    await wake
+    assert task.done() and recorded == []  # the race this test sets up
+
+    await external._drain_and_cancel([task])
+
+    assert recorded == ["m1"]
+
+
 # ---------------------------------------------------------------------------
 # A lobby the server refuses before its hello (chipzen-ai/Chipzen#7405)
 # ---------------------------------------------------------------------------
