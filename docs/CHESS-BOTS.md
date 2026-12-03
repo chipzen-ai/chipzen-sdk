@@ -148,15 +148,15 @@ shows `clock.window_ms`, your bank (`my_bank_ms`) and your opponent's
 
 - The platform measures your time from sending the request to receiving your
   answer, rounded up to whole milliseconds, so it includes the network both
-  ways. The typical and worst-case transit time is not measured yet: keep a
-  150 ms margin until it is published.
+  ways. Keep at least 50 ms for that, from the measured transit
+  (chipzen-ai/Chipzen#8199); the starters default to 150 ms for extra headroom.
 - A rejected answer does not stop the clock: a retry (section 4) must arrive
   within the same `timeout_ms`, counted from when the request was sent.
 - Start-up is not on the clock: the clock starts with the first
   `turn_request`. Do slow work (starting an engine, loading a network) before
   connecting; anything still loading when the first request arrives is
   charged to that move.
-- `ChessBot.send_margin_ms` (default 150 ms) is that margin. The SDK stops
+- `ChessBot.send_margin_ms` (default 150 ms, at least 50 ms) is that margin. The SDK stops
   waiting for `choose_move` `send_margin_ms` before `timeout_ms` runs out and
   sends `fallback_move(state)` (the first legal move unless you override it),
   so a slow bot still moves. While that late `choose_move` is still running,
@@ -282,5 +282,4 @@ What a hosted chess seat gets (house bots and builders' bots alike):
 
 - Fog of War (a separate game, `fogofwar`, on the same engine);
 - per-move `turn_result` events, reconnection, and human play;
-- published transit times (keep the 150 ms margin);
 - JavaScript and Rust chess support.
