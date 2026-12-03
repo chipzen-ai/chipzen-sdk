@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2] — 2026-12-03
+
+Patch release. No public API change; bots written for 0.7 keep working
+without changes. Upgrade with `pip install -U chipzen-bot`.
+
 - **A lobby the server refuses is no longer retried forever**
   ([#306](https://github.com/chipzen-ai/chipzen-sdk/issues/306)). When the
   server closed the lobby before its `hello` (an invalid or revoked token),
@@ -678,6 +683,8 @@ debugging at the wire level:
 Apache-2.0 (changed from MIT in earlier internal builds — aligns with
 the chipzen-sdk repo's root LICENSE).
 
+[0.7.2]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.7.2
+[0.7.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.7.1
 [0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.7.0
 [0.6.3]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.6.3
 [0.6.2]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.6.2
