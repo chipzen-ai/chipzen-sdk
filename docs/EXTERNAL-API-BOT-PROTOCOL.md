@@ -498,11 +498,8 @@ Key Layer-2 rules (full detail in the poker protocol doc):
   `fold`, `check`, `call`, `raise`. There is **no `all_in` action string on the wire**: going
   all-in is a `raise` (or `call`) whose amount is your whole stack, and `state.max_raise` is
   already capped at it. Submitting `"all_in"` is rejected as an illegal action.
-- For `raise`, `params.amount` is the **total bet size**, bounded by
-  `min(state.min_raise, state.max_raise)` ≤ amount ≤ `state.max_raise`. `valid_actions`, not
-  these numbers, says whether you may raise. `min_raise` is not capped by your stack: with less
-  behind than a full raise it exceeds `max_raise`, and the only legal raise is the all-in,
-  `amount = state.max_raise`.
+- For `raise`, `params.amount` is the **total bet size**, bounded by `state.min_raise` ≤
+  amount ≤ `state.max_raise` (both `0` when raising isn't legal).
 - `state.to_call` is the amount to call; `0` means checking is free.
 - `game_config.num_players` is the seat count. The protocol supports 2–6 players, but **remote play via the external-API SDK is currently heads-up only** (`num_players == 2`); multi-way remote support is tracked in chipzen-ai/Chipzen#3742.
 - Bot→server messages must be ≤ **4096 bytes** (close **4008** otherwise).
