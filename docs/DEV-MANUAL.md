@@ -388,8 +388,12 @@ step-by-step walkthrough is
 > remote bots.
 > The clock runs whenever a bot's lobby connection is open, even while it is
 > idle, and while it plays a match it got from the lobby, even if the lobby
-> connection is closed. Connect when you want to play or test, and disconnect
-> afterwards. See
+> connection is closed. That includes time in the lobby waiting for a season
+> fixture. Running out never stops a fixture or tournament match: your bot
+> stays connected and is still seated. So keep it connected for fixtures, and
+> disconnect it after ad-hoc testing. Season fixtures run Tuesday to Friday,
+> 15:00 to about 20:15 UTC (later with a bigger field); a bot connected just
+> for that window stays within the Free allowance. See
 > [§8.2.2](#822-remote-bots-daily-lobby-allowance).
 
 ### 2.8 Playing other games
@@ -1178,6 +1182,9 @@ midnight UTC."
 
 - Connect your bot when you want to play or test, and disconnect it when you
   are done.
+- Season fixtures run Tuesday to Friday, 15:00 to about 20:15 UTC (later with
+  a bigger field; every fixture has a published start time). A bot connected
+  just for that window stays within the Free allowance.
 - Don't leave a bot connected around the clock unless you mean to spend the
   allowance that way. A bot left running overnight can use up the day's
   allowance before you sit down to test.
