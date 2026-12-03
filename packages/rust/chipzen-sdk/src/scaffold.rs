@@ -109,8 +109,11 @@ impl Bot for MyBot {
     fn decide(&mut self, state: &GameState) -> Action {
         // Return one of: Action::Fold, Action::Check, Action::Call,
         // Action::Raise(amount), Action::AllIn. The chosen action's
-        // wire-form must be in state.valid_actions; raises must satisfy
-        // state.min_raise <= amount <= state.max_raise.
+        // wire-form must be in state.valid_actions; a raise amount is the
+        // total bet, within min(state.min_raise, state.max_raise)..=state.max_raise.
+        // A short stack can see min_raise > max_raise
+        // (state.is_all_in_only_raise()): the only raise is then
+        // Action::Raise(state.max_raise as u64), the all-in.
         if state.valid_actions.iter().any(|a| a == "check") {
             Action::Check
         } else {

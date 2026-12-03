@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`GameState::is_all_in_only_raise()`** (#272). `min_raise` is not capped
+  by your stack, so with less behind than a full raise it is larger than
+  `max_raise` while `raise` is still offered. The only legal raise is then
+  the all-in, `Action::Raise(state.max_raise as u64)`, and this method
+  returns `true` in exactly that spot. The `Bot::decide` docs no longer say a
+  raise must satisfy `min_raise <= amount <= max_raise`; a legal amount is
+  `min(min_raise, max_raise) <= amount <= max_raise`. `min_raise` itself is
+  unchanged.
+
 ## [0.5.1] — 2026-11-22
 
 Released in lockstep with the `chipzen-sdk` CLI 0.5.1, whose `init` now

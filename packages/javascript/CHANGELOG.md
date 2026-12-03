@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fresh install already resolved a fixed `ws`; this makes it the minimum.
 - Dev only: vitest 2 -> 4 and a lockfile refresh. Clears every advisory in
   the SDK's dev toolchain except one low esbuild advisory that needs tsup 9.
+- **`isAllInOnlyRaise(state)`** (#272). `minRaise` is not capped by your
+  stack, so with less behind than a full raise it is larger than `maxRaise`
+  while `raise` is still offered. The only legal raise is then the all-in,
+  `Action.raiseTo(state.maxRaise)`, and this function returns `true` in
+  exactly that spot. The `decide()` docs no longer say a raise must satisfy
+  `minRaise <= amount <= maxRaise`; a legal amount is
+  `min(minRaise, maxRaise) <= amount <= maxRaise`. `minRaise` itself is
+  unchanged.
 
 ## [0.6.1] — 2026-11-22
 

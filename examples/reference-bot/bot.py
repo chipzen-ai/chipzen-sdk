@@ -132,8 +132,11 @@ def _bounded_raise(target: int, state: GameState) -> int | None:
     """
     if state.min_raise == 0 or state.max_raise == 0:
         return None
-    if target < state.min_raise:
-        return state.min_raise
+    # A short stack sees min_raise > max_raise: the only legal raise is then
+    # the all-in, max_raise (POKER-GAME-STATE-PROTOCOL section 5.4).
+    floor = min(state.min_raise, state.max_raise)
+    if target < floor:
+        return floor
     if target > state.max_raise:
         return state.max_raise
     return target

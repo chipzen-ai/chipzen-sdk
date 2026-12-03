@@ -139,6 +139,56 @@ class TestGameState:
         assert state.pot == 0
 
 
+class TestAllInOnlyRaise:
+    """chipzen-sdk#272: ``min_raise`` is not capped by the stack."""
+
+    @staticmethod
+    def _turn(min_raise: int, max_raise: int, valid_actions: list[str]) -> GameState:
+        # The live 6-max spot from the issue: small blind with 3,986 behind
+        # facing a 2,000 big blind.
+        return GameState.from_turn_request(
+            {
+                "type": "turn_request",
+                "request_id": "r1",
+                "valid_actions": valid_actions,
+                "state": {
+                    "hand_number": 7,
+                    "phase": "preflop",
+                    "board": [],
+                    "your_hole_cards": ["Qs", "Qh"],
+                    "pot": 3000,
+                    "your_stack": 3986,
+                    "opponent_stacks": [20000, 20000],
+                    "to_call": 2000,
+                    "min_raise": min_raise,
+                    "max_raise": max_raise,
+                    "action_history": [],
+                },
+            }
+        )
+
+    def test_short_stack_keeps_the_raw_min_raise(self):
+        state = self._turn(8000, 5986, ["fold", "call", "raise"])
+        assert state.min_raise == 8000
+        assert state.max_raise == 5986
+        assert state.is_all_in_only_raise is True
+
+    def test_full_raise_possible(self):
+        state = self._turn(4000, 5986, ["fold", "call", "raise"])
+        assert state.is_all_in_only_raise is False
+
+    def test_min_raise_equal_to_max_raise_is_a_full_raise(self):
+        state = self._turn(5986, 5986, ["fold", "call", "raise"])
+        assert state.is_all_in_only_raise is False
+
+    def test_raise_not_offered(self):
+        state = self._turn(8000, 5986, ["fold", "call"])
+        assert state.is_all_in_only_raise is False
+
+    def test_non_betting_state_defaults(self):
+        assert GameState().is_all_in_only_raise is False
+
+
 class TestTurnResult:
     """``is_timeout`` lives in ``details`` (Chipzen #7586).
 

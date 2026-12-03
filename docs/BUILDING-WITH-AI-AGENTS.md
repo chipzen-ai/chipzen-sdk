@@ -109,8 +109,10 @@ STEPS
    - The action you return MUST be in state.valid_actions. Read that list every
      time; never assume "fold" or "check" is available.
    - Action.raise_to(n) takes a TOTAL bet size, not an increment, and n must be
-     within [state.min_raise, state.max_raise]. Both are 0 when raising is not
-     legal, so guard on that before computing a raise.
+     within [min(state.min_raise, state.max_raise), state.max_raise]. Raise
+     only when "raise" is in state.valid_actions. min_raise is not capped by
+     the stack: when it is above max_raise (state.is_all_in_only_raise), the
+     only legal raise is the all-in, Action.raise_to(state.max_raise).
    - decide() must be fast and synchronous. The end-to-end budget is 5000 ms
      for a hosted bot (30000 ms for a remote External API bot).
    - Do not load anything heavy at module import. Cold start budget is ~15 s.
@@ -170,8 +172,10 @@ BEHAVIOUR
 
 CONSTRAINTS
 - Every returned action must be in state.valid_actions.
-- Every raise amount must be clamped into [state.min_raise, state.max_raise],
-  and you must handle both being 0, which means raising is illegal here.
+- Every raise amount must be clamped into
+  [min(state.min_raise, state.max_raise), state.max_raise], and you may raise
+  only when "raise" is in state.valid_actions. When min_raise > max_raise
+  (a short stack), the only legal raise is Action.raise_to(state.max_raise).
 - Heads-up means len(state.opponent_stacks) == 1. Do not hardcode that; read the
   table size as len(state.opponent_stacks) + 1 so the bot survives a 6-max seat.
 
@@ -230,7 +234,8 @@ BEHAVIOUR
 
 CONSTRAINTS
 - Every returned action must be in state.valid_actions.
-- Clamp raises into [state.min_raise, state.max_raise] and handle both being 0.
+- Clamp raises into [min(state.min_raise, state.max_raise), state.max_raise];
+  when min_raise > max_raise the only legal raise is the all-in, max_raise.
 
 Write tests that construct GameStates with your_seat and dealer_seat set so each
 position branch is exercised, at both 2 and 6 players. Then run

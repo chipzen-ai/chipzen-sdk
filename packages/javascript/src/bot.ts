@@ -19,8 +19,13 @@ export abstract class Bot {
    * `Action.raiseTo(amount)`, `Action.allIn()`.
    *
    * The returned action's wire-form `action` string MUST be in
-   * `state.validActions`; raise amounts MUST satisfy
-   * `state.minRaise <= amount <= state.maxRaise`. If the bot returns
+   * `state.validActions`. A raise amount is the total bet, and a legal one
+   * satisfies `min(state.minRaise, state.maxRaise) <= amount <= state.maxRaise`.
+   * `minRaise` is not capped by your stack: when it is larger than
+   * `maxRaise` (see `isAllInOnlyRaise(state)`) the only legal raise is the
+   * all-in, `Action.raiseTo(state.maxRaise)`. Shove that way, not with
+   * `Action.allIn()`, which poker tables do not offer
+   * (chipzen-ai/chipzen-sdk#313). If the bot returns
    * an illegal action, the SDK's safe-fallback substitutes `check`
    * (or `fold` if check is illegal; a stand pat on a 2-7 Triple Draw
    * draw turn; the protocol's default placement on a Pineapple OFC turn)

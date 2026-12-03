@@ -11,6 +11,7 @@ export {
   Action,
   cardFromString,
   cardToString,
+  isAllInOnlyRaise,
   parseGameState,
   parseTurnRequest,
   stateShapeOf,
