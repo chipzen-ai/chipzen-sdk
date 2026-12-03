@@ -586,6 +586,29 @@ async def _drain_and_cancel(
             task.cancel()
     if match_tasks:
         await asyncio.gather(*match_tasks, return_exceptions=True)
+        # A match task's done callback records its result, and runs one loop
+        # turn after the task finishes. Since Python 3.12, gather() over tasks
+        # that are all done already returns without yielding, so a match that
+        # finished in the same turn as the teardown would lose its result.
+        # One more turn runs every callback queued before it.
+        await _one_loop_turn()
+
+
+async def _one_loop_turn() -> None:
+    """Yield to the event loop for exactly one turn.
+
+    The same as ``await asyncio.sleep(0)``, built on a future so that it does
+    not depend on ``asyncio.sleep`` (the tests stub it to make backoff instant).
+    """
+    loop = asyncio.get_running_loop()
+    turn: asyncio.Future[None] = loop.create_future()
+
+    def _end_turn() -> None:
+        if not turn.done():  # the waiter may have been cancelled meanwhile
+            turn.set_result(None)
+
+    loop.call_soon(_end_turn)
+    await turn
 
 
 async def run_external_bot(
