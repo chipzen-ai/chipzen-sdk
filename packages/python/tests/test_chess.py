@@ -1,4 +1,4 @@
-"""Tests for chess (preview): models, ChessBot, the session loop, validate and the starters."""
+"""Tests for chess: models, ChessBot, the session loop, validate and the starters."""
 
 from __future__ import annotations
 

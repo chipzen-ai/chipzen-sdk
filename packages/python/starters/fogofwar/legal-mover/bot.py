@@ -1,5 +1,5 @@
 # cython: language_level=3str
-"""Chipzen Fog of War starter: plays a legal move from the request. PREVIEW: not live.
+"""Chipzen Fog of War starter: plays a legal move from the request.
 
 Fog of War is chess where you see only part of the board, and capturing the
 king wins (there is no check and no mate). No engine, no chess library: every

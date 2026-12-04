@@ -1,5 +1,5 @@
 # cython: language_level=3str
-"""Chipzen chess starter: a bridge to your UCI engine. PREVIEW: chess is not live.
+"""Chipzen chess starter: a bridge to your UCI engine.
 
 Plays the moves of a UCI chess engine you supply (Stockfish-style: it speaks
 `uci`, `position`, `go`, `bestmove`). No engine is bundled: put yours in the

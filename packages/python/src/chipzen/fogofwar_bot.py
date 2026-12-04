@@ -1,4 +1,4 @@
-"""Base class for Fog of War bots. PREVIEW: Fog of War is not live on Chipzen yet.
+"""Base class for Fog of War bots.
 
 Subclass :class:`FogOfWarBot` and implement :meth:`~FogOfWarBot.choose_move`:
 it gets a :class:`~chipzen.fogofwar.FogOfWarState` (your view of the board,
@@ -31,7 +31,7 @@ from chipzen.models import Action
 
 
 class FogOfWarBot(MoveListBot):
-    """Base class for a Fog of War bot. Preview: Fog of War is not live on Chipzen yet.
+    """Base class for a Fog of War bot.
 
     Implement :meth:`choose_move`. Everything else has a working default.
 

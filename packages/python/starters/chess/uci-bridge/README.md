@@ -1,7 +1,6 @@
-# UCI bridge: a chess starter (preview)
+# UCI bridge: a chess starter
 
-> **Preview: chess is not live on Chipzen yet.** This starter needs the
-> `chipzen-bot` release that adds chess, which is not out yet.
+This starter needs `chipzen-bot` 0.8.0 or later, the first release with chess.
 
 A chess seat may run your engine as a child process: that is what this starter
 does. The seat is **1 vCPU** (Linux x86-64, no arm64) and **2 GB** for the

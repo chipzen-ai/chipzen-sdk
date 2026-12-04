@@ -1,4 +1,4 @@
-"""A chess bot that plays through a UCI engine you supply. PREVIEW: chess is not live.
+"""A chess bot that plays through a UCI engine you supply.
 
 :class:`UciBridgeBot` is a :class:`chipzen.ChessBot` that starts a UCI chess
 engine (a binary you put in your bot image; none is bundled), and for each
@@ -184,8 +184,8 @@ class UciEngine:
 class UciBridgeBot(ChessBot):
     """A :class:`~chipzen.ChessBot` that plays the moves of a UCI engine you supply.
 
-    Preview: chess is not live on Chipzen yet. Override :meth:`movetime_ms`
-    or :meth:`go_command` to change how time is spent.
+    Override :meth:`movetime_ms` or :meth:`go_command` to change how time is
+    spent.
     """
 
     #: The engine binary. ``CHIPZEN_UCI_ENGINE`` in the environment overrides it.

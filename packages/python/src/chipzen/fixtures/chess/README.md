@@ -1,8 +1,7 @@
-# Chess conformance fixtures (preview)
+# Chess conformance fixtures
 
 `chipzen validate` hands a chess bot every request in `move.json` and judges
-each answer the way the platform does (`chipzen.chess_validate`). Chess is not
-live on Chipzen yet.
+each answer the way the platform does (`chipzen.chess_validate`).
 
 `move.json` holds a `match_start` (with the `chess-1.0` rule set) and `pairs`.
 Each pair is:

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# IP-protected Chipzen Fog of War bot image (PREVIEW: Fog of War is not live yet).
+# IP-protected Chipzen Fog of War bot image.
 #
 # The same build as the Python starter's: Fog of War needs nothing extra.
 #
