@@ -218,7 +218,12 @@ impl<C: std::fmt::Display, R: std::fmt::Display> From<(C, R)> for Placement {
 /// `Action::Fold`, `Action::Check`, `Action::Call`, `Action::AllIn`, or
 /// `Action::Raise(amount)`. The raise amount is a `u64` and must be the
 /// *target stack-to-pot total* (the wire field is also called `amount`);
-/// the runtime clamps to `state.min_raise..=state.max_raise` server-side.
+/// the server clamps it into `min(min_raise, max_raise)..=max_raise`.
+/// `min_raise` is not capped by your stack, so when it is larger than
+/// `max_raise` ([`GameState::is_all_in_only_raise`]) the only legal raise is
+/// the all-in, `Action::Raise(state.max_raise as u64)`. Shove that way, not
+/// with `Action::AllIn`, which poker tables do not offer
+/// (chipzen-ai/chipzen-sdk#313).
 ///
 /// 2-7 Triple Draw's `draw` action is `Action::Draw(discards)`, built with
 /// [`Action::discard`], [`Action::discard_positions`] or
@@ -396,7 +401,11 @@ pub struct GameState {
     pub your_seat: i64,
     pub dealer_seat: i64,
     pub to_call: i64,
+    /// Minimum full raise-to (total bet): the current bet plus the last
+    /// raise increment. Not capped by your stack, so it can be larger than
+    /// `max_raise`; see [`GameState::is_all_in_only_raise`].
     pub min_raise: i64,
+    /// Maximum raise-to (total bet): your bet this round plus your stack.
     pub max_raise: i64,
     pub valid_actions: Vec<String>,
     pub action_history: Vec<ActionHistoryEntry>,
@@ -465,6 +474,27 @@ pub struct GameState {
     /// Land seat. A progress indicator must read this, not a match-level
     /// phase list.
     pub phase_sequence: Vec<String>,
+}
+
+impl GameState {
+    /// `true` when you may raise but only all-in:
+    /// `Action::Raise(state.max_raise as u64)`.
+    ///
+    /// The server does not cap `min_raise` at your stack. With less behind
+    /// than a full raise, `min_raise` is larger than `max_raise` and `raise`
+    /// is still in `valid_actions`. The only legal raise is then the all-in,
+    /// `Action::Raise(state.max_raise as u64)` (the server would clamp any
+    /// other amount to it). A bot that raises only when
+    /// `min_raise <= max_raise` never shoves a short stack.
+    ///
+    /// In general a legal raise is
+    /// `min(min_raise, max_raise) <= amount <= max_raise`
+    /// (POKER-GAME-STATE-PROTOCOL section 5.4). Shove with
+    /// `Action::Raise(max_raise)`, not `Action::AllIn`: poker tables do not
+    /// offer `all_in` (chipzen-ai/chipzen-sdk#313).
+    pub fn is_all_in_only_raise(&self) -> bool {
+        self.valid_actions.iter().any(|a| a == "raise") && self.max_raise < self.min_raise
+    }
 }
 
 impl Default for GameState {

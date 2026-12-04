@@ -425,7 +425,9 @@ class GameState:
         your_seat: Your seat index.
         dealer_seat: Dealer button position.
         to_call: Chips needed to call (0 if you can check).
-        min_raise: Minimum legal raise-to amount.
+        min_raise: Minimum full raise-to amount (the current bet plus the
+            last raise increment). Not capped by your stack, so it can be
+            larger than ``max_raise``: see :attr:`is_all_in_only_raise`.
         max_raise: Maximum legal raise-to amount (your effective all-in).
         valid_actions: List of legal action type strings.
         action_history: Actions taken so far in this hand.
@@ -528,6 +530,25 @@ class GameState:
     #: Land seat. A progress indicator must read this, not a match-level
     #: phase list.
     phase_sequence: list[str] = field(default_factory=list)
+
+    @property
+    def is_all_in_only_raise(self) -> bool:
+        """True when you may raise but only all-in: ``raise_to(max_raise)``.
+
+        The server does not cap ``min_raise`` at your stack. When you have
+        less behind than a full raise, ``min_raise`` is larger than
+        ``max_raise`` and ``raise`` is still in ``valid_actions``. The only
+        legal raise is then the all-in, ``Action.raise_to(state.max_raise)``
+        (the server would clamp any other amount to it). A bot that raises
+        only when ``min_raise <= max_raise`` never shoves a short stack.
+
+        In general a legal raise is
+        ``min(min_raise, max_raise) <= amount <= max_raise``
+        (POKER-GAME-STATE-PROTOCOL section 5.4). Shove with
+        ``raise_to(max_raise)``, not ``Action.all_in()``: poker tables do not
+        offer ``all_in`` (chipzen-ai/chipzen-sdk#313).
+        """
+        return "raise" in self.valid_actions and self.max_raise < self.min_raise
 
     @classmethod
     def from_action_request(

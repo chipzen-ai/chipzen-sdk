@@ -132,10 +132,16 @@ Rust's `Action` and `ActionKind` are `#[non_exhaustive]`: a `match` on
 either needs a `_` arm, so a future game's action is not a breaking change.
 
 The `N` in raises is the **target total bet** (matching the wire field
-name `amount`), not the raise increment over the current bet. All three
-SDKs validate that `state.min_raise <= N <= state.max_raise` before sending
-to the server; if the bot returns an out-of-range raise, the SDK
-substitutes a safe-fallback `check` (or `fold` if check is illegal).
+name `amount`), not the raise increment over the current bet. A legal `N`
+is `min(state.min_raise, state.max_raise) <= N <= state.max_raise`. The
+SDKs send `N` as given, and the server clamps an out-of-range amount into
+that range rather than rejecting it. `min_raise` is not capped by the
+stack, so a short stack can see `min_raise > max_raise`: the only legal
+raise is then the all-in, `N = max_raise`. Each SDK names that spot:
+
+| Python | JavaScript | Rust |
+|---|---|---|
+| `state.is_all_in_only_raise` | `isAllInOnlyRaise(state)` | `state.is_all_in_only_raise()` |
 
 ---
 

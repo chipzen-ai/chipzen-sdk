@@ -24,8 +24,13 @@ use serde_json::Value;
 /// update.
 pub trait Bot: Send + 'static {
     /// Required: pick the next action. Must be in
-    /// `state.valid_actions`; raises must satisfy
-    /// `state.min_raise <= amount <= state.max_raise`. The session
+    /// `state.valid_actions`; a raise amount is the total bet, and a legal
+    /// one satisfies `min(state.min_raise, state.max_raise) <= amount <=
+    /// state.max_raise`. `min_raise` is not capped by your stack: when it is
+    /// larger than `max_raise` ([`GameState::is_all_in_only_raise`]) the only
+    /// legal raise is the all-in, `Action::Raise(state.max_raise as u64)`.
+    /// Shove that way, not with `Action::AllIn`, which poker tables do not
+    /// offer (chipzen-ai/chipzen-sdk#313). The session
     /// loop substitutes a safe fallback if your decide panics or
     /// returns an invalid action (`check`, else `fold`; a stand pat on a
     /// 2-7 Triple Draw draw turn; the protocol's default placement on a

@@ -67,7 +67,7 @@ two retries); a 3rd rejected answer is a miss, which loses on time.
 | `engine_args` | `()` | Command-line arguments for the engine. |
 | `uci_options` | `{"Threads": 1, "Hash": 64}` | `setoption` values. |
 | `moves_to_go` | `30` | The bank is spread as if this many moves remained (or the moves left before the ply cap, if fewer). |
-| `send_margin_ms` | `150` | Kept back for the answer's trip to the platform, which counts against your clock. Transit is not measured yet: keep 150 ms. |
+| `send_margin_ms` | `150` | Kept back for the answer's trip to the platform, which counts against your clock. Keep at least 50 ms (the measured transit); 150 ms gives extra headroom. |
 | `engine_margin_ms` | `100` | Kept back for the engine to print `bestmove`. |
 | `startup_timeout_ms` | `10000` | How long the engine may take to load. |
 

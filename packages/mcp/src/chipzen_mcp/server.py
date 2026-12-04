@@ -162,8 +162,11 @@ Rules of the road:
   refused with `error=stale_turn` instead of being applied to the hand's
   NEXT turn. On `stale_turn`, call `wait_for_turn` again and re-decide on
   the live state -- never resubmit the same action.
-- `raise` amount is the TOTAL bet size, bounded by state.min_raise /
-  state.max_raise (it is clamped server-side, never rejected for range).
+- `raise` amount is the TOTAL bet size, bounded by
+  min(state.min_raise, state.max_raise) / state.max_raise (it is clamped
+  server-side, never rejected for range). min_raise is not capped by your
+  stack: when it is above max_raise, the only legal raise is the all-in,
+  amount = state.max_raise.
 - Card notation: rank+suit, e.g. "Ah" = ace of hearts, "Td" = ten of
   diamonds. State semantics: docs/protocol/POKER-GAME-STATE-PROTOCOL.md.
 """
@@ -442,7 +445,7 @@ def act_impl(
                 "accepted": False,
                 "error": "amount_required",
                 "note": "raise needs amount = the TOTAL bet size "
-                "(state.min_raise <= amount <= state.max_raise)",
+                "(min(state.min_raise, state.max_raise) <= amount <= state.max_raise)",
             }
         chosen = Action.raise_to(int(amount))
     else:
@@ -741,8 +744,9 @@ def build_server(
         request_id: str | None = None,
     ) -> dict[str, Any]:
         """Play your pending turn. action is one of fold/check/call/raise/
-        all_in; `raise` needs amount = the TOTAL bet size (min_raise <=
-        amount <= max_raise; clamped server-side). request_id: pass the
+        all_in; `raise` needs amount = the TOTAL bet size (min(min_raise,
+        max_raise) <= amount <= max_raise; clamped server-side; a short
+        stack's only raise is amount = max_raise). request_id: pass the
         request_id of the turn you are answering (from wait_for_turn /
         get_match_state) -- STRONGLY RECOMMENDED. It pins the action to that
         exact turn: if the turn is gone (you thought past the clock and the

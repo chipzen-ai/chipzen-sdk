@@ -47,7 +47,7 @@ class MyEngine(UciBridgeBot):
     moves_to_go = 30
 
     #: Kept back from every move for the answer's trip to the platform, which
-    #: counts against your clock. Transit is not measured yet: keep 150 ms.
+    #: counts against your clock. Keep at least 50 ms (measured transit); 150 gives headroom.
     send_margin_ms = 150
 
 

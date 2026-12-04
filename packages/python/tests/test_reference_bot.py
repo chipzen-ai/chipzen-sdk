@@ -146,6 +146,13 @@ class TestBoundedRaise:
         state = _state(min_raise=20, max_raise=100)
         assert ref_module._bounded_raise(500, state) == 100
 
+    def test_short_stack_raise_is_the_all_in(self, ref_module):
+        # chipzen-sdk#272: min_raise above max_raise means the only legal
+        # raise is the all-in, so every target maps to max_raise.
+        state = _state(min_raise=8000, max_raise=5986)
+        assert ref_module._bounded_raise(10, state) == 5986
+        assert ref_module._bounded_raise(9000, state) == 5986
+
     def test_returns_none_when_raising_illegal(self, ref_module):
         state = _state(min_raise=0, max_raise=0)
         assert ref_module._bounded_raise(60, state) is None

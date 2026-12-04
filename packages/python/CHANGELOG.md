@@ -58,6 +58,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because its done callback had not run yet. The teardown now gives those
   callbacks one more loop turn.
 
+### Added
+
+- **`GameState.is_all_in_only_raise`** (#272). `min_raise` is not capped by
+  your stack, so with less behind than a full raise it is larger than
+  `max_raise` while `raise` is still offered. The only legal raise is then the
+  all-in, `Action.raise_to(state.max_raise)`, and this property is `True` in
+  exactly that spot. The `decide()` docs no longer say a raise must satisfy
+  `min_raise <= amount <= max_raise`; a legal amount is
+  `min(min_raise, max_raise) <= amount <= max_raise`. `min_raise` itself is
+  unchanged.
+
 ## [0.7.2] — 2026-12-03
 
 Patch release. No public API change; bots written for 0.7 keep working
