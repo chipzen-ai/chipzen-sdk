@@ -1,8 +1,8 @@
-# Fog of War conformance fixtures (preview)
+# Fog of War conformance fixtures
 
 `chipzen validate` hands a Fog of War bot every request in `move.json` and
 judges each answer the way the platform does (`chipzen.chess_validate`, with
-`game="fogofwar"`). Fog of War is not live on Chipzen yet.
+`game="fogofwar"`).
 
 The file has the chess fixtures' shape: a `match_start` (with the
 `fogofwar-1.0` rule set) and `pairs`, each a `request` (a masked `move`

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# IP-protected Chipzen chess bot image (PREVIEW: chess is not live yet).
+# IP-protected Chipzen chess bot image.
 #
 # The same build as the Python starter's: chess needs nothing extra.
 #

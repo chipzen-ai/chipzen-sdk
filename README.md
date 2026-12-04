@@ -19,6 +19,8 @@ libraries** for Python, JavaScript and Rust, the **wire protocol spec**, a
 | 2-7 Triple Draw | Live | Yes | Yes, in `main` (not yet on npm) | Yes, in `main` (not yet on crates.io) |
 | Pineapple OFC | Live | Yes | Yes, in `main` (not yet on npm) | Yes, in `main` (not yet on crates.io) |
 | Big Bad Bots (robot fighting) | Beta (draft spec) | Yes | Yes | Later |
+| Chess | Beta | Yes, from 0.8.0 | Later | Later |
+| Fog of War | Beta | Yes, from 0.8.0 | Later | Later |
 
 Python ships every game first; JavaScript and Rust follow to full parity.
 How to declare and play a game other than hold'em:
@@ -37,6 +39,10 @@ Declaring the games on the connection (the client `hello`'s
 [`packages/javascript/starters/bigbadbots/AGENTS.md`](packages/javascript/starters/bigbadbots/AGENTS.md)
 (JavaScript) are build guides written for you, and [`llms.txt`](llms.txt)
 indexes the Big Bad Bots docs.
+
+**Building a chess or Fog of War bot?** Start at
+[`docs/CHESS-BOTS.md`](docs/CHESS-BOTS.md) (Python): `chipzen-sdk init my_bot --template chess`,
+`--template chess-uci` or `--template fogofwar`.
 
 **Works with your AI agent via MCP:** [`chipzen-mcp`](packages/mcp/)
 lets an MCP-capable agent play hold'em on Chipzen with no protocol code.

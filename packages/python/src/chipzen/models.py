@@ -385,12 +385,12 @@ class Action:
         return cls(action=move)
 
     # ------------------------------------------------------------------
-    # Chess (PREVIEW, not live: docs/CHESS-BOTS.md)
+    # Chess and Fog of War (docs/CHESS-BOTS.md)
     # ------------------------------------------------------------------
 
     @classmethod
     def move(cls, uci: str) -> Action:
-        """Chess and Fog of War: play ``uci``, one of ``state.legal_moves``. Preview: not live.
+        """Chess and Fog of War: play ``uci``, one of ``state.legal_moves``.
 
         Emits ``{"action": "move", "params": {"move": "e2e4"}}``. A move that
         is not in ``legal_moves`` is rejected (``action_rejected``), never
@@ -782,9 +782,9 @@ def parse_turn_request(
       builds it. ``your_seat`` and ``dealer_seat`` are passed through.
     - ``"bigbadbots"``: the Big Bad Bots model for the call, from
       :func:`chipzen.bigbadbots.parse_bigbadbots_turn_request`.
-    - ``"chess"`` (preview, not live): a :class:`chipzen.chess.ChessState`,
+    - ``"chess"``: a :class:`chipzen.chess.ChessState`,
       from :func:`chipzen.chess.parse_chess_turn_request`.
-    - ``"fogofwar"`` (preview, not live): a
+    - ``"fogofwar"``: a
       :class:`chipzen.fogofwar.FogOfWarState`, from
       :func:`chipzen.fogofwar.parse_fogofwar_turn_request`.
 

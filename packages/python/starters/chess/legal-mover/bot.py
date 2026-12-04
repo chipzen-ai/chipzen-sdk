@@ -1,5 +1,5 @@
 # cython: language_level=3str
-"""Chipzen chess starter: plays a legal move from the request. PREVIEW: chess is not live.
+"""Chipzen chess starter: plays a legal move from the request.
 
 No chess engine, no chess library. Every request lists the legal moves
 (`state.legal_moves`, UCI strings like "e2e4"), so this bot only has to pick

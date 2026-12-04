@@ -1,9 +1,8 @@
-"""Typed models for Fog of War (``state_shape: "fogofwar"``). PREVIEW: not live.
+"""Typed models for Fog of War (``state_shape: "fogofwar"``).
 
-**Preview.** Fog of War is not playable on Chipzen yet. This module follows the
-Fog of War Layer 2 dialect (``FOGOFWAR-GAME-STATE-PROTOCOL.md``, a draft, a
-delta of the chess dialect) and the rule set ``fogofwar-1.0``. See
-``docs/CHESS-BOTS.md`` (the Fog of War section).
+This module follows the Fog of War Layer 2 dialect
+(``FOGOFWAR-GAME-STATE-PROTOCOL.md``, a delta of the chess dialect) and the
+rule set ``fogofwar-1.0``. See ``docs/CHESS-BOTS.md`` (the Fog of War section).
 
 Fog of War is its own game, not a chess rule set: a chess bot does not play it,
 and a Fog of War bot declares ``fogofwar`` in ``supported_games``. It differs

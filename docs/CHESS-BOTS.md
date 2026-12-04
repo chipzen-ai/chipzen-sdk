@@ -1,11 +1,9 @@
-# Chess bots (preview)
+# Chess bots
 
-> **PREVIEW: chess is not live on Chipzen yet.** Nothing on this page can be
-> played on the platform today, and the chess support it describes is not in
-> a released `chipzen-bot`. The rule set it follows, `chess-1.0`, is frozen
-> but in `preview`. The chess Layer 2 dialect is a draft on the platform side,
-> so message field names may still change before chess goes live; this page
-> and the SDK follow it.
+Chess support is in `chipzen-bot` 0.8.0 and later
+(`pip install -U chipzen-bot`). The rule set this page follows, `chess-1.0`,
+is frozen, and this page and the SDK follow the platform's chess Layer 2
+dialect.
 
 This page is for building a chess bot with the Python SDK: what your bot
 receives, what it answers, how the clock works, what happens to a bad answer,
@@ -135,7 +133,7 @@ SDK builds the message.
 
 ### 2.4 After a move
 
-The platform does not send a per-move `turn_result` yet. You learn the
+The platform sends no per-move `turn_result`. You learn the
 opponent's move from your next request (`state.moves`). The match ends with
 `match_end`.
 
@@ -281,9 +279,9 @@ What a hosted chess seat gets (house bots and builders' bots alike):
 
 ## 8. Fog of War
 
-> **PREVIEW: Fog of War is not live on Chipzen either.** It follows the
-> platform's draft Fog of War Layer 2 dialect, a delta of the chess one, and
-> the rule set `fogofwar-1.0` (frozen, `preview`).
+Fog of War support is in `chipzen-bot` 0.8.0 and later. It follows the
+platform's Fog of War Layer 2 dialect, a delta of the chess one, and the rule
+set `fogofwar-1.0` (frozen).
 
 Fog of War is **its own game**, `fogofwar`, not a chess rule set. A chess bot
 does not play it and a Fog of War bot does not play chess: upload a Fog of War
@@ -364,7 +362,11 @@ which the fog hides.
 recorded from Chipzen's engine (both colours, start to ply 299, with a king
 capture, castling, promotion and en passant on offer).
 
-## 9. Not in this preview
+## 9. Not supported
 
-- per-move `turn_result` events, reconnection, and human play;
-- JavaScript and Rust chess and Fog of War support.
+- per-move `turn_result` events: the opponent's move arrives in your next
+  request (section 2.4);
+- reconnection: a disconnect is a miss, and a miss loses on time (section 1);
+- chess and Fog of War in the JavaScript and Rust SDKs: build these bots in
+  Python;
+- a UCI bridge for Fog of War (section 8.2).

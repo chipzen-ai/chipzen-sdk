@@ -1,4 +1,4 @@
-"""Tests for Fog of War (preview): models, FogOfWarBot, the session loop, validate, the starter.
+"""Tests for Fog of War: models, FogOfWarBot, the session loop, validate, the starter.
 
 The payloads come from two places: the examples in the platform's
 ``FOGOFWAR-GAME-STATE-PROTOCOL.md`` (copied verbatim below), and

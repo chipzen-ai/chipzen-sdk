@@ -1,10 +1,8 @@
-"""Typed models for chess (``state_shape: "chess"``). PREVIEW: chess is not live.
+"""Typed models for chess (``state_shape: "chess"``).
 
-**Preview.** Chess is not playable on Chipzen yet. This module follows the
-chess Layer 2 dialect (``CHESS-GAME-STATE-PROTOCOL.md``, a draft) and Chipzen's
-chess engine (rule set ``chess-1.0``, standard chess). The dialect is still a
-draft, so field names may change before chess goes live. See
-``docs/CHESS-BOTS.md``.
+This module follows the chess Layer 2 dialect
+(``CHESS-GAME-STATE-PROTOCOL.md``) and Chipzen's chess engine (rule set
+``chess-1.0``, standard chess). See ``docs/CHESS-BOTS.md``.
 
 Chess is turn-based: each step asks only the seat whose colour is to move, with
 one call, ``move``. Every ``turn_request`` carries everything a bot needs to

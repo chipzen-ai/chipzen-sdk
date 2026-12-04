@@ -5,7 +5,7 @@ Implements the Chipzen two-layer protocol:
 - Layer 1 (Transport): ``docs/protocol/TRANSPORT-PROTOCOL.md``
 - Layer 2 (Poker):     ``docs/protocol/POKER-GAME-STATE-PROTOCOL.md``
 - Layer 2 (Big Bad Bots): ``docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md``
-- Chess and Fog of War (preview, not live): ``docs/CHESS-BOTS.md``
+- Chess and Fog of War: ``docs/CHESS-BOTS.md``
 
 Handles the connection lifecycle: ``authenticate``, ``hello`` handshake,
 ``match_start``, per-round ``round_start`` / ``turn_request`` /
@@ -17,9 +17,8 @@ section 2). Absent, ``27tripledraw`` and ``pineapple`` take the poker path,
 unchanged. ``bigbadbots`` parses each ``turn_request`` into its Big Bad Bots
 model, bounds each decision by the request's ``timeout_ms`` and answers with
 the protocol's default when the bot raises or runs out of time. ``chess`` and
-``fogofwar`` (preview, not live) do the same with a move from the request's
-``legal_moves``. Any other shape ends the session before the client ``hello``
-is sent.
+``fogofwar`` do the same with a move from the request's ``legal_moves``. Any
+other shape ends the session before the client ``hello`` is sent.
 """
 
 from __future__ import annotations
@@ -65,12 +64,12 @@ SUPPORTED_PROTOCOL_VERSIONS = ["1.0"]
 #: still reaches the server in time.
 BIGBADBOTS_SEND_MARGIN_MS = 20
 
-#: The same margin for a chess or Fog of War request (preview), used for a bot
+#: The same margin for a chess or Fog of War request, used for a bot
 #: that is not a :class:`chipzen.ChessBot` / :class:`chipzen.FogOfWarBot`; those
 #: set their own ``send_margin_ms``.
 CHESS_SEND_MARGIN_MS = 150
 
-#: The move-list games (preview): one ``move`` call, every legal move listed in
+#: The move-list games: one ``move`` call, every legal move listed in
 #: the request. Fog of War is chess's session flow with a masked state.
 MOVE_LIST_STATE_SHAPES = (CHESS_STATE_SHAPE, FOGOFWAR_STATE_SHAPE)
 
@@ -579,7 +578,7 @@ async def _session_loop(
         )
         _call_hook(bot.on_decision_latency, decision_ms)
 
-    # --- Chess / Fog of War turn handling (preview) -----------------------
+    # --- Chess / Fog of War turn handling ---------------------------------
     # Only used when the server hello declares ``state_shape: chess`` or
     # ``fogofwar`` (the request is parsed by the table's shape). The SDK
     # never works out legality: every answer it sends is a member of the

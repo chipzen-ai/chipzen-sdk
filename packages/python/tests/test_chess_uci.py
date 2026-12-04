@@ -1,4 +1,4 @@
-"""Tests for the UCI bridge (preview), against a tiny fake UCI engine written in Python."""
+"""Tests for the UCI bridge, against a tiny fake UCI engine written in Python."""
 
 from __future__ import annotations
 

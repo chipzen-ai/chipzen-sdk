@@ -112,8 +112,8 @@ ALLOWED_ENTRY_POINTS = ("main.py", "bot.py")
 
 # The games ``validate`` knows. ``nlhe`` is every poker table (the checks
 # that predate Big Bad Bots); ``bigbadbots`` runs the Big Bad Bots checks;
-# ``chess`` and ``fogofwar`` (preview, not live) run the chess checks on each
-# game's own recorded requests.
+# ``chess`` and ``fogofwar`` run the chess checks on each game's own recorded
+# requests.
 GAMES = ("nlhe", "bigbadbots", "chess", "fogofwar")
 
 # Base classes that make a bot class, and the game each one implies (None:
@@ -160,8 +160,8 @@ def validate_bot(
             WebSocket. Reports protocol-conformance failures as additional
             check entries. Pure connectivity — does not judge bot strength.
             Poker only.
-        game: ``"nlhe"``, ``"bigbadbots"``, ``"chess"`` or ``"fogofwar"``
-            (both preview). ``None`` (the default) picks ``bigbadbots`` for a
+        game: ``"nlhe"``, ``"bigbadbots"``, ``"chess"`` or ``"fogofwar"``.
+            ``None`` (the default) picks ``bigbadbots`` for a
             :class:`chipzen.BigBadBotsBot` subclass, ``chess`` for a
             :class:`chipzen.ChessBot` subclass, ``fogofwar`` for a
             :class:`chipzen.FogOfWarBot` subclass and ``nlhe`` otherwise. A Big
@@ -402,7 +402,7 @@ def _check_chess(
     check_connectivity: bool,
     game: str = "chess",
 ) -> list[tuple[Severity, str, str]]:
-    """The chess / Fog of War (preview) half of ``_check_directory``, after the bot class."""
+    """The chess / Fog of War half of ``_check_directory``, after the bot class."""
     results: list[tuple[Severity, str, str]] = []
 
     base = _bot_base(tree, class_name)
@@ -971,9 +971,8 @@ def validate_cli(args: list[str] | None = None) -> None:
             "  bigbadbots_dockerfile      With a Dockerfile in the folder: the image\n"
             "                             starts through the log-cap wrapper\n"
             "\n"
-            "A chess bot (PREVIEW, chess is not live; a ChessBot or UciBridgeBot\n"
-            "subclass, or --game chess) gets these in place of decide_method,\n"
-            "smoke_test and timeout:\n"
+            "A chess bot (a ChessBot or UciBridgeBot subclass, or --game chess)\n"
+            "gets these in place of decide_method, smoke_test and timeout:\n"
             "  choose_move_method         ChessBot subclass implements choose_move()\n"
             "  chess_move                 Every recorded chess request is answered\n"
             "                             with a move from its legal_moves\n"
@@ -981,8 +980,8 @@ def validate_cli(args: list[str] | None = None) -> None:
             "  chess_timing               Answers inside timeout_ms (warns past the\n"
             "                             free window)\n"
             "\n"
-            "A Fog of War bot (PREVIEW, not live; a FogOfWarBot subclass, or\n"
-            "--game fogofwar) gets the same checks, named fogofwar_move,\n"
+            "A Fog of War bot (a FogOfWarBot subclass, or --game fogofwar) gets\n"
+            "the same checks, named fogofwar_move,\n"
             "fogofwar_state_mutation and fogofwar_timing, on recorded Fog of War\n"
             "requests (masked views, no fen and no moves).\n"
             "\n"
@@ -1031,8 +1030,8 @@ def validate_cli(args: list[str] | None = None) -> None:
         default="auto",
         help=(
             "Which game's checks to run (default: auto, which picks bigbadbots for a "
-            "BigBadBotsBot subclass, chess (preview) for a ChessBot or UciBridgeBot "
-            "subclass, fogofwar (preview) for a FogOfWarBot subclass and nlhe otherwise)"
+            "BigBadBotsBot subclass, chess for a ChessBot or UciBridgeBot "
+            "subclass, fogofwar for a FogOfWarBot subclass and nlhe otherwise)"
         ),
     )
     parser.add_argument(
