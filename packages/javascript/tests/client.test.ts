@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Bot } from "../src/bot.js";
 import {
   _extractMatchId,
+  _resolveAllIn,
   _runSession,
   _safeFallbackAction,
   BotDecisionError,
@@ -440,5 +441,84 @@ describe("_runSession lifecycle-hook safety (#80)", () => {
     await expect(
       _runSession(ws, new CrashingHookBot(), { ...SESSION_CTX, safeMode: false }, reader),
     ).rejects.toThrow(BotDecisionError);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Action.allIn() resolves to the shove the table offers (#313)
+// ---------------------------------------------------------------------------
+
+describe("_resolveAllIn", () => {
+  it("raises to maxRaise when raise is offered", () => {
+    const action = _resolveAllIn(Action.allIn(), ["fold", "call", "raise"], 995);
+    expect(action.toWire()).toEqual({ action: "raise", params: { amount: 995 } });
+  });
+
+  it("calls when raise is not offered", () => {
+    expect(_resolveAllIn(Action.allIn(), ["fold", "call"], 0).action).toBe("call");
+  });
+
+  it("checks when neither raise nor call is offered", () => {
+    expect(_resolveAllIn(Action.allIn(), ["check"], 0).action).toBe("check");
+  });
+
+  it("keeps an all_in the table offers", () => {
+    expect(_resolveAllIn(Action.allIn(), ["fold", "call", "all_in"], 500).action).toBe("all_in");
+  });
+
+  it("leaves every other action alone", () => {
+    for (const action of [Action.fold(), Action.check(), Action.call(), Action.raiseTo(40)]) {
+      expect(_resolveAllIn(action, ["fold", "check", "call", "raise"], 995)).toBe(action);
+    }
+  });
+});
+
+describe("_runSession sends Action.allIn() as a real shove", () => {
+  class ShoveBot extends Bot {
+    decide(_state: GameState): Action {
+      return Action.allIn();
+    }
+  }
+
+  const turn = (validActions: string[], toCall: number, maxRaise: number) => ({
+    type: "turn_request",
+    match_id: "m_test",
+    seq: 4,
+    request_id: "req_1",
+    valid_actions: validActions,
+    state: {
+      hand_number: 1,
+      phase: "preflop",
+      your_hole_cards: ["Ah", "Kd"],
+      your_stack: 995,
+      to_call: toCall,
+      min_raise: 20,
+      max_raise: maxRaise,
+    },
+  });
+
+  const run = async (request: Record<string, unknown>) => {
+    const reader = new ScriptedReader([
+      { type: "hello", match_id: "m_test", seq: 1 },
+      { type: "match_start", match_id: "m_test", seq: 2 },
+      { type: "round_start", match_id: "m_test", seq: 3 },
+      request,
+      { type: "match_end", match_id: "m_test", seq: 5 },
+    ]);
+    const ws = new CapturingSocket();
+    await _runSession(ws, new ShoveBot(), SESSION_CTX, reader);
+    return ws.sentParsed.filter((m) => m.type === "turn_action");
+  };
+
+  it("sends raise to max_raise when raise is offered", async () => {
+    const actions = await run(turn(["fold", "call", "raise"], 5, 995));
+    expect(actions).toHaveLength(1);
+    expect(actions[0]?.action).toBe("raise");
+    expect(actions[0]?.params).toEqual({ amount: 995 });
+  });
+
+  it("sends call when raise is not offered", async () => {
+    const actions = await run(turn(["fold", "call"], 995, 0));
+    expect(actions.map((a) => [a.action, a.params])).toEqual([["call", {}]]);
   });
 });

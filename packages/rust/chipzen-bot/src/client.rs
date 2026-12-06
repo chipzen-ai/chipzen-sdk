@@ -770,7 +770,8 @@ async fn send_turn_action<W: MessageWriter>(
 /// so the caller treats it as terminal. If `decide()` returns an action
 /// that isn't legal for the current `valid_actions`, the safe fallback is
 /// substituted regardless of `safe_mode` (mirrors the existing Rust + JS
-/// behavior).
+/// behavior). An `Action::AllIn` is first resolved to the shove the table
+/// offers (see [`_resolve_all_in`]), so it is never swapped for the fallback.
 ///
 /// Errors from [`_safe_fallback_action`] (an empty `valid_actions`)
 /// propagate: there is nothing legal left to send.
@@ -785,7 +786,7 @@ fn decide_timed<B: Bot>(
     let latency_ms = start.elapsed().as_secs_f64() * 1000.0;
 
     let action = match outcome {
-        Ok(action) => action,
+        Ok(action) => _resolve_all_in(action, &state.valid_actions, state.max_raise),
         Err(payload) => {
             let detail = panic_message(payload.as_ref());
             if !safe_mode {
@@ -895,6 +896,30 @@ impl FallbackAction {
             }
             FallbackAction::Raw(name) => (name.clone(), json!({})),
         }
+    }
+}
+
+/// Turn an `Action::AllIn` into the shove the table offers.
+///
+/// Poker tables offer no `all_in` action: a shove is `raise` to `max_raise`
+/// (POKER-GAME-STATE-PROTOCOL section 2), and an `all_in` not in
+/// `valid_actions` used to be swapped for the check/fold fallback. So an
+/// all-in is resolved against the offered actions at send time:
+/// `Action::Raise(max_raise)` when `raise` is offered, else `Action::Call`
+/// when `call` is offered (a call is capped at your stack), else
+/// `Action::Check`. A table that does offer `all_in` gets it as is. Every
+/// other action is returned unchanged.
+pub fn _resolve_all_in(action: Action, valid_actions: &[String], max_raise: i64) -> Action {
+    let offered = |name: &str| valid_actions.iter().any(|a| a == name);
+    if action != Action::AllIn || offered("all_in") {
+        return action;
+    }
+    if offered("raise") {
+        Action::Raise(max_raise.max(0) as u64)
+    } else if offered("call") {
+        Action::Call
+    } else {
+        Action::Check
     }
 }
 

@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`Action::AllIn` now shoves** (#313). Poker tables offer no `all_in`
+  action, so the session swapped it for the check/fold fallback. It is now
+  sent as the shove the turn offers: `Action::Raise(max_raise)` when `raise`
+  is offered, else `Action::Call`, else `Action::Check`. A table that does
+  offer `all_in` still gets `all_in`.
+
 ### Added
 
 - **`GameState::is_all_in_only_raise()`** (#272). `min_raise` is not capped

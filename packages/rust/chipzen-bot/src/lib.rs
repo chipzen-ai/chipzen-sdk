@@ -85,8 +85,8 @@ pub use retry::{default_retry_policy, RetryPolicy};
 // from the Python and JavaScript SDKs.
 #[doc(hidden)]
 pub use client::{
-    _extract_match_id, _ofc_default_placement, _run_session, _safe_fallback_action,
-    _safe_fallback_action_for, FallbackAction,
+    _extract_match_id, _ofc_default_placement, _resolve_all_in, _run_session,
+    _safe_fallback_action, _safe_fallback_action_for, FallbackAction,
 };
 #[doc(hidden)]
 pub use external::{_set_lobby_recv_timeout_ms, run_external_with_transport, LobbyTransport};

@@ -29,8 +29,9 @@ pub trait Bot: Send + 'static {
     /// state.max_raise`. `min_raise` is not capped by your stack: when it is
     /// larger than `max_raise` ([`GameState::is_all_in_only_raise`]) the only
     /// legal raise is the all-in, `Action::Raise(state.max_raise as u64)`.
-    /// Shove that way, not with `Action::AllIn`, which poker tables do not
-    /// offer (chipzen-ai/chipzen-sdk#313). The session
+    /// Poker tables offer no `all_in` action, so `Action::AllIn` is sent as
+    /// exactly that shove: `raise` to `max_raise` when `raise` is offered,
+    /// else `call`, else `check` (chipzen-ai/chipzen-sdk#313). The session
     /// loop substitutes a safe fallback if your decide panics or
     /// returns an invalid action (`check`, else `fold`; a stand pat on a
     /// 2-7 Triple Draw draw turn; the protocol's default placement on a

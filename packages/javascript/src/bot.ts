@@ -23,8 +23,9 @@ export abstract class Bot {
    * satisfies `min(state.minRaise, state.maxRaise) <= amount <= state.maxRaise`.
    * `minRaise` is not capped by your stack: when it is larger than
    * `maxRaise` (see `isAllInOnlyRaise(state)`) the only legal raise is the
-   * all-in, `Action.raiseTo(state.maxRaise)`. Shove that way, not with
-   * `Action.allIn()`, which poker tables do not offer
+   * all-in, `Action.raiseTo(state.maxRaise)`. Poker tables offer no `all_in`
+   * action, so `Action.allIn()` is sent as exactly that shove: `raise` to
+   * `maxRaise` when `raise` is offered, else `call`, else `check`
    * (chipzen-ai/chipzen-sdk#313). If the bot returns
    * an illegal action, the SDK's safe-fallback substitutes `check`
    * (or `fold` if check is illegal; a stand pat on a 2-7 Triple Draw

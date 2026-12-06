@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use chipzen_bot::{
-    _extract_match_id, _run_session, _safe_fallback_action, Action, Bot, Error, FallbackAction,
-    GameState, MessageReader, MessageWriter, SessionContext, SUPPORTED_PROTOCOL_VERSIONS,
+    _extract_match_id, _resolve_all_in, _run_session, _safe_fallback_action, Action, Bot, Error,
+    FallbackAction, GameState, MessageReader, MessageWriter, SessionContext,
+    SUPPORTED_PROTOCOL_VERSIONS,
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -787,4 +788,100 @@ async fn run_session_errors_when_server_skips_hello() {
         .expect_err("expected protocol error when server skips hello");
     let s = format!("{err}");
     assert!(s.contains("expected server hello"), "unexpected error: {s}");
+}
+
+// ---------------------------------------------------------------------------
+// Action::AllIn resolves to the shove the table offers (#313)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn resolve_all_in_raises_to_max_raise_when_raise_is_offered() {
+    let action = _resolve_all_in(Action::AllIn, &strings(&["fold", "call", "raise"]), 995);
+    assert_eq!(action, Action::Raise(995));
+}
+
+#[test]
+fn resolve_all_in_calls_when_raise_is_not_offered() {
+    let action = _resolve_all_in(Action::AllIn, &strings(&["fold", "call"]), 0);
+    assert_eq!(action, Action::Call);
+}
+
+#[test]
+fn resolve_all_in_checks_when_neither_raise_nor_call_is_offered() {
+    let action = _resolve_all_in(Action::AllIn, &strings(&["check"]), 0);
+    assert_eq!(action, Action::Check);
+}
+
+#[test]
+fn resolve_all_in_keeps_an_offered_all_in() {
+    let action = _resolve_all_in(Action::AllIn, &strings(&["fold", "call", "all_in"]), 500);
+    assert_eq!(action, Action::AllIn);
+}
+
+#[test]
+fn resolve_all_in_leaves_other_actions_alone() {
+    let valid = strings(&["fold", "check", "call", "raise"]);
+    for action in [Action::Fold, Action::Check, Action::Call, Action::Raise(40)] {
+        assert_eq!(_resolve_all_in(action.clone(), &valid, 995), action);
+    }
+}
+
+struct ShoveBot;
+impl Bot for ShoveBot {
+    fn decide(&mut self, _state: &GameState) -> Action {
+        Action::AllIn
+    }
+}
+
+async fn shove_turn_action(valid_actions: Value, to_call: i64, max_raise: i64) -> Value {
+    let server_hello = json!({"type": "hello", "match_id": "m_test", "seq": 1});
+    let turn_request = json!({
+        "type": "turn_request",
+        "seq": 2,
+        "request_id": "req_shove",
+        "valid_actions": valid_actions,
+        "state": {
+            "phase": "preflop",
+            "your_hole_cards": ["Ah", "Kd"],
+            "your_stack": 995,
+            "to_call": to_call,
+            "min_raise": 20,
+            "max_raise": max_raise,
+        },
+    });
+    let match_end = json!({"type": "match_end", "seq": 3, "reason": "complete"});
+    let mut reader = ScriptedReader {
+        messages: vec![
+            server_hello.to_string(),
+            turn_request.to_string(),
+            match_end.to_string(),
+        ],
+        index: 0,
+    };
+    let mut writer = CapturingWriter::default();
+    _run_session(&mut reader, &mut writer, &mut ShoveBot, &ctx())
+        .await
+        .unwrap();
+    let sent = writer.sent.lock().unwrap().clone();
+    let turn_actions: Vec<Value> = sent
+        .iter()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .filter(|m| m["type"] == "turn_action")
+        .collect();
+    assert_eq!(turn_actions.len(), 1, "expected one turn_action: {sent:?}");
+    turn_actions[0].clone()
+}
+
+#[tokio::test]
+async fn run_session_sends_all_in_as_a_raise_to_max_raise() {
+    let action = shove_turn_action(json!(["fold", "call", "raise"]), 5, 995).await;
+    assert_eq!(action["action"], "raise");
+    assert_eq!(action["params"], json!({"amount": 995}));
+}
+
+#[tokio::test]
+async fn run_session_sends_all_in_as_a_call_without_a_raise() {
+    let action = shove_turn_action(json!(["fold", "call"]), 995, 0).await;
+    assert_eq!(action["action"], "call");
+    assert_eq!(action["params"], json!({}));
 }

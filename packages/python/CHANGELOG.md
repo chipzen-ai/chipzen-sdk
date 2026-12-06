@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`Action.all_in()` now shoves** (#313). Poker tables offer no `all_in`
+  action, so it was rejected and the retry checked or folded. The session now
+  sends it as the shove the turn offers: `raise` to `state.max_raise` when
+  `raise` is offered, else `call`, else `check`. A table that does offer
+  `all_in` still gets `all_in`.
+
 ## [0.8.0] — 2026-12-05
 
 Minor release. It adds two games, chess and Fog of War, with their bot base

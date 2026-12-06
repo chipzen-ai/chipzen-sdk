@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **`Action.allIn()` now shoves** (#313). Poker tables offer no `all_in`
+  action, so it was rejected and the retry checked or folded. The session now
+  sends it as the shove the turn offers: `raise` to `state.maxRaise` when
+  `raise` is offered, else `call`, else `check`. A table that does offer
+  `all_in` still gets `all_in`.
 - **`ws` floor raised to `^8.21.0`.** Versions below 8.21.0 carry a
   memory-exhaustion DoS (GHSA-96hv-2xvq-fx4p) and, below 8.20.1, an
   uninitialized-memory disclosure in `close()` (GHSA-58qx-3vcg-4xpx). The SDK

@@ -14,6 +14,7 @@ from chipzen.client import (
     SUPPORTED_PROTOCOL_VERSIONS,
     BotDecisionError,
     _extract_match_id,
+    _resolve_all_in,
     _run_session,
     _safe_fallback_action,
 )
@@ -753,3 +754,90 @@ def test_safe_fallback_prefers_check_over_fold():
     assert _safe_fallback_action(["check", "fold", "call"]).action == "check"
     assert _safe_fallback_action(["fold"]).action == "fold"
     assert _safe_fallback_action([]).action == "fold"
+
+
+# --- Action.all_in() resolves to the shove the table offers (#313) ---------
+
+
+def test_resolve_all_in_raises_to_max_raise_when_raise_is_offered():
+    action = _resolve_all_in(Action.all_in(), ["fold", "call", "raise"], 995)
+    assert action == Action.raise_to(995)
+    assert action.to_wire() == {"action": "raise", "params": {"amount": 995}}
+
+
+def test_resolve_all_in_calls_when_raise_is_not_offered():
+    # Facing a bet bigger than the stack: no raise, the call is the shove.
+    assert _resolve_all_in(Action.all_in(), ["fold", "call"], 0) == Action.call()
+
+
+def test_resolve_all_in_checks_when_neither_raise_nor_call_is_offered():
+    assert _resolve_all_in(Action.all_in(), ["check"], 0) == Action.check()
+
+
+def test_resolve_all_in_keeps_an_offered_all_in():
+    action = _resolve_all_in(Action.all_in(), ["fold", "call", "all_in"], 500)
+    assert action == Action.all_in()
+
+
+def test_resolve_all_in_leaves_other_actions_alone():
+    for action in (Action.fold(), Action.check(), Action.call(), Action.raise_to(40)):
+        assert _resolve_all_in(action, ["fold", "check", "call", "raise"], 995) is action
+
+
+@pytest.mark.asyncio
+async def test_all_in_is_sent_as_a_raise_to_max_raise():
+    """A bot that returns ``Action.all_in()`` sends ``raise`` to ``max_raise``.
+
+    Poker tables never offer ``all_in``; sending it was rejected and the
+    retry checked or folded instead of shoving (chipzen-ai/chipzen-sdk#313).
+    """
+
+    class ShoveBot(ChipzenBot):
+        def decide(self, state: GameState) -> Action:
+            return Action.all_in()
+
+    mock_ws = MockWebSocket(
+        [_server_hello(), _match_start(), _round_start(), _turn_request(), _match_end(seq=5)]
+    )
+    await _run_session(
+        mock_ws,
+        ShoveBot(),
+        match_id=MATCH_ID,
+        token="",
+        ticket=None,
+        client_name="chipzen-sdk-test",
+        client_version="0.2.0",
+    )
+
+    sent = [json.loads(s) for s in mock_ws.sent]
+    turn_actions = [s for s in sent if s["type"] == "turn_action"]
+    assert len(turn_actions) == 1
+    assert turn_actions[0]["action"] == "raise"
+    assert turn_actions[0]["params"] == {"amount": 995}
+
+
+@pytest.mark.asyncio
+async def test_all_in_without_a_raise_is_sent_as_a_call():
+    class ShoveBot(ChipzenBot):
+        def decide(self, state: GameState) -> Action:
+            return Action.all_in()
+
+    turn = _turn_request()
+    turn["valid_actions"] = ["fold", "call"]
+    turn["state"] = {**turn["state"], "to_call": 995, "max_raise": 0}
+    mock_ws = MockWebSocket(
+        [_server_hello(), _match_start(), _round_start(), turn, _match_end(seq=5)]
+    )
+    await _run_session(
+        mock_ws,
+        ShoveBot(),
+        match_id=MATCH_ID,
+        token="",
+        ticket=None,
+        client_name="chipzen-sdk-test",
+        client_version="0.2.0",
+    )
+
+    sent = [json.loads(s) for s in mock_ws.sent]
+    turn_actions = [s for s in sent if s["type"] == "turn_action"]
+    assert [(t["action"], t["params"]) for t in turn_actions] == [("call", {})]

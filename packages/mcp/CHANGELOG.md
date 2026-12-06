@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`act` with `all_in` now shoves** (#313). Poker tables offer no `all_in`
+  action, so it was rejected and the retry checked or folded. `act` now sends
+  it as the shove the pending turn offers: `raise` to `state.max_raise` when
+  `raise` is offered, else `call`, else `check`, and its answer names the
+  action and amount it sent.
+
 ## [0.3.3] — 2026-11-12
 
 Patch release: `uvx chipzen-mcp` now starts on Intel Macs. The tools are

@@ -131,6 +131,12 @@ export class Action {
     return new Action("raise", amount);
   }
 
+  /**
+   * Shove. Poker tables offer no `all_in` action, so the session sends this
+   * as `raise` to `state.maxRaise` when `raise` is offered, else `call`, else
+   * `check` (chipzen-ai/chipzen-sdk#313). A table that does offer `all_in`
+   * gets `all_in`.
+   */
   static allIn(): Action {
     return new Action("all_in");
   }
@@ -504,8 +510,9 @@ export interface GameState {
  *
  * In general a legal raise is `min(minRaise, maxRaise) <= amount <= maxRaise`
  * (POKER-GAME-STATE-PROTOCOL section 5.4). Shove with
- * `raiseTo(state.maxRaise)`, not `Action.allIn()`: poker tables do not offer
- * `all_in` (chipzen-ai/chipzen-sdk#313).
+ * `raiseTo(state.maxRaise)`, or with `Action.allIn()`, which the SDK sends as
+ * that raise because poker tables do not offer `all_in`
+ * (chipzen-ai/chipzen-sdk#313).
  */
 export function isAllInOnlyRaise(
   state: Pick<GameState, "validActions" | "minRaise" | "maxRaise">,

@@ -11,7 +11,9 @@ chipzen-ai/Chipzen#3748):
 ``get_match_state``     Explicit re-read of one match's pending turn.
 ``act``                 Submit fold/check/call/raise/all_in for a pending
                         turn -- quoting that turn's ``request_id`` so a late
-                        decision can never land on a newer turn.
+                        decision can never land on a newer turn. ``all_in``
+                        is sent as ``raise`` to ``max_raise`` (else ``call``,
+                        else ``check``).
 ``list_matches``        All in-flight/recent matches at a glance.
 ``get_last_result``     Round/match outcome (winners, payouts, showdown).
 ``challenge_house_bot`` START an unrated ~30s-clock practice match vs a house
@@ -167,6 +169,8 @@ Rules of the road:
   server-side, never rejected for range). min_raise is not capped by your
   stack: when it is above max_raise, the only legal raise is the all-in,
   amount = state.max_raise.
+- `all_in` is a shortcut for the shove: it is sent as `raise` with amount =
+  state.max_raise when `raise` is offered, else `call`, else `check`.
 - Card notation: rank+suit, e.g. "Ah" = ace of hearts, "Td" = ten of
   diamonds. State semantics: docs/protocol/POKER-GAME-STATE-PROTOCOL.md.
 """
@@ -416,6 +420,26 @@ def get_match_state_impl(registry: TurnRegistry, match_id: str) -> dict[str, Any
     return view
 
 
+def resolve_all_in(valid_actions: list[str], max_raise: int) -> Action:
+    """The shove a poker table offers for ``all_in`` (chipzen-ai/chipzen-sdk#313).
+
+    Poker tables offer no ``all_in`` action: a shove is ``raise`` to
+    ``max_raise`` (POKER-GAME-STATE-PROTOCOL section 2), and a bare
+    ``all_in`` is rejected and retried as check or fold. So ``all_in`` is
+    resolved against the turn's offered actions: ``raise`` to ``max_raise``
+    when ``raise`` is offered, else ``call`` when ``call`` is offered (a call
+    is capped at your stack), else ``check``. A table that does offer
+    ``all_in`` gets it as is.
+    """
+    if "all_in" in valid_actions:
+        return Action.all_in()
+    if "raise" in valid_actions:
+        return Action.raise_to(int(max_raise))
+    if "call" in valid_actions:
+        return Action.call()
+    return Action.check()
+
+
 def act_impl(
     registry: TurnRegistry,
     match_id: str,
@@ -448,6 +472,17 @@ def act_impl(
                 "(min(state.min_raise, state.max_raise) <= amount <= state.max_raise)",
             }
         chosen = Action.raise_to(int(amount))
+    elif action == "all_in":
+        # Resolve against the turn being answered. With a request_id that
+        # names another turn, submit_action below refuses it as stale_turn.
+        pending = registry.pending_turn(match_id)
+        if pending is not None and request_id in (None, pending[0]):
+            state = pending[1]
+            chosen = resolve_all_in(
+                list(state.get("valid_actions") or []), int(state.get("max_raise") or 0)
+            )
+        else:
+            chosen = Action.all_in()
     else:
         chosen = getattr(Action, action)()
 
@@ -470,6 +505,16 @@ def act_impl(
             "error": "no_pending_turn",
             "note": "Nothing is awaiting your action in this match (not your "
             "turn, the match ended, or the decision clock already expired).",
+        }
+    if action == "all_in":
+        sent_amount = chosen.amount if chosen.action == "raise" else None
+        return {
+            "accepted": True,
+            "action": chosen.action,
+            "amount": sent_amount,
+            "request_id": request_id,
+            "note": "all_in is sent as the shove this turn offers: raise to "
+            "state.max_raise, else call, else check.",
         }
     return {"accepted": True, "action": action, "amount": amount, "request_id": request_id}
 
@@ -746,7 +791,8 @@ def build_server(
         """Play your pending turn. action is one of fold/check/call/raise/
         all_in; `raise` needs amount = the TOTAL bet size (min(min_raise,
         max_raise) <= amount <= max_raise; clamped server-side; a short
-        stack's only raise is amount = max_raise). request_id: pass the
+        stack's only raise is amount = max_raise). all_in is sent as raise to
+        max_raise when raise is offered, else call, else check. request_id: pass the
         request_id of the turn you are answering (from wait_for_turn /
         get_match_state) -- STRONGLY RECOMMENDED. It pins the action to that
         exact turn: if the turn is gone (you thought past the clock and the
