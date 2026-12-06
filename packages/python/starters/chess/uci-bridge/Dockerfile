@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# IP-protected Chipzen chess bot image for the UCI bridge (PREVIEW: chess is
-# not live yet).
+# IP-protected Chipzen chess bot image for the UCI bridge.
 #
 # Put your UCI engine, built for Linux x86-64, in the engine/ folder next to
 # this file, named `engine` (engine/engine). The image copies the folder to

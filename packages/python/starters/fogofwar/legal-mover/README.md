@@ -1,7 +1,7 @@
-# Legal mover: a Fog of War starter (preview)
+# Legal mover: a Fog of War starter
 
-> **Preview: Fog of War is not live on Chipzen yet.** This starter needs the
-> `chipzen-bot` release that adds Fog of War, which is not out yet.
+This starter needs `chipzen-bot` 0.8.0 or later, the first release with Fog of
+War.
 
 **Style: greedy.** Fog of War is chess where you see only part of the board,
 and capturing the king wins: there is no check and no mate. Every move this

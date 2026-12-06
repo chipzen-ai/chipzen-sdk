@@ -1,7 +1,6 @@
-# Legal mover: a chess starter (preview)
+# Legal mover: a chess starter
 
-> **Preview: chess is not live on Chipzen yet.** This starter needs the
-> `chipzen-bot` release that adds chess, which is not out yet.
+This starter needs `chipzen-bot` 0.8.0 or later, the first release with chess.
 
 **Style: greedy.** Every move it takes the most valuable piece it can capture,
 else promotes a pawn to a queen, else plays a random legal move.

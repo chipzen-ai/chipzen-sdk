@@ -13,7 +13,7 @@ inline templates wrote a ``main.py`` with no ``main()`` and no Dockerfile).
 
 ``--template`` picks another starter: ``chess`` (the legal-move chess starter),
 ``chess-uci`` (the UCI bridge) or ``fogofwar`` (the legal-move Fog of War
-starter). All three are PREVIEW: chess and Fog of War are not live yet.
+starter).
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ PACKAGED_STARTER = "_starters/python"
 #: data, so it reads the files from here.
 SOURCE_STARTER = Path(__file__).resolve().parent.parent.parent / "starters" / "python"
 
-#: The chess starters (PREVIEW: chess is not live). Same scheme as the Python
+#: The chess starters. Same scheme as the Python
 #: starter: the wheel carries each as package data, a source checkout reads
 #: the folder itself, and a test pins each list against its folder and the
 #: wheel mapping.
@@ -62,7 +62,7 @@ CHESS_STARTER_FILES = (
 )
 CHESS_UCI_STARTER_FILES = (*CHESS_STARTER_FILES, "engine/README.md")
 
-#: The Fog of War starter (PREVIEW: not live). Same files as the chess one.
+#: The Fog of War starter. Same files as the chess one.
 FOGOFWAR_STARTER_FILES = CHESS_STARTER_FILES
 
 
@@ -135,7 +135,7 @@ def scaffold_bot(
         name: Name of the bot project (used as directory name).
         parent_dir: Where to create the directory (default: cwd).
         template: Which starter: ``"python"`` (the default, a poker bot),
-            ``"chess"``, ``"chess-uci"`` or ``"fogofwar"`` (all preview).
+            ``"chess"``, ``"chess-uci"`` or ``"fogofwar"``.
 
     Returns:
         Path to the created directory.
@@ -197,8 +197,7 @@ def init_cli(args: list[str] | None = None) -> None:
         help=(
             "Which starter to write: python (a poker bot, the default), chess (picks a "
             "legal move), chess-uci (a bridge to your UCI engine) or fogofwar (a Fog of War "
-            "bot that picks a legal move). Chess and Fog of War are a PREVIEW: not live on "
-            "Chipzen yet."
+            "bot that picks a legal move)."
         ),
     )
 

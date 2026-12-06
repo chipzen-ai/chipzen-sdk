@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "chipzen-bot"
-version = "0.7.2"
+version = "0.8.0"
 description = "Build, test, and deploy poker bots for the Chipzen AI competition platform"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -76,7 +76,7 @@ packages = ["src/chipzen"]
 "starters/python/.dockerignore" = "chipzen/_starters/python/.dockerignore"
 "starters/python/README.md" = "chipzen/_starters/python/README.md"
 "starters/python/.gitignore" = "chipzen/_starters/python/.gitignore"
-# The chess starters (PREVIEW: chess is not live), for `init --template chess`
+# The chess starters, for `init --template chess`
 # and `--template chess-uci`. Keep equal to chipzen.scaffold.TEMPLATES.
 "starters/chess/legal-mover/bot.py" = "chipzen/_starters/chess-legal-mover/bot.py"
 "starters/chess/legal-mover/requirements.txt" = "chipzen/_starters/chess-legal-mover/requirements.txt"
@@ -91,7 +91,7 @@ packages = ["src/chipzen"]
 "starters/chess/uci-bridge/README.md" = "chipzen/_starters/chess-uci-bridge/README.md"
 "starters/chess/uci-bridge/.gitignore" = "chipzen/_starters/chess-uci-bridge/.gitignore"
 "starters/chess/uci-bridge/engine/README.md" = "chipzen/_starters/chess-uci-bridge/engine/README.md"
-# The Fog of War starter (PREVIEW: not live), for `init --template fogofwar`.
+# The Fog of War starter, for `init --template fogofwar`.
 "starters/fogofwar/legal-mover/bot.py" = "chipzen/_starters/fogofwar-legal-mover/bot.py"
 "starters/fogofwar/legal-mover/requirements.txt" = "chipzen/_starters/fogofwar-legal-mover/requirements.txt"
 "starters/fogofwar/legal-mover/Dockerfile" = "chipzen/_starters/fogofwar-legal-mover/Dockerfile"

@@ -62,10 +62,10 @@ __all__ = [
     "TurnResult",
     # Big Bad Bots bot authoring (state models: chipzen.bigbadbots)
     "BigBadBotsBot",
-    # Chess bot authoring, PREVIEW: chess is not live (state models:
+    # Chess bot authoring (state models:
     # chipzen.chess; UCI bridge: chipzen.chess_uci; docs/CHESS-BOTS.md)
     "ChessBot",
-    # Fog of War bot authoring, PREVIEW: not live (state models:
+    # Fog of War bot authoring (state models:
     # chipzen.fogofwar; docs/CHESS-BOTS.md)
     "FogOfWarBot",
     # Parsing by the table's state_shape (Big Bad Bots models: chipzen.bigbadbots)

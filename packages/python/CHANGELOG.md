@@ -8,11 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added (preview: chess is not live on Chipzen yet)
+## [0.8.0] — 2026-12-05
 
-- **Chess bots, standard chess (rule set `chess-1.0`).** Preview only: chess
-  cannot be played on the platform yet, and the field names may change before
-  it goes live. See [`docs/CHESS-BOTS.md`](../../docs/CHESS-BOTS.md).
+Minor release. It adds two games, chess and Fog of War, with their bot base
+classes, starters and `validate` checks, and one poker property,
+`GameState.is_all_in_only_raise`. Bots written for 0.7 keep working without
+changes. Upgrade with `pip install -U chipzen-bot`.
+
+### Added
+
+- **Chess bots, standard chess (rule set `chess-1.0`).** See
+  [`docs/CHESS-BOTS.md`](../../docs/CHESS-BOTS.md).
   - `chipzen.chess`: typed models for `state_shape: "chess"` (`ChessState`,
     `ChessClock`, `ChessGameConfig` with `engine_version`, `window_ms`,
     `bank_ms` and `ply_cap`), `ChessState.own_moves_left`, and
@@ -31,8 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     against recorded requests from Chipzen's chess engine.
   - The SDK has no chess rules and no chess library: it only reads the legal
     moves each request lists.
-- **Fog of War bots (rule set `fogofwar-1.0`, game `fogofwar`).** Preview
-  only, like chess ([#300](https://github.com/chipzen-ai/chipzen-sdk/issues/300)).
+- **Fog of War bots (rule set `fogofwar-1.0`, game `fogofwar`)**
+  ([#300](https://github.com/chipzen-ai/chipzen-sdk/issues/300)).
   See [`docs/CHESS-BOTS.md`](../../docs/CHESS-BOTS.md) section 8.
   - `chipzen.fogofwar`: strict models for `state_shape: "fogofwar"`
     (`FogOfWarState`: `my_moves`, `visible`, `pieces`, `castling`,
@@ -48,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A starter, `chipzen-sdk init <name> --template fogofwar`, and
     `chipzen-sdk validate` Fog of War checks against requests recorded from
     the platform's engine (`scripts/extract_fogofwar_fixtures.py`).
+- **`GameState.is_all_in_only_raise`** (#272). `min_raise` is not capped by
+  your stack, so with less behind than a full raise it is larger than
+  `max_raise` while `raise` is still offered. The only legal raise is then the
+  all-in, `Action.raise_to(state.max_raise)`, and this property is `True` in
+  exactly that spot. The `decide()` docs no longer say a raise must satisfy
+  `min_raise <= amount <= max_raise`; a legal amount is
+  `min(min_raise, max_raise) <= amount <= max_raise`. `min_raise` itself is
+  unchanged.
 
 ### Fixed
 
@@ -57,17 +71,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `max_matches` was reached) could be missing from the returned results,
   because its done callback had not run yet. The teardown now gives those
   callbacks one more loop turn.
-
-### Added
-
-- **`GameState.is_all_in_only_raise`** (#272). `min_raise` is not capped by
-  your stack, so with less behind than a full raise it is larger than
-  `max_raise` while `raise` is still offered. The only legal raise is then the
-  all-in, `Action.raise_to(state.max_raise)`, and this property is `True` in
-  exactly that spot. The `decide()` docs no longer say a raise must satisfy
-  `min_raise <= amount <= max_raise`; a legal amount is
-  `min(min_raise, max_raise) <= amount <= max_raise`. `min_raise` itself is
-  unchanged.
 
 ## [0.7.2] — 2026-12-03
 
@@ -744,6 +747,7 @@ debugging at the wire level:
 Apache-2.0 (changed from MIT in earlier internal builds — aligns with
 the chipzen-sdk repo's root LICENSE).
 
+[0.8.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.8.0
 [0.7.2]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.7.2
 [0.7.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.7.1
 [0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.7.0

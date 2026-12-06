@@ -1,9 +1,7 @@
-# Chess starters (preview)
+# Chess starters
 
-> **Preview: chess is not live on Chipzen yet.** These starters build against
-> the chess support in this repository, which is not in a released
-> `chipzen-bot` yet. Their `requirements.txt` will point at the first release
-> that carries it. Field names may still change before chess goes live.
+These starters need `chipzen-bot` 0.8.0 or later, the first release with
+chess; their `requirements.txt` pins `chipzen-bot~=0.8`.
 
 Two ready-to-run chess bots, one folder each:
 

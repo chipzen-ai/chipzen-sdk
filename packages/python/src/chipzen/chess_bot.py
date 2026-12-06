@@ -1,4 +1,4 @@
-"""Base class for chess bots. PREVIEW: chess is not live on Chipzen yet.
+"""Base class for chess bots.
 
 Subclass :class:`ChessBot` and implement :meth:`~ChessBot.choose_move`: it
 gets a :class:`~chipzen.chess.ChessState` and returns one of
@@ -159,7 +159,7 @@ class MoveListBot(ChipzenBot):
 
 
 class ChessBot(MoveListBot):
-    """Base class for a chess bot. Preview: chess is not live on Chipzen yet.
+    """Base class for a chess bot.
 
     Implement :meth:`choose_move`. Everything else has a working default.
 
