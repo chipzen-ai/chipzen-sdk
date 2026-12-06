@@ -302,6 +302,7 @@ function _decide(
     }
     action = _safeFallbackAction(validActions, state);
   }
+  action = _resolveAllIn(action, state.validActions, state.maxRaise);
   return { action, latencyMs: Date.now() - start };
 }
 
@@ -944,6 +945,29 @@ export function _waitForOpen(ws: WebSocket): Promise<void> {
     ws.once("open", onOpen);
     ws.once("error", onError);
   });
+}
+
+/**
+ * Turn an `Action.allIn()` into the shove the table offers.
+ *
+ * Poker tables offer no `all_in` action: a shove is `raise` to `maxRaise`
+ * (POKER-GAME-STATE-PROTOCOL section 2), and sending `all_in` gets
+ * `action_rejected`. So an all-in is resolved against the offered actions at
+ * send time: `raise` to `maxRaise` when `raise` is offered, else `call` when
+ * `call` is offered (a call is capped at your stack), else `check`. A table
+ * that does offer `all_in` gets it as is. Every other action is returned
+ * unchanged.
+ */
+export function _resolveAllIn(
+  action: Action,
+  validActions: readonly string[] | undefined,
+  maxRaise: number,
+): Action {
+  const valid = new Set(validActions ?? []);
+  if (action.action !== "all_in" || valid.has("all_in")) return action;
+  if (valid.has("raise")) return Action.raiseTo(maxRaise);
+  if (valid.has("call")) return Action.call();
+  return Action.check();
 }
 
 /**

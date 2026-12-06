@@ -103,6 +103,26 @@ def _safe_fallback_action(valid_actions: list[str], state: GameState | None = No
     return Action.fold()
 
 
+def _resolve_all_in(action: Action, valid_actions: list[str], max_raise: int) -> Action:
+    """Turn an ``Action.all_in()`` into the shove the table offers.
+
+    Poker tables offer no ``all_in`` action: a shove is ``raise`` to
+    ``max_raise`` (POKER-GAME-STATE-PROTOCOL section 2), and sending
+    ``all_in`` gets ``action_rejected``. So an all-in is resolved against the
+    offered actions at send time: ``raise`` to ``max_raise`` when ``raise`` is
+    offered, else ``call`` when ``call`` is offered (a call is capped at your
+    stack), else ``check``. A table that does offer ``all_in`` gets it as is.
+    Every other action is returned unchanged.
+    """
+    if action.action != "all_in" or "all_in" in valid_actions:
+        return action
+    if "raise" in valid_actions:
+        return Action.raise_to(max_raise)
+    if "call" in valid_actions:
+        return Action.call()
+    return Action.check()
+
+
 def _ofc_default_placement(state: GameState | None = None) -> Action:
     """Pineapple OFC: the protocol's default placement.
 
@@ -442,6 +462,8 @@ async def _session_loop(
                 raise BotDecisionError(message)
             logger.error("%s; sending the protocol's default placement", message)
             action = _safe_fallback_action(state.valid_actions, state)
+        if isinstance(action, Action):
+            action = _resolve_all_in(action, state.valid_actions, state.max_raise)
         return action, (time.monotonic() - start) * 1000.0
 
     def _call_hook(hook: Any, *args: Any) -> None:

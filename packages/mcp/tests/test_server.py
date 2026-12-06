@@ -5,6 +5,7 @@ import json
 import time
 
 import pytest
+from chipzen import Action
 
 from chipzen_mcp.bridge import ExternalSession, TurnRegistry, TurnSnapshot
 from chipzen_mcp.config import McpConfig
@@ -24,6 +25,7 @@ from chipzen_mcp.server import (
     list_matches_impl,
     list_remote_challenges_impl,
     rated_queue_status_impl,
+    resolve_all_in,
     wait_for_turn_impl,
 )
 
@@ -152,6 +154,61 @@ class TestAct:
         registry = TurnRegistry()
         _publish(registry)
         assert act_impl(registry, MATCH, action)["accepted"] is True
+
+
+class TestActAllIn:
+    """chipzen-ai/chipzen-sdk#313: ``all_in`` is sent as the shove the turn offers."""
+
+    @staticmethod
+    def _publish_turn(registry: TurnRegistry, state: dict, request_id: str = "req-1"):
+        now = time.time()
+        return registry.publish_turn(
+            TurnSnapshot(
+                match_id=MATCH,
+                request_id=request_id,
+                published_at=now,
+                deadline_at=now + 30.0,
+                state=state,
+            )
+        )
+
+    def test_all_in_is_a_raise_to_max_raise_when_raise_is_offered(self) -> None:
+        registry = TurnRegistry()
+        pending = self._publish_turn(
+            registry, {"valid_actions": ["fold", "call", "raise"], "max_raise": 995}
+        )
+        result = act_impl(registry, MATCH, "all_in", request_id="req-1")
+        assert result["accepted"] is True
+        assert (result["action"], result["amount"]) == ("raise", 995)
+        assert "max_raise" in result["note"]
+        assert pending.action is not None
+        assert pending.action.to_wire() == {"action": "raise", "params": {"amount": 995}}
+
+    def test_all_in_is_a_call_without_a_raise(self) -> None:
+        registry = TurnRegistry()
+        pending = self._publish_turn(registry, {"valid_actions": ["fold", "call"], "max_raise": 0})
+        result = act_impl(registry, MATCH, "all_in")
+        assert (result["action"], result["amount"]) == ("call", None)
+        assert pending.action is not None and pending.action.action == "call"
+
+    def test_all_in_is_a_check_without_raise_or_call(self) -> None:
+        registry = TurnRegistry()
+        pending = self._publish_turn(registry, {"valid_actions": ["check"], "max_raise": 0})
+        assert act_impl(registry, MATCH, "all_in")["action"] == "check"
+        assert pending.action is not None and pending.action.action == "check"
+
+    def test_all_in_for_a_stale_turn_is_refused(self) -> None:
+        registry = TurnRegistry()
+        self._publish_turn(registry, {"valid_actions": ["fold", "call", "raise"]}, "B")
+        result = act_impl(registry, MATCH, "all_in", request_id="A")
+        assert result["accepted"] is False and result["error"] == "stale_turn"
+        assert registry.pending_request_id(MATCH) == "B"
+
+    def test_resolve_all_in(self) -> None:
+        assert resolve_all_in(["fold", "call", "raise"], 500) == Action.raise_to(500)
+        assert resolve_all_in(["fold", "call"], 0) == Action.call()
+        assert resolve_all_in(["check"], 0) == Action.check()
+        assert resolve_all_in(["fold", "call", "all_in"], 500) == Action.all_in()
 
 
 class TestActRequestId:

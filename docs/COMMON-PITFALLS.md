@@ -414,9 +414,10 @@ return {"action": "raise", "params": {"amount": target}}
 Always **clamp to `[min_raise, max_raise]`** as a safety net. Pot-sized
 raises in particular can over-shoot `max_raise` (your effective
 all-in). When that happens, send `raise_to(max_raise)`, not
-`raise_to(max_raise+1)` and not `Action.all_in()`: poker tables do not
-offer `all_in`, so it ends up as a check or fold
-([#313](https://github.com/chipzen-ai/chipzen-sdk/issues/313)).
+`raise_to(max_raise+1)`. `Action.all_in()` works too: poker tables do not
+offer `all_in`, so the SDK sends it as `raise` to `max_raise` (else `call`,
+else `check`) ([#313](https://github.com/chipzen-ai/chipzen-sdk/issues/313)).
+On raw WebSocket, never send `{"action": "all_in"}`: it is rejected.
 
 **Short stacks.** `min_raise` is not capped by your stack. With less
 behind than a full raise you see `min_raise > max_raise` and `raise` still

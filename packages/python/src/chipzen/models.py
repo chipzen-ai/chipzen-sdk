@@ -154,8 +154,9 @@ class Action:
     """An action to send to the server.
 
     Attributes:
-        action: The action name. NLHE offers "fold", "check", "call",
-                "raise" and "all_in"; variant tables add "draw" (2-7 Triple
+        action: The action name. NLHE offers "fold", "check", "call" and
+                "raise" ("all_in" is sent as a raise to ``max_raise``, see
+                :meth:`all_in`); variant tables add "draw" (2-7 Triple
                 Draw) and "place" (Pineapple OFC). Held as a plain string
                 rather than an enum so a table speaking a vocabulary this
                 SDK release predates is still expressible.
@@ -229,6 +230,11 @@ class Action:
 
     @classmethod
     def all_in(cls) -> Action:
+        """Shove. Poker tables offer no ``all_in`` action, so the session sends
+        this as ``raise`` to ``state.max_raise`` when ``raise`` is offered, else
+        ``call``, else ``check`` (chipzen-ai/chipzen-sdk#313). A table that does
+        offer ``all_in`` gets ``all_in``.
+        """
         return cls(action="all_in")
 
     # ------------------------------------------------------------------
@@ -545,8 +551,9 @@ class GameState:
         In general a legal raise is
         ``min(min_raise, max_raise) <= amount <= max_raise``
         (POKER-GAME-STATE-PROTOCOL section 5.4). Shove with
-        ``raise_to(max_raise)``, not ``Action.all_in()``: poker tables do not
-        offer ``all_in`` (chipzen-ai/chipzen-sdk#313).
+        ``raise_to(max_raise)``, or with ``Action.all_in()``, which the SDK
+        sends as that raise because poker tables do not offer ``all_in``
+        (chipzen-ai/chipzen-sdk#313).
         """
         return "raise" in self.valid_actions and self.max_raise < self.min_raise
 

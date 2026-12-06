@@ -98,19 +98,24 @@ Called every time the server sends a `turn_request` for your seat.
 
 - **Return contract:** one of `Action.fold()`, `Action.check()`,
   `Action.call()`, `Action.raise_to(amount)`, `Action.all_in()`. The
-  `action.action` string must be present in `state.valid_actions`; if
-  raising, a legal `amount` satisfies `min(state.min_raise,
-  state.max_raise) <= amount <= state.max_raise`. Both are **total bet
-  sizes**, not increments above the current bet.
+  `action.action` string must be present in `state.valid_actions`
+  (`Action.all_in()` is the exception: see **All-in** below); if raising,
+  a legal `amount` satisfies `min(state.min_raise, state.max_raise) <=
+  amount <= state.max_raise`. Both are **total bet sizes**, not
+  increments above the current bet.
 - **Short stacks:** `min_raise` is not capped by your stack. With less
   behind than a full raise, `min_raise > max_raise` while `raise` is still
   in `valid_actions`, and the only legal raise is the all-in:
   `Action.raise_to(state.max_raise)`. `state.is_all_in_only_raise` is
   `True` in exactly that spot (`isAllInOnlyRaise(state)` in JS,
   `state.is_all_in_only_raise()` in Rust). Do not gate raising on
-  `min_raise <= max_raise`, or a short stack never shoves. Shove with
-  `raise_to(max_raise)`, not `Action.all_in()`: poker tables do not offer
-  `all_in` ([#313](https://github.com/chipzen-ai/chipzen-sdk/issues/313)).
+  `min_raise <= max_raise`, or a short stack never shoves.
+- **All-in:** poker tables do not offer an `all_in` action; a shove is
+  `raise` to `max_raise`. `Action.all_in()` (`Action.allIn()` in JS,
+  `Action::AllIn` in Rust) is sent as exactly that: `raise` to
+  `state.max_raise` when `raise` is offered, else `call` (a call is capped
+  at your stack), else `check`
+  ([#313](https://github.com/chipzen-ai/chipzen-sdk/issues/313)).
 - **Timeout:** you must return within `turn_timeout_ms` (announced in
   `match_start`, default 5000 ms — see §6). Exceptions are caught by the
   SDK, which sends `fold` on your behalf and logs the traceback at
@@ -215,7 +220,7 @@ Built from the `turn_request` message. The full definition is in
 | `to_call` | `int` | Chips to call. `0` means you can check. |
 | `min_raise` | `int` | Minimum full raise-to (total bet): the current bet plus the last raise increment. Always sent; `valid_actions` says whether you may raise. Not capped by your stack, so it can exceed `max_raise`: then the only raise is the all-in, `amount = max_raise` (POKER-GAME-STATE-PROTOCOL section 5.4). |
 | `max_raise` | `int` | Maximum raise-to: your bet this round plus your stack (your all-in). Always sent. |
-| `valid_actions` | `list[str]` | Strings from `{"fold","check","call","raise","all_in"}`. |
+| `valid_actions` | `list[str]` | Strings from `{"fold","check","call","raise"}`. There is no `all_in`: a shove is `raise` to `max_raise`. |
 | `action_history` | `list[dict]` | All actions this hand, chronological, including synthetic blind/ante entries. |
 | `round_id` | `str` | Layer 1 round UUID. Empty in the local test harness. |
 | `request_id` | `str` | Layer 1 turn request ID. Empty in the local test harness. |
@@ -258,10 +263,12 @@ Action.fold()
 Action.check()
 Action.call()
 Action.raise_to(amount)   # amount is total bet, not increment
-Action.all_in()
+Action.all_in()          # sent as raise_to(max_raise), else call, else check
 ```
 
-The SDK serializes these into the two-layer wire format. Raise amounts are
+The SDK serializes these into the two-layer wire format. `Action.all_in()`
+has no wire string of its own: the SDK sends it as `raise` to `max_raise`
+when `raise` is offered, else `call`, else `check`. Raise amounts are
 total bets. A legal amount is `min(min_raise, max_raise) <= amount <=
 max_raise`; the server clamps an amount outside that range into it rather
 than rejecting it (POKER-GAME-STATE-PROTOCOL section 5.4). When
@@ -558,7 +565,10 @@ The full error-code taxonomy is sourced from the TRANSPORT spec at
 | `check` | `{}` |
 | `call` | `{}` |
 | `raise` | `{"amount": <int>}` where `min(min_raise, max_raise) <= amount <= max_raise` |
-| `all_in` | `{}` |
+
+There is no `all_in` string: a shove is `raise` with `amount = max_raise`,
+and `{"action": "all_in"}` is rejected (POKER-GAME-STATE-PROTOCOL section 2).
+The SDKs' all-in helpers send the `raise` for you.
 
 **Raise amounts are total bet sizes, not increments.** `raise` with
 `amount: 60` means "make the total bet 60", regardless of what you had

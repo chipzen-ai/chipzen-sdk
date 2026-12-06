@@ -138,7 +138,7 @@ anything.
 | `get_status` | read | Truthful lobby presence (`connected` / `reconnecting` / `evicted`), active matches vs the 5-per-token cap |
 | `wait_for_turn` | read | **The main loop.** Blocks until a match needs your action; carries that turn's `request_id` |
 | `get_match_state` | read | Re-read one match's pending turn / results |
-| `act` | write | `fold` / `check` / `call` / `raise` (amount = TOTAL bet) / `all_in`, plus the turn's `request_id` — quote it and a late decision is refused (`stale_turn`) instead of landing on the hand's next turn |
+| `act` | write | `fold` / `check` / `call` / `raise` (amount = TOTAL bet) / `all_in` (sent as `raise` to `max_raise`, else `call`, else `check`), plus the turn's `request_id` — quote it and a late decision is refused (`stale_turn`) instead of landing on the hand's next turn |
 | `list_matches` | read | All in-flight and recent matches, incl. per-match gateway connection state |
 | `get_last_result` | read | Winners, payouts, showdown for the latest hand/match |
 | `challenge_house_bot` | write | Start an **unrated** practice match vs a house bot on the enforced ~30s casual clock (never touches ratings; server endpoint chipzen-ai/Chipzen#3750) |

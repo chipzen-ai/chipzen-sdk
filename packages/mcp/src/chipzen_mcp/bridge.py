@@ -421,6 +421,15 @@ class TurnRegistry:
         pending.event.set()
         return SUBMIT_ACCEPTED
 
+    def pending_turn(self, match_id: str) -> tuple[str, dict[str, Any]] | None:
+        """``(request_id, state)`` of the turn pending on ``match_id``, if any."""
+        with self._lock:
+            record = self._matches.get(match_id)
+            if record is None or record.pending is None:
+                return None
+            snapshot = record.pending.snapshot
+            return snapshot.request_id, dict(snapshot.state)
+
     def pending_request_id(self, match_id: str) -> str | None:
         """``request_id`` of the turn currently pending on ``match_id``, if any."""
         with self._lock:

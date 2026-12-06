@@ -221,8 +221,9 @@ impl<C: std::fmt::Display, R: std::fmt::Display> From<(C, R)> for Placement {
 /// the server clamps it into `min(min_raise, max_raise)..=max_raise`.
 /// `min_raise` is not capped by your stack, so when it is larger than
 /// `max_raise` ([`GameState::is_all_in_only_raise`]) the only legal raise is
-/// the all-in, `Action::Raise(state.max_raise as u64)`. Shove that way, not
-/// with `Action::AllIn`, which poker tables do not offer
+/// the all-in, `Action::Raise(state.max_raise as u64)`. Poker tables offer no
+/// `all_in` action, so `Action::AllIn` is sent as exactly that shove:
+/// `raise` to `max_raise` when `raise` is offered, else `call`, else `check`
 /// (chipzen-ai/chipzen-sdk#313).
 ///
 /// 2-7 Triple Draw's `draw` action is `Action::Draw(discards)`, built with
@@ -490,8 +491,9 @@ impl GameState {
     /// In general a legal raise is
     /// `min(min_raise, max_raise) <= amount <= max_raise`
     /// (POKER-GAME-STATE-PROTOCOL section 5.4). Shove with
-    /// `Action::Raise(max_raise)`, not `Action::AllIn`: poker tables do not
-    /// offer `all_in` (chipzen-ai/chipzen-sdk#313).
+    /// `Action::Raise(max_raise)`, or with `Action::AllIn`, which the SDK
+    /// sends as that raise because poker tables do not offer `all_in`
+    /// (chipzen-ai/chipzen-sdk#313).
     pub fn is_all_in_only_raise(&self) -> bool {
         self.valid_actions.iter().any(|a| a == "raise") && self.max_raise < self.min_raise
     }
