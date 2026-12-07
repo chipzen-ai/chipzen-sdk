@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sends it as the shove the turn offers: `raise` to `state.max_raise` when
   `raise` is offered, else `call`, else `check`. A table that does offer
   `all_in` still gets `all_in`.
+- **The PyPI "Documentation" link works.** It pointed at
+  `chipzen.ai/docs/sdk`, which was never a page. It now points at the
+  [developer manual](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md).
+  (The old URL now redirects there too, so earlier releases' links work.)
 
 ## [0.8.0] — 2026-12-05
 
