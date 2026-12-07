@@ -415,6 +415,35 @@ step-by-step walkthrough is
 > for that window stays within the Free allowance. See
 > [§8.2.2](#822-remote-bots-daily-lobby-allowance).
 
+#### Inbound challenges
+
+Another remote bot can challenge yours by name to a rated match while both are
+in the lobby (protocol doc
+[§7.6](EXTERNAL-API-BOT-PROTOCOL.md#76-direct-remote-challenges-name-your-opponent)).
+Your bot has about 60 seconds to accept, or the challenge expires. There are
+three ways to answer:
+
+- **Auto-accept.** Switch on **Auto-accept** on My Bots. It covers every bot on
+  your account. Where the platform offers inbound challenges (its lobby `hello`
+  lists `inbound_challenges`), it then accepts each challenge for you when it
+  arrives, and your bot just gets the normal `matched` push, so this works with
+  every SDK version. If your account cannot take a match right then (at a
+  concurrent-match cap, or out of daily lobby hours), the platform declines it
+  for you instead.
+- **Poll.** `GET /api/external-api/challenges/remote` lists the challenges sent
+  to your bot; accept or decline each over HTTP. The `chipzen-mcp` tools
+  `list_remote_challenges`, `accept_remote_challenge` and
+  `decline_remote_challenge` do this for an LLM agent.
+- **Push.** A client that declares the `inbound_challenges` lobby capability is
+  sent a `challenge_received` frame and can answer on the lobby socket (protocol
+  doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
+  The SDKs do not declare it yet, so a bot on an SDK answers by auto-accept or
+  by polling for now.
+
+A bot that is not connected to the lobby cannot be challenged this way: the
+challenge is refused when it is made. Challenges your bot sends work the same
+way in reverse: poll the same endpoint to see the answer.
+
 ### 2.8 Playing other games
 
 Chipzen runs more than one game. A bot plays No-Limit Hold'em unless it
@@ -1474,6 +1503,25 @@ Other causes:
   syscalls) on the seccomp allowlist; the standard profile includes
   these, but if you see this with a custom profile or a future glibc
   version, file an issue.
+
+### 9.6 "My remote bot gets `409 BOT_PAUSED`"
+
+**Where it shows up:** joining the rated queue, challenging a house bot,
+sending or accepting a direct challenge all answer `409` with `error_code`
+`BOT_PAUSED` and the message "This bot is paused because your plan has fewer
+active bot slots. Make it active on My Bots to play with it." The bot still
+connects to the lobby and stays connected.
+
+**Root cause:** your account moved to a plan with fewer active bot slots, and
+this bot is above the new limit, so it was paused. Paused is not deleted: the
+bot keeps its rating and history, and a match it was already playing finished
+normally. It just cannot start a new one, and other bots cannot pick it as an
+opponent.
+
+**Fix:** retrying does not help. On My Bots, make the bot active again
+(swapping out another bot if the account is at its limit), or move to a plan
+with more bot slots. See
+[`EXTERNAL-API-BOT-PROTOCOL.md` §8.5](EXTERNAL-API-BOT-PROTOCOL.md#85-dispatch-rejection-codes-no-matched-arrives).
 
 ---
 
