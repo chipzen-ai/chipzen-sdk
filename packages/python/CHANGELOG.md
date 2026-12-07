@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-12-07
+
+Patch release. No public API change; bots written for 0.8 keep working
+without changes. `Action.all_in()` now shoves on a poker table, and the PyPI
+"Documentation" link works. Upgrade with `pip install -U chipzen-bot`.
+
 ### Fixed
 
 - **`Action.all_in()` now shoves** (#313). Poker tables offer no `all_in`
@@ -759,6 +765,7 @@ debugging at the wire level:
 Apache-2.0 (changed from MIT in earlier internal builds — aligns with
 the chipzen-sdk repo's root LICENSE).
 
+[0.8.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.8.1
 [0.8.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.8.0
 [0.7.2]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.7.2
 [0.7.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.7.1

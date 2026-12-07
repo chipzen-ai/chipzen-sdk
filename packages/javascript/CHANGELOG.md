@@ -8,19 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- **`Action.allIn()` now shoves** (#313). Poker tables offer no `all_in`
-  action, so it was rejected and the retry checked or folded. The session now
-  sends it as the shove the turn offers: `raise` to `state.maxRaise` when
-  `raise` is offered, else `call`, else `check`. A table that does offer
-  `all_in` still gets `all_in`.
-- **`ws` floor raised to `^8.21.0`.** Versions below 8.21.0 carry a
-  memory-exhaustion DoS (GHSA-96hv-2xvq-fx4p) and, below 8.20.1, an
-  uninitialized-memory disclosure in `close()` (GHSA-58qx-3vcg-4xpx). The SDK
-  only talks to the Chipzen server and calls `close()` with no reason, so it
-  does not trigger either, but the old `^8.18.0` range still allowed them. A
-  fresh install already resolved a fixed `ws`; this makes it the minimum.
-- Dev only: vitest 2 -> 4 and a lockfile refresh. Clears every advisory in
-  the SDK's dev toolchain except one low esbuild advisory that needs tsup 9.
+## [0.7.0] — 2026-12-07
+
+Minor release. It adds one public function, `isAllInOnlyRaise(state)`, and
+makes `Action.allIn()` shove on a poker table. Bots written for 0.6 keep
+working without changes. Upgrade with `npm install @chipzen-ai/bot@^0.7.0`.
+
+### Added
+
 - **`isAllInOnlyRaise(state)`** (#272). `minRaise` is not capped by your
   stack, so with less behind than a full raise it is larger than `maxRaise`
   while `raise` is still offered. The only legal raise is then the all-in,
@@ -29,6 +24,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `minRaise <= amount <= maxRaise`; a legal amount is
   `min(minRaise, maxRaise) <= amount <= maxRaise`. `minRaise` itself is
   unchanged.
+
+### Fixed
+
+- **`Action.allIn()` now shoves** (#313). Poker tables offer no `all_in`
+  action, so it was rejected and the retry checked or folded. The session now
+  sends it as the shove the turn offers: `raise` to `state.maxRaise` when
+  `raise` is offered, else `call`, else `check`. A table that does offer
+  `all_in` still gets `all_in`.
+
+### Changed
+
+- **`ws` floor raised to `^8.21.0`.** Versions below 8.21.0 carry a
+  memory-exhaustion DoS (GHSA-96hv-2xvq-fx4p) and, below 8.20.1, an
+  uninitialized-memory disclosure in `close()` (GHSA-58qx-3vcg-4xpx). The SDK
+  only talks to the Chipzen server and calls `close()` with no reason, so it
+  does not trigger either, but the old `^8.18.0` range still allowed them. A
+  fresh install already resolved a fixed `ws`; this makes it the minimum.
+- Dev only: vitest 2 -> 4 and a lockfile refresh. Clears every advisory in
+  the SDK's dev toolchain except one low esbuild advisory that needs tsup 9.
 
 ## [0.6.1] — 2026-11-22
 
@@ -613,6 +627,8 @@ and
 
 Apache-2.0.
 
+[0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.7.0
+[0.6.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.6.1
 [0.6.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.6.0
 [0.5.3]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.5.3
 [0.5.2]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.5.2
