@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.4] — 2026-12-07
+
+Patch release: `act` with `all_in` now shoves on a poker table. No tool is
+added or removed. The server still needs `chipzen-bot` 0.4.0 or later.
+
 ### Fixed
 
 - **`act` with `all_in` now shoves** (#313). Poker tables offer no `all_in`
@@ -198,6 +203,7 @@ five-tool expansion above. This changelog starts at 0.2.0; for the 0.1.x line
 see the release history at
 <https://github.com/chipzen-ai/chipzen-sdk/releases> and the `mcp-v0.1.*` tags.
 
+[0.3.4]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/mcp-v0.3.4
 [0.3.3]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/mcp-v0.3.3
 [0.3.2]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/mcp-v0.3.2
 [0.3.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/mcp-v0.3.1

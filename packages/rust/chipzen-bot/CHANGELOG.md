@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-07
+
+Minor release (pre-1.0). `GameState` gains a public method,
+`is_all_in_only_raise()`, and `Action::AllIn` now shoves on a poker table.
+Bots written for 0.5 keep compiling and working without changes. Upgrade
+with `chipzen-bot = "0.6"` in `Cargo.toml`.
+
 ### Fixed
 
 - **`Action::AllIn` now shoves** (#313). Poker tables offer no `all_in`
@@ -541,6 +548,8 @@ and
 
 Apache-2.0.
 
+[0.6.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.6.0
+[0.5.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.1
 [0.5.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.0
 [0.4.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.4.0
 [0.3.2]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.3.2

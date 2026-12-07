@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-07
+
+Released in lockstep with `chipzen-bot` 0.6.0, which it now requires
+(`chipzen-bot = "0.6"`). Install with
+`cargo install chipzen-sdk --version 0.6.0`.
+
+### Changed
+
+- **`chipzen-sdk init` pins `chipzen-bot = "0.6"`.** A new project starts on
+  the release with `GameState::is_all_in_only_raise()` and the `Action::AllIn`
+  shove fix (#313). The `validate` hint for a missing `chipzen-bot`
+  dependency names `"0.6"` too.
+
 ## [0.5.1] — 2026-11-22
 
 Released in lockstep with `chipzen-bot` 0.5.1. Install with
@@ -157,6 +170,8 @@ template.
 
 Apache-2.0.
 
+[0.6.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.6.0
+[0.5.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.1
 [0.5.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.0
 [0.4.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.4.0
 [0.3.2]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.3.2

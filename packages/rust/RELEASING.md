@@ -144,7 +144,7 @@ reproducibility.
 ## Notes on the two-crate workspace
 
 `chipzen-sdk` (the CLI) **depends on** `chipzen-bot`
-(`chipzen-bot = { version = "0.5", path = "../chipzen-bot" }`), which
+(`chipzen-bot = { version = "0.6", path = "../chipzen-bot" }`), which
 fixes the publish order: `chipzen-bot` must reach the crates.io index
 first or `cargo publish -p chipzen-sdk` cannot resolve it. The workflow
 publishes them in that order for exactly this reason, and `cargo publish`
@@ -157,7 +157,7 @@ has not been published yet. `chipzen-sdk` is verified at publish time by
 `cargo publish` itself.
 
 `chipzen-bot` can be republished on its own; `chipzen-sdk` cannot be
-published ahead of a `chipzen-bot` version that satisfies its `"0.5"`
+published ahead of a `chipzen-bot` version that satisfies its `"0.6"`
 requirement.
 
 The IP-protected starter at [`starters/rust/`](starters/rust/) uses
@@ -170,8 +170,8 @@ bump moves the pin in the same PR (issue #218). The "Rust starter" and
 new version is not there until step 3, so a minor-bump PR widens the pin
 in [`starters/rust/Cargo.toml`](starters/rust/Cargo.toml) and
 [`examples/reference-bot-rust/Cargo.toml`](../../examples/reference-bot-rust/Cargo.toml)
-to admit both versions (`">=0.4, <0.6"`). Once the release is published,
-a follow-up narrows them to `"0.5"`.
+to admit both versions (`">=0.5, <0.7"`). Once the release is published,
+a follow-up narrows them to `"0.6"`.
 
 The `chipzen-sdk init` scaffold pin lives in
 [`chipzen-sdk/src/scaffold.rs`](chipzen-sdk/src/scaffold.rs). It is only
