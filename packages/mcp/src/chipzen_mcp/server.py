@@ -527,6 +527,16 @@ def get_last_result_impl(registry: TurnRegistry, match_id: str | None = None) ->
     result = registry.last_result(match_id)
     if result is None:
         return {"status": "no_results_yet"}
+    if result.get("connection_lost"):
+        return {
+            "match_id": result["match_id"],
+            "status": "connection_lost",
+            "match_end": None,
+            "last_round_result": result["last_round_result"],
+            "note": "The connection to this match was lost and the server did not "
+            "give the seat back. This is not a result: how the match ended is not "
+            "known here.",
+        }
     return result
 
 
@@ -813,7 +823,9 @@ def build_server(
     @tool("get_last_result")
     def get_last_result(match_id: str | None = None) -> dict[str, Any]:
         """Latest hand/match outcome (winners, payouts, showdown) for one
-        match, or the most recent across all matches."""
+        match, or the most recent across all matches. ``status:
+        "connection_lost"`` means there is no result to report: the connection
+        was lost before the match ended."""
         if not configured:
             return _not_configured()
         return get_last_result_impl(registry, match_id)

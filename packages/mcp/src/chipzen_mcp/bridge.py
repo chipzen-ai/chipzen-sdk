@@ -156,7 +156,8 @@ class _PendingTurn:
 #: Per-match gateway connection states surfaced in match summaries.
 #: ``pending`` (dispatched, gateway not opened yet) -> ``connected`` ->
 #: possibly ``reconnecting`` (mid-match drop, resume in progress) ->
-#: ``abandoned`` (reconnect budget exhausted; the match is forfeit).
+#: ``abandoned`` (reconnect budget exhausted, the match is forfeit; or the
+#: server did not give the seat back).
 MATCH_CONN_PENDING = "pending"
 MATCH_CONN_CONNECTED = "connected"
 MATCH_CONN_RECONNECTING = "reconnecting"
@@ -177,6 +178,9 @@ class _MatchRecord:
     pending: _PendingTurn | None = None
     last_round_result: dict[str, Any] | None = None
     match_end: dict[str, Any] | None = None
+    #: The connection was lost for good: ``match_end`` is the relay's and holds
+    #: no result.
+    connection_lost: bool = False
     #: Registry-wide monotonic rank of this match's most recent result
     #: (round result or match end). 0 means "no result yet". Used to answer
     #: "most recent across all matches" by recency of the RESULT rather than
@@ -334,6 +338,12 @@ class TurnRegistry:
         with self._lock:
             record = self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
             record.match_end = end
+            # Set by the SDK at the games whose lost connection it can tell
+            # from a result (chipzen-bot newer than 0.8.1); absent otherwise.
+            if end.get("connection_lost") is True:
+                record.connection_lost = True
+                record.connection = MATCH_CONN_ABANDONED
+                record.reconnect_attempt = None
             record.pending = None
             # A finished match never serves another pending turn, so its last
             # in-flight turn snapshot (with full action_history) is dead weight
@@ -496,11 +506,13 @@ class TurnRegistry:
                     best = record
             if best is None:
                 return None
-            result = {
+            result: dict[str, Any] = {
                 "match_id": best.match_id,
                 "match_end": best.match_end,
                 "last_round_result": best.last_round_result,
             }
+            if best.connection_lost:
+                result["connection_lost"] = True
             if match_id is not None and best.match_end is not None:
                 # Terminal outcome consumed via an explicit read -> evict now.
                 self._matches.pop(best.match_id, None)

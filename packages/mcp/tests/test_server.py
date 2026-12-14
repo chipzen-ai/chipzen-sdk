@@ -7,7 +7,7 @@ import time
 import pytest
 from chipzen import Action
 
-from chipzen_mcp.bridge import ExternalSession, TurnRegistry, TurnSnapshot
+from chipzen_mcp.bridge import BridgeBot, ExternalSession, TurnRegistry, TurnSnapshot
 from chipzen_mcp.config import McpConfig
 from chipzen_mcp.housebot import HttpResult
 from chipzen_mcp.server import (
@@ -61,6 +61,12 @@ def _publish(registry: TurnRegistry, match_id: str = MATCH, request_id: str = "r
             state={"hand_number": 1, "valid_actions": ["check", "raise"], "min_raise": 10},
         )
     )
+
+
+def _seated_bot(registry: TurnRegistry) -> BridgeBot:
+    bot = BridgeBot(registry)
+    bot.on_match_start({"match_id": MATCH})
+    return bot
 
 
 async def test_build_server_registers_every_tool() -> None:
@@ -285,6 +291,37 @@ def test_list_matches_and_last_result() -> None:
     matches = list_matches_impl(registry)
     assert len(matches) == 1 and matches[0]["finished"] is True
     assert get_last_result_impl(registry, MATCH)["match_end"] == {"reason": "completed"}
+
+
+def test_get_last_result_reports_a_lost_connection_not_a_result() -> None:
+    registry = TurnRegistry()
+    _publish(registry)
+    registry.set_match_connection(MATCH, "reconnecting", attempt=2)
+    masked = {"type": "match_end", "reason": "match_end", "source": "gateway"}
+    _seated_bot(registry).on_match_end({**masked, "connection_lost": True})
+
+    [summary] = list_matches_impl(registry)
+    assert summary["finished"] is True and summary["my_turn"] is False
+    assert summary["connection"] == "abandoned" and summary["reconnect_attempt"] is None
+    for match_id in (None, MATCH):  # the second read collects it
+        out = get_last_result_impl(registry, match_id)
+        assert out["match_id"] == MATCH
+        assert out["status"] == "connection_lost"
+        assert out["match_end"] is None
+        assert "not a result" in out["note"]
+    assert get_last_result_impl(registry, MATCH) == {"status": "no_results_yet"}
+
+
+def test_get_last_result_keeps_a_match_end_without_results() -> None:
+    """Without the SDK's mark (every poker match), it is the match end it always was."""
+    registry = TurnRegistry()
+    masked = {"type": "match_end", "reason": "match_end", "source": "gateway"}
+    _seated_bot(registry).on_match_end(masked)
+    assert get_last_result_impl(registry, MATCH) == {
+        "match_id": MATCH,
+        "match_end": masked,
+        "last_round_result": None,
+    }
 
 
 def test_get_last_result_no_arg_is_most_recent() -> None:
