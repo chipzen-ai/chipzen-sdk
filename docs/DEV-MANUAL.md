@@ -381,6 +381,19 @@ overlapping matches. (Releases up to Python 0.7.0 and JavaScript 0.6.0 passed on
 shared instance; on those, call `run_external_bot` / `runExternalBot` from your
 own script with a factory.)
 
+**One connection can play more than one game (Python, releases after 0.8.1).** Pass
+a mapping from `game_type` to a bot or factory, and each match gets the bot of its
+own game:
+
+```python
+run_external_bot({"poker": MyPokerBot, "draw27": MyDrawBot}, ...)
+```
+
+The `game_type` of the `matched` push picks the bot (a push that names no game
+is poker). A match whose game is not in the mapping is refused without opening
+its socket. Unless you pass `supported_games` yourself, each non-poker match
+declares its own game (§2.8).
+
 Put the token in a `chipzen.toml` and the CLI is a one-liner:
 
 ```toml

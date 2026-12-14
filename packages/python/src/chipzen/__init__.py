@@ -25,7 +25,7 @@ except PackageNotFoundError:  # pragma: no cover - running from an uninstalled s
 from chipzen.bigbadbots_bot import BigBadBotsBot
 from chipzen.bot import ChipzenBot
 from chipzen.chess_bot import ChessBot
-from chipzen.client import BotDecisionError, run_bot
+from chipzen.client import BotDecisionError, GameUnsupportedError, run_bot
 from chipzen.close_codes import TERMINAL_CLOSE_CODES, ProtocolCloseError
 from chipzen.config import ChipzenConfig, ChipzenConfigError, load_chipzen_config
 from chipzen.connect import ConnectionConfig, connect_to_chipzen
@@ -78,6 +78,8 @@ __all__ = [
     # A terminal 4xxx close on a match socket (both paths)
     "ProtocolCloseError",
     "TERMINAL_CLOSE_CODES",
+    # The server refused this client: it did not declare the match's game
+    "GameUnsupportedError",
     # External-API remote-play path
     "run_external_bot",
     "connect_to_chipzen",

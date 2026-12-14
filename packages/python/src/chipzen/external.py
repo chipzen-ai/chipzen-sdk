@@ -43,7 +43,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -51,7 +51,14 @@ import websockets
 
 from chipzen import __version__ as _VERSION  # noqa: N812
 from chipzen.bot import ChipzenBot
-from chipzen.client import SEAT_REPLACED_LOG, BotDecisionError, SeatReplacedError, _run_session
+from chipzen.client import (
+    GAME_UNSUPPORTED_LOG,
+    SEAT_REPLACED_LOG,
+    BotDecisionError,
+    GameUnsupportedError,
+    SeatReplacedError,
+    _run_session,
+)
 from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError
 from chipzen.config import ChipzenConfig, load_chipzen_config, resolve_token
 from chipzen.connect import EnvName, connect_to_chipzen
@@ -90,6 +97,10 @@ DEFAULT_LOBBY_SILENCE_TIMEOUT_S = 45.0
 #: ``on_challenge`` follow-up, chipzen-ai/chipzen-sdk#280). Declaring a
 #: capability tells the server it may send frames that depend on it.
 _LOBBY_CAPABILITIES: tuple[str, ...] = ()
+
+#: The game of a ``matched`` push that names none
+#: (``docs/protocol/LAYER2-COMMON.md`` section 2: absent means poker).
+_DEFAULT_GAME_TYPE = "poker"
 
 
 def _lobby_client_hello(client_name: str, client_version: str) -> dict:
@@ -269,6 +280,42 @@ def _as_factory(
     )
 
 
+def _as_game_factories(
+    bots: Mapping[str, ChipzenBot | Callable[[], ChipzenBot]],
+) -> dict[str, Callable[[], ChipzenBot]]:
+    """Normalize a ``{game_type: bot}`` mapping into one factory per game.
+
+    Each value is what :func:`_as_factory` accepts: an instance, a class or a
+    factory function.
+    """
+    if not bots:
+        raise ValueError("run_external_bot(bot={...}) needs at least one game_type")
+    factories: dict[str, Callable[[], ChipzenBot]] = {}
+    for game_type, bot in bots.items():
+        if not isinstance(game_type, str) or not game_type:
+            raise TypeError(
+                "run_external_bot(bot={...}) must be keyed by game_type strings, "
+                f"got {game_type!r}."
+            )
+        factories[game_type] = _as_factory(bot)
+    return factories
+
+
+def _matched_game_type(matched: Mapping[str, Any]) -> str:
+    """The game a ``matched`` push seats the bot at; absent means poker."""
+    game_type = matched.get("game_type")
+    return _DEFAULT_GAME_TYPE if game_type is None else str(game_type)
+
+
+async def _refuse_match(match_id: str, game_type: str, games: list[str]) -> dict | None:
+    """End a match this client has no bot for, without opening its socket."""
+    exc = GameUnsupportedError(
+        f"no bot is configured for it (configured: {', '.join(games)}).", game_type=game_type
+    )
+    logger.error(GAME_UNSUPPORTED_LOG, match_id, exc)
+    raise exc
+
+
 async def _play_one_match(
     gateway_url: str,
     match_id: str,
@@ -312,6 +359,9 @@ async def _play_one_match(
     no mutually supported protocol version) is not a drop either: the server
     would refuse a reconnect the same way. It logs one ERROR line with the
     code and reason and raises :class:`~chipzen.close_codes.ProtocolCloseError`.
+
+    Nor is a refusal because this client did not declare the match's game: it
+    logs one ERROR line and raises :class:`~chipzen.client.GameUnsupportedError`.
     """
     attempt = 0
     while True:
@@ -351,6 +401,10 @@ async def _play_one_match(
             # would be refused the same way. Surface it, never reconnect.
             logger.error(PROTOCOL_CLOSE_LOG, match_id, exc)
             raise
+        except GameUnsupportedError as exc:
+            # The same hello would be refused again. Surface it, never reconnect.
+            logger.error(GAME_UNSUPPORTED_LOG, match_id, exc)
+            raise
         except BotDecisionError:
             raise  # deterministic bot bug — terminal, never reconnect-retry
         except (OSError, websockets.WebSocketException) as exc:
@@ -379,7 +433,7 @@ async def _play_one_match(
 async def _run_lobby_once(
     lobby_url: str,
     token: str,
-    factory: Callable[[], ChipzenBot],
+    factory: Callable[[], ChipzenBot] | Mapping[str, Callable[[], ChipzenBot]],
     results: list[dict],
     match_tasks: list[asyncio.Task],
     completed: list[int],
@@ -394,6 +448,7 @@ async def _run_lobby_once(
     fatal: list[BaseException],
     supported_games: list[str] | None = None,
     replaced: set[str] | None = None,
+    refused: set[str] | None = None,
     silence_timeout: float | None = DEFAULT_LOBBY_SILENCE_TIMEOUT_S,
 ) -> str:
     """Hold ONE lobby connection and dispatch every ``matched`` it delivers.
@@ -423,9 +478,18 @@ async def _run_lobby_once(
     connection of this bot took over. Such a match is neither a result nor a
     completed match, and a later ``matched`` for it is ignored: playing it
     would take the seat back from the connection that now holds it.
+
+    ``refused`` (caller-owned too) holds the ids of matches whose game this
+    client cannot play. Such a match is recorded once as a result with no
+    ``end``, and a later ``matched`` for it is ignored.
+
+    ``factory`` is one bot factory for every match, or a ``{game_type:
+    factory}`` mapping: then the ``matched`` push's ``game_type`` picks it.
     """
     if replaced is None:
         replaced = set()
+    if refused is None:
+        refused = set()
 
     def _on_match_done(task: asyncio.Task) -> None:
         try:
@@ -447,6 +511,18 @@ async def _run_lobby_once(
                     "end": None,
                     "close_code": exc.code,
                     "close_reason": exc.reason,
+                }
+            )
+        except GameUnsupportedError as exc:
+            # Already logged. Over for this bot, like a terminal close above.
+            refused.add(task.get_name())
+            completed[0] += 1
+            results.append(
+                {
+                    "match_id": task.get_name(),
+                    "end": None,
+                    "error_code": exc.code,
+                    "error_message": str(exc),
                 }
             )
         except BotDecisionError as exc:
@@ -544,23 +620,50 @@ async def _run_lobby_once(
                         match_id,
                     )
                     continue
+                if match_id in refused:
+                    logger.info("lobby: match %s was refused (its game); ignoring", match_id)
+                    continue
+                make_bot: Callable[[], ChipzenBot]
+                declared_games = supported_games
+                if isinstance(factory, Mapping):
+                    game_type = _matched_game_type(msg)
+                    if game_type not in factory:
+                        task = asyncio.create_task(
+                            _refuse_match(match_id, game_type, list(factory)), name=match_id
+                        )
+                        task.add_done_callback(_on_match_done)
+                        match_tasks.append(task)
+                        continue
+                    make_bot = factory[game_type]
+                    if declared_games is None and game_type != _DEFAULT_GAME_TYPE:
+                        # Giving this game a bot is the declaration.
+                        declared_games = [game_type]
+                else:
+                    make_bot = factory
                 logger.info(
                     "lobby: matched -> match %s (rated=%s); playing",
                     match_id,
                     msg.get("rated"),
                 )
+                if msg.get("rule_set_id") is not None:
+                    logger.info(
+                        "match %s: game %s, rule set %s",
+                        match_id,
+                        msg.get("game_type"),
+                        msg.get("rule_set_id"),
+                    )
                 task = asyncio.create_task(
                     _play_one_match(
                         gateway_url,
                         match_id,
                         token,
-                        factory(),
+                        make_bot(),
                         policy=policy,
                         client_name=client_name,
                         client_version=client_version,
                         safe_mode=safe_mode,
                         user_agent=user_agent,
-                        supported_games=supported_games,
+                        supported_games=declared_games,
                     ),
                     name=match_id,  # how a repeat ``matched`` finds this task
                 )
@@ -612,7 +715,9 @@ async def _one_loop_turn() -> None:
 
 
 async def run_external_bot(
-    bot: ChipzenBot | Callable[[], ChipzenBot],
+    bot: ChipzenBot
+    | Callable[[], ChipzenBot]
+    | Mapping[str, ChipzenBot | Callable[[], ChipzenBot]],
     *,
     bot_id: str | None = None,
     env: EnvName | None = None,
@@ -637,7 +742,12 @@ async def run_external_bot(
     Args:
         bot: Your :class:`chipzen.Bot` — either an instance (reused across
             matches) or a callable / the class itself (a fresh instance per
-            match). See :func:`_as_factory`.
+            match). See :func:`_as_factory`. To play more than one game from
+            one connection, pass a mapping from ``game_type`` to either of
+            those, for example ``{"poker": MyPokerBot, "draw27": MyDrawBot}``:
+            the ``game_type`` of each ``matched`` push picks the bot (a push
+            that names no game is poker). A match whose game is not in the
+            mapping is refused without opening its socket.
         bot_id: External-API bot UUID issued by the platform. Used to build the
             lobby URL when ``url`` is not given; falls back to
             ``[external_api].bot_id`` in ``chipzen.toml``.
@@ -673,7 +783,9 @@ async def run_external_bot(
         supported_games: The games this client can actually play, declared in
             each per-match ``hello`` as ``supported_games``. ``None`` (the
             default) omits the field, and the platform reads that as "poker
-            only" — so the default wire bytes are unchanged. See
+            only" — so the default wire bytes are unchanged. With a
+            ``{game_type: bot}`` mapping, ``None`` declares the match's own
+            game at every table but poker. See
             :func:`chipzen.client.run_bot` and
             ``docs/protocol/LAYER2-COMMON.md`` section 2.
         lobby_silence_timeout: Seconds the lobby may go without receiving any
@@ -689,7 +801,10 @@ async def run_external_bot(
         A list of per-match result dicts (``{"match_id", "end"}``), one per
         match played this session. A match the server ended with a terminal
         4xxx close (:mod:`chipzen.close_codes`) has ``end`` ``None`` plus
-        ``close_code`` and ``close_reason``.
+        ``close_code`` and ``close_reason``. A match refused because this
+        client cannot play its game has ``end`` ``None`` plus ``error_code``
+        (``"EXTAPI_CLIENT_GAME_UNSUPPORTED"``) and ``error_message``; it is not
+        retried, and the session goes on to the next match.
 
     Raises:
         ValueError: If no token can be resolved, or neither ``url`` nor a
@@ -731,7 +846,8 @@ async def run_external_bot(
         )
 
     ua = user_agent or f"chipzen-sdk-python/{client_version}"
-    factory = _as_factory(bot)
+    factory: Callable[[], ChipzenBot] | dict[str, Callable[[], ChipzenBot]]
+    factory = _as_game_factories(bot) if isinstance(bot, Mapping) else _as_factory(bot)
     results: list[dict] = []
     stop = asyncio.Event()
     fatal: list[BaseException] = []
@@ -741,6 +857,7 @@ async def run_external_bot(
     match_tasks: list[asyncio.Task] = []
     completed = [0]
     replaced: set[str] = set()
+    refused: set[str] = set()
 
     logger.info("external: connecting lobby %s", lobby_url)
 
@@ -767,6 +884,7 @@ async def run_external_bot(
                 fatal=fatal,
                 supported_games=supported_games,
                 replaced=replaced,
+                refused=refused,
                 silence_timeout=lobby_silence_timeout,
             )
             if status != "refused":

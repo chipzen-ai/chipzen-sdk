@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **One connection, a bot per game.** `run_external_bot` also takes a mapping
+  from `game_type` to a bot (an instance, a class or a factory), for example
+  `{"poker": MyPokerBot, "draw27": MyDrawBot}`. The `game_type` of each
+  `matched` push picks the bot; a push that names no game is poker. A match
+  whose game has no bot is refused without opening its socket. A single bot or
+  factory works exactly as before.
+- `GameUnsupportedError`, for a match this client cannot play.
+
+### Changed
+
+- **A match refused with `EXTAPI_CLIENT_GAME_UNSUPPORTED` ends at once.** The
+  server sends it when the client's `hello` did not declare the match's game.
+  `run_external_bot` and `run_bot` log one line saying so and do not reconnect.
+  `run_external_bot` records the match with `end: None`, `error_code` and
+  `error_message` and goes on to the next one (it used to record the closing
+  frame as a played match); `run_bot` raises `GameUnsupportedError`.
+- **A move-list bot (`ChessBot`, `FogOfWarBot`) answers each request once.** If
+  the same `request_id` is delivered again on a connection, the repeat is
+  ignored. A retry after `action_rejected` is unchanged.
+
 ## [0.8.1] — 2026-12-07
 
 Patch release. No public API change; bots written for 0.8 keep working

@@ -195,6 +195,36 @@ class SeatReplacedError(Exception):
     """
 
 
+#: The ``code`` of the ``error`` frame the server sends, just before it closes the
+#: socket, when the client's ``hello`` did not declare the match's game in
+#: ``supported_games`` (TRANSPORT-PROTOCOL section 9.1).
+CLIENT_GAME_UNSUPPORTED = "EXTAPI_CLIENT_GAME_UNSUPPORTED"
+
+#: The one line logged when a match is refused because of its game.
+GAME_UNSUPPORTED_LOG = "match %s: %s; not reconnecting"
+
+
+class GameUnsupportedError(Exception):
+    """This client cannot play the match's game, so it was not seated.
+
+    Raised when the server refuses the client's ``hello`` with an ``error``
+    frame whose code is :data:`CLIENT_GAME_UNSUPPORTED`. The match is over for
+    this client: the same ``hello`` would be refused again, so it is never
+    retried. ``game_type`` is the match's game (``None`` when the server did
+    not name it) and ``reason`` the server's message.
+    """
+
+    def __init__(self, reason: str = "", *, game_type: str | None = None) -> None:
+        self.code = CLIENT_GAME_UNSUPPORTED
+        self.reason = reason
+        self.game_type = game_type
+        super().__init__(
+            f"this client cannot play the match's game ({game_type or 'not named'}): "
+            f"{reason or 'no reason given'} Play it with a bot for that game, or declare "
+            "the game in supported_games if your bot can play it"
+        )
+
+
 def _is_seat_replaced_close(exc: BaseException) -> bool:
     """True if ``exc`` is a websockets close whose received code is 4000."""
     rcvd = getattr(exc, "rcvd", None)
@@ -269,6 +299,8 @@ async def run_bot(
             4xxx code such as ``4013`` (no mutually supported protocol
             version). Logged once with the code and reason; not retried. See
             :mod:`chipzen.close_codes`.
+        GameUnsupportedError: the server refused the client's ``hello`` because
+            it did not declare the match's game. Logged once; not retried.
     """
     try:
         from websockets.asyncio.client import connect
@@ -328,6 +360,10 @@ async def run_bot(
             # will refuse a reconnect the same way. Surface it, no retries.
             logger.error(PROTOCOL_CLOSE_LOG, match_id, exc)
             raise
+        except GameUnsupportedError as exc:
+            # The same hello would be refused again: surface it, no retries.
+            logger.error(GAME_UNSUPPORTED_LOG, match_id, exc)
+            raise
         except BotDecisionError:
             # A deterministic bot bug (safe_mode=False) — terminal, not a
             # transient disconnect. Do not reconnect-retry; propagate so the
@@ -380,6 +416,8 @@ async def _run_session(
             frame that comes just before it).
         ProtocolCloseError: the server closed with a terminal 4xxx code (see
             :mod:`chipzen.close_codes`), for example ``4013``.
+        GameUnsupportedError: the server refused this client because its
+            ``hello`` did not declare the match's game.
     """
     try:
         return await _session_loop(
@@ -608,6 +646,10 @@ async def _session_loop(
     # The moves sent for the last request, in order: the answer, then any
     # retries after ``action_rejected`` (at most CHESS_MAX_ANSWERS in all).
     chess_sent: dict[str, Any] = {"request_id": None, "moves": []}
+    # Every request this session has answered. The server may deliver a request
+    # more than once; a second answer to it would be a message the server did
+    # not ask for, and it counts against the message limit.
+    chess_answered: set[str] = set()
 
     def _parse_move_request(request: dict) -> Any:
         if state_shape == FOGOFWAR_STATE_SHAPE:
@@ -710,19 +752,27 @@ async def _session_loop(
         return next((m for m in listed if m not in tried), None)
 
     async def _answer_chess(request: dict) -> None:
+        request_id = request.get("request_id")
+        if isinstance(request_id, str) and request_id in chess_answered:
+            logger.info(
+                "%s request %s was already answered; ignoring the repeat", state_shape, request_id
+            )
+            return
         action, decision_ms = await _decide_chess(request)
         last_request.clear()
         last_request.update(request)
         if action is None:
             return
-        chess_sent["request_id"] = request.get("request_id")
+        chess_sent["request_id"] = request_id
         chess_sent["moves"] = [action.params.get("move")]
+        if isinstance(request_id, str):
+            chess_answered.add(request_id)
         await _send_json(
             ws,
             {
                 "type": "turn_action",
                 "match_id": match_id,
-                "request_id": request.get("request_id"),  # MUST echo
+                "request_id": request_id,  # MUST echo
                 **action.to_wire(),
             },
         )
@@ -1078,6 +1128,13 @@ async def _session_loop(
             if payload.get("code") == REPLACED_BY_NEW_CONNECTION:
                 # A 4000 close follows; end here rather than wait for it.
                 raise SeatReplacedError(REPLACED_BY_NEW_CONNECTION)
+            if payload.get("code") == CLIENT_GAME_UNSUPPORTED:
+                # A close follows, or a relay's match_end; neither is a result.
+                refused_game = payload.get("game_type")
+                raise GameUnsupportedError(
+                    str(payload.get("message") or ""),
+                    game_type=refused_game if isinstance(refused_game, str) else None,
+                )
             logger.error(
                 "Server error [%s]: %s",
                 payload.get("code"),
