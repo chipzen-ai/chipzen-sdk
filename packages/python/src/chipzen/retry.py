@@ -1,8 +1,8 @@
 """Retry / backoff policy for the WebSocket client.
 
 When the connection to the Chipzen server drops (TCP reset, heartbeat
-miss, transient network failure, etc.) the SDK reconnects within the
-server's reconnect grace window. The pacing of those reconnect attempts
+miss, transient network failure, etc.) the SDK reconnects, at most games
+within the server's reconnect grace window. The pacing of those reconnect attempts
 is configurable via :class:`RetryPolicy`, accepted by both
 :func:`chipzen.client.run_bot` and :func:`chipzen.external.run_external_bot`.
 
@@ -30,7 +30,10 @@ more attempts.
 Note: this policy controls **only** how reconnect attempts are paced.
 The 30-second server-side grace window itself is unchanged; if the
 reconnects burn through the window the session is considered lost and
-the server terminates the match-side state.
+the server terminates the match-side state. The step games (Big Bad Bots,
+chess, Fog of War) have no grace window: the bot's own clock keeps running
+until it is back, so there ``run_external_bot`` never waits longer than 4
+seconds between two attempts, whatever the policy says.
 """
 
 from __future__ import annotations

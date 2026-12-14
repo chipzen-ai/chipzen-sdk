@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`get_last_result` can say that the connection was lost.** When the SDK
+  reports that a match's connection was lost for good, it answers `status:
+  "connection_lost"` with `match_end: null` instead of a match end with no
+  results. This needs a `chipzen-bot` newer than 0.8.1. Nothing changes at
+  Hold'em, 2-7 Triple Draw and OFC tables.
+
 ## [0.3.4] — 2026-12-07
 
 Patch release: `act` with `all_in` now shoves on a poker table. No tool is

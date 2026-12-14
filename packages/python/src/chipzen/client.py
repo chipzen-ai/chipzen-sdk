@@ -73,6 +73,11 @@ CHESS_SEND_MARGIN_MS = 150
 #: the request. Fog of War is chess's session flow with a masked state.
 MOVE_LIST_STATE_SHAPES = (CHESS_STATE_SHAPE, FOGOFWAR_STATE_SHAPE)
 
+#: The step games: each request carries its whole clock in ``timeout_ms`` and
+#: is sent again, with the same ``request_id``, when its bot reconnects. Their
+#: ``game_type`` and ``state_shape`` have the same name.
+STEP_GAMES = (BIGBADBOTS_STATE_SHAPE, *MOVE_LIST_STATE_SHAPES)
+
 
 def _extract_match_id(url: str) -> str:
     """Extract a match UUID from a ``.../ws/match/{match_id}/...`` URL."""
@@ -225,6 +230,97 @@ class GameUnsupportedError(Exception):
         )
 
 
+#: The outcome of a match whose connection was lost for good (:class:`ConnectionLostError`).
+CONNECTION_LOST = "connection_lost"
+
+#: The one line logged when a match ends that way.
+CONNECTION_LOST_LOG = "match %s: %s; not reconnecting"
+
+
+class ConnectionLostError(Exception):
+    """The connection to a step game was lost, and the seat was not given back.
+
+    Raised when a step game (:data:`STEP_GAMES`) ends with a ``match_end`` that
+    the relay made itself (``source: "gateway"``) and that has no ``results``:
+    the server refused this connection, so this client does not know how the
+    match ended. It is never retried and is not a result.
+    """
+
+    def __init__(self) -> None:
+        self.code = CONNECTION_LOST
+        super().__init__(
+            "connection lost: the server did not give the seat back, and how the match "
+            "ended is not known here"
+        )
+
+
+def _is_relay_refusal(match_end: dict[str, Any]) -> bool:
+    """True for a ``match_end`` the relay made itself, which says nothing of a result."""
+    return match_end.get("source") == "gateway" and not match_end.get("results")
+
+
+class _ConnectionGone(Exception):  # noqa: N818 - internal signal, never leaves the session
+    """The socket closed while the bot was still deciding."""
+
+
+class _StepSeat:
+    """What the client remembers of one step-game match while its connection changes.
+
+    One per match, handed to each of the match's sessions. After a reconnect the
+    server sends the pending request again, with the same ``request_id`` and the
+    time left, because it never read the answer. So the answer is kept and sent
+    again, and a decision still running is waited for, never started twice.
+    """
+
+    def __init__(self, *, step_game: bool = False) -> None:
+        #: Known from the ``matched`` push, or learned from the server ``hello``.
+        self.step_game = step_game
+        #: The last request received, on any connection.
+        self.asked_id: Any = None
+        #: The last request answered, while an ``action_rejected`` for it can be retried.
+        self.request: dict[str, Any] = {}
+        #: The last answer, and the request it is for.
+        self.answer: Action | None = None
+        self.answer_id: Any = None
+        #: Move-list games: the different moves sent for ``answer_id``, in order.
+        self.moves: list[Any] = []
+        #: ``decide()``'s time for the last answer, until the bot's hook was told.
+        self.unreported_ms: float | None = None
+        #: The decision that is running, or finished while there was no connection.
+        self.decision: asyncio.Future[Any] | None = None
+        #: The request it will answer; ``None`` once that one got the fallback.
+        self.decision_id: str | None = None
+        self.decision_started = 0.0
+        #: Big Bad Bots: the previous fight action as applied, keyed by round. The
+        #: server's default for a missed tick repeats it if it was
+        #: block/move_in/move_out and resets every round (protocol section 3.5).
+        self.last_fight: dict[str, Any] = {"round": None, "action": None}
+
+    def deciding(self, request_id: Any) -> bool:
+        """Whether ``decision`` is the one for ``request_id``."""
+        return (
+            self.decision is not None
+            and self.decision_id is not None
+            and self.decision_id == request_id
+        )
+
+    def busy(self, request_id: Any) -> bool:
+        """Whether the bot is still deciding another request."""
+        return (
+            self.decision is not None and not self.decision.done() and not self.deciding(request_id)
+        )
+
+    def answered(self, request_id: Any) -> bool:
+        """Whether ``answer`` is the one to ``request_id``."""
+        return self.answer is not None and self.answer_id == request_id
+
+    def keep(self, request_id: Any, action: Action, *, retry: bool = False) -> None:
+        """``action`` is the answer to ``request_id`` from here on."""
+        move = action.params.get("move")
+        self.moves = [*self.moves, move] if retry else [move]
+        self.answer, self.answer_id = action, request_id
+
+
 def _is_seat_replaced_close(exc: BaseException) -> bool:
     """True if ``exc`` is a websockets close whose received code is 4000."""
     rcvd = getattr(exc, "rcvd", None)
@@ -301,6 +397,8 @@ async def run_bot(
             :mod:`chipzen.close_codes`.
         GameUnsupportedError: the server refused the client's ``hello`` because
             it did not declare the match's game. Logged once; not retried.
+        ConnectionLostError: the relay ended a step game without a result.
+            Logged once; not retried.
     """
     try:
         from websockets.asyncio.client import connect
@@ -327,6 +425,7 @@ async def run_bot(
     # (chipzen-sdk#244).
     retries = 0
     progressed = [False]
+    seat = _StepSeat()
 
     def _on_progress() -> None:
         progressed[0] = True
@@ -346,6 +445,7 @@ async def run_bot(
                     safe_mode=safe_mode,
                     supported_games=supported_games,
                     on_progress=_on_progress,
+                    seat=seat,
                 )
 
         except asyncio.CancelledError:
@@ -363,6 +463,9 @@ async def run_bot(
         except GameUnsupportedError as exc:
             # The same hello would be refused again: surface it, no retries.
             logger.error(GAME_UNSUPPORTED_LOG, match_id, exc)
+            raise
+        except ConnectionLostError as exc:
+            logger.error(CONNECTION_LOST_LOG, match_id, exc)
             raise
         except BotDecisionError:
             # A deterministic bot bug (safe_mode=False) — terminal, not a
@@ -399,13 +502,18 @@ async def _run_session(
     safe_mode: bool = True,
     supported_games: list[str] | None = None,
     on_progress: Callable[[], None] | None = None,
+    seat: _StepSeat | None = None,
 ) -> dict | None:
     """Execute a single connected session: handshake + message loop.
 
     ``on_progress``, if given, is called once, on the first frame after the
     server ``hello`` that is not a ``ping``: the session made real progress.
     ``run_bot`` uses it to decide whether a later drop gets a fresh retry
-    budget.
+    budget. At a step game only a request not seen before is progress: the one
+    the server sends again after every reconnect is not.
+
+    ``seat`` is what a step game keeps across its sessions: pass the same one to
+    every session of a match. Without it the session starts afresh.
 
     Returns the ``match_end`` payload on a clean finish, or ``None`` if the
     handshake failed / the socket closed without a ``match_end``.
@@ -418,6 +526,7 @@ async def _run_session(
             :mod:`chipzen.close_codes`), for example ``4013``.
         GameUnsupportedError: the server refused this client because its
             ``hello`` did not declare the match's game.
+        ConnectionLostError: the relay ended a step game without a result.
     """
     try:
         return await _session_loop(
@@ -431,6 +540,7 @@ async def _run_session(
             safe_mode=safe_mode,
             supported_games=supported_games,
             on_progress=on_progress,
+            seat=seat if seat is not None else _StepSeat(),
         )
     except Exception as exc:
         if _is_seat_replaced_close(exc):
@@ -455,6 +565,7 @@ async def _session_loop(
     safe_mode: bool = True,
     supported_games: list[str] | None = None,
     on_progress: Callable[[], None] | None = None,
+    seat: _StepSeat,
 ) -> dict | None:
     """The body of :func:`_run_session`: handshake + message loop."""
 
@@ -529,24 +640,125 @@ async def _session_loop(
             if not safe_mode:
                 raise BotDecisionError(str(exc)) from exc
 
+    # --- Step games: what Big Bad Bots, chess and Fog of War share --------
+    # The requests this connection has received. One the bot has answered comes
+    # again on a NEW connection because the answer never arrived, so the answer
+    # is sent again there, once. On the same connection it is only a repeat.
+    asked: set[str] = set()
+
+    async def _send_kept_answer() -> None:
+        assert seat.answer is not None
+        await _send_json(
+            ws,
+            {
+                "type": "turn_action",
+                "match_id": match_id,
+                "request_id": seat.answer_id,  # MUST echo
+                **seat.answer.to_wire(),
+            },
+        )
+        if seat.unreported_ms is not None:
+            decision_ms, seat.unreported_ms = seat.unreported_ms, None
+            _call_hook(bot.on_decision_latency, decision_ms)
+
+    async def _answer_step(request: dict) -> None:
+        """Answer one request of a step game, or send its kept answer again."""
+        request_id = request.get("request_id")
+        seat.asked_id = request_id
+        has_id = isinstance(request_id, str)
+        repeated = has_id and request_id in asked
+        if has_id:
+            asked.add(str(request_id))
+        if has_id and not repeated and seat.answered(request_id):
+            logger.info(
+                "%s request %s: asked again after a lost connection; sending the same answer",
+                state_shape,
+                request_id,
+            )
+            if seat.request.get("request_id") == request_id:
+                seat.request = dict(request)  # with the time left now
+            await _send_kept_answer()
+            return
+        if repeated and is_chess:
+            # The server may deliver a request more than once; a second answer
+            # on the same connection would be a message it did not ask for, and
+            # it counts against the message limit.
+            logger.info("%s request %s: ignoring the repeat", state_shape, request_id)
+            return
+        try:
+            if is_chess:
+                action, decision_ms = await _decide_chess(request)
+            else:
+                action, decision_ms = await _decide_bigbadbots(request)
+        except _ConnectionGone:
+            # The decision goes on, and answers the request when it is sent
+            # again. The message loop reads what had arrived, then the close.
+            logger.info(
+                "%s request %s: connection lost while deciding; reconnecting meanwhile",
+                state_shape,
+                request_id,
+            )
+            return
+        seat.request = dict(request)
+        if action is None:
+            return
+        seat.keep(request_id, action)
+        seat.unreported_ms = decision_ms
+        state = request.get("state")
+        if is_bigbadbots and isinstance(state, dict) and state.get("phase") == "fight":
+            seat.last_fight["round"] = state.get("round")
+            seat.last_fight["action"] = action.action
+        await _send_kept_answer()
+
+    async def _think(request_id: Any, state: Any, started: float, budget_ms: int) -> Any:
+        """``bot.decide(state)`` on a worker thread, for at most ``budget_ms``.
+
+        Joins the decision already running for this request, if there is one. It
+        cannot be interrupted, so when the time runs out
+        (:class:`asyncio.TimeoutError`) or the socket closes first
+        (:class:`_ConnectionGone`) it runs on.
+        """
+        if not seat.deciding(request_id):
+            # ``ChipzenBot.decide`` is typed for poker; here it takes the game's model.
+            decide: Any = bot.decide
+            seat.decision = asyncio.ensure_future(asyncio.to_thread(decide, state))
+            # So that a result nobody waits for is not reported as never retrieved.
+            seat.decision.add_done_callback(lambda t: t.cancelled() or t.exception())
+            seat.decision_id = request_id if isinstance(request_id, str) else None
+            seat.decision_started = started
+        task = seat.decision
+        assert task is not None
+        wait_closed = getattr(ws, "wait_closed", None)
+        gone = asyncio.ensure_future(wait_closed()) if callable(wait_closed) else None
+        try:
+            await asyncio.wait(
+                {task} if gone is None else {task, gone},
+                timeout=budget_ms / 1000.0,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            if gone is not None:
+                gone.cancel()
+        if task.done():
+            seat.decision = seat.decision_id = None
+            return task.result()
+        if gone is not None and gone.done() and not gone.cancelled():
+            raise _ConnectionGone
+        seat.decision_id = None  # this request gets the fallback now
+        raise asyncio.TimeoutError
+
+    def _thinking_since(request_id: Any) -> float:
+        return seat.decision_started if seat.deciding(request_id) else time.monotonic()
+
     # --- Big Bad Bots turn handling -------------------------------------
     # Only used when the server hello declares ``state_shape: bigbadbots``.
-    # The previous fight action, as applied, keyed by round: the server's
-    # default for a missed tick repeats it if it was block/move_in/move_out
-    # and resets every round (protocol section 3.5).
-    last_fight: dict[str, Any] = {"round": None, "action": None}
-    # The request a still-running timed-out decision was answering. While it
-    # runs, later requests get the default without starting another thread.
-    busy: dict[str, Any] = {"task": None}
-    # The last request we answered, kept so an ``action_rejected`` for it can
-    # be retried with that request's default.
-    last_request: dict[str, Any] = {}
 
     def _previous_fight_action(request: dict) -> str | None:
         state = request.get("state")
         current_round = state.get("round") if isinstance(state, dict) else None
-        if last_fight["round"] is not None and last_fight["round"] == current_round:
-            return last_fight["action"]
+        if seat.last_fight["round"] is not None and seat.last_fight["round"] == current_round:
+            action: str | None = seat.last_fight["action"]
+            return action
         return None
 
     def _bbb_fallback(request: dict, why: str) -> Action | None:
@@ -572,15 +784,13 @@ async def _session_loop(
         directly. Under ``safe_mode=False`` a parse failure, a raise or a
         malformed answer is a :class:`BotDecisionError`; a slow answer is not.
         """
-        start = time.monotonic()
+        start = _thinking_since(request.get("request_id"))
 
         def _elapsed() -> float:
             return (time.monotonic() - start) * 1000.0
 
-        running = busy["task"]
-        if running is not None and not running.done():
+        if seat.busy(request.get("request_id")):
             return _bbb_fallback(request, "the previous decision is still running"), _elapsed()
-        busy["task"] = None
 
         try:
             state = parse_bigbadbots_turn_request(request)
@@ -591,17 +801,11 @@ async def _session_loop(
             return _bbb_fallback(request, "the payload failed to parse"), _elapsed()
 
         budget_ms = max(state.timeout_ms - BIGBADBOTS_SEND_MARGIN_MS, 1)
-        # ``ChipzenBot.decide`` is typed for poker; at this table it takes the
-        # Big Bad Bots model (``BigBadBotsBot.decide`` accepts both).
-        decide: Any = bot.decide
-        task = asyncio.ensure_future(asyncio.to_thread(decide, state))
         try:
-            action = await asyncio.wait_for(asyncio.shield(task), budget_ms / 1000.0)
+            action = await _think(request.get("request_id"), state, start, budget_ms)
+        except _ConnectionGone:
+            raise
         except asyncio.TimeoutError:
-            busy["task"] = task
-            # Retrieve the eventual result or exception so it is not reported
-            # as never retrieved; the answer it was for has already resolved.
-            task.add_done_callback(lambda t: t.cancelled() or t.exception())
             return _bbb_fallback(request, f"no answer within {budget_ms}ms"), _elapsed()
         except Exception as exc:
             logger.exception("Bot.decide() raised an exception")
@@ -617,39 +821,11 @@ async def _session_loop(
             return _bbb_fallback(request, "the answer was not a valid action"), _elapsed()
         return action, _elapsed()
 
-    async def _answer_bigbadbots(request: dict) -> None:
-        action, decision_ms = await _decide_bigbadbots(request)
-        last_request.clear()
-        last_request.update(request)
-        if action is None:
-            return
-        state = request.get("state")
-        if isinstance(state, dict) and state.get("phase") == "fight":
-            last_fight["round"] = state.get("round")
-            last_fight["action"] = action.action
-        await _send_json(
-            ws,
-            {
-                "type": "turn_action",
-                "match_id": match_id,
-                "request_id": request.get("request_id"),  # MUST echo
-                **action.to_wire(),
-            },
-        )
-        _call_hook(bot.on_decision_latency, decision_ms)
-
     # --- Chess / Fog of War turn handling ---------------------------------
     # Only used when the server hello declares ``state_shape: chess`` or
     # ``fogofwar`` (the request is parsed by the table's shape). The SDK
     # never works out legality: every answer it sends is a member of the
     # request's ``legal_moves``, which the platform computed.
-    # The moves sent for the last request, in order: the answer, then any
-    # retries after ``action_rejected`` (at most CHESS_MAX_ANSWERS in all).
-    chess_sent: dict[str, Any] = {"request_id": None, "moves": []}
-    # Every request this session has answered. The server may deliver a request
-    # more than once; a second answer to it would be a message the server did
-    # not ask for, and it counts against the message limit.
-    chess_answered: set[str] = set()
 
     def _parse_move_request(request: dict) -> Any:
         if state_shape == FOGOFWAR_STATE_SHAPE:
@@ -686,7 +862,7 @@ async def _session_loop(
         gets the fallback move instead, with a warning. In chess an
         unanswered move loses on time, so the fallback is always sent.
         """
-        start = time.monotonic()
+        start = _thinking_since(request.get("request_id"))
 
         def _elapsed() -> float:
             return (time.monotonic() - start) * 1000.0
@@ -699,23 +875,19 @@ async def _session_loop(
                 raise BotDecisionError(str(exc)) from exc
             return _chess_fallback(request, None, "the payload failed to parse"), _elapsed()
 
-        running = busy["task"]
-        if running is not None and not running.done():
+        if seat.busy(request.get("request_id")):
             fallback = _chess_fallback(request, state, "the previous decision is still running")
             return fallback, _elapsed()
-        busy["task"] = None
 
         margin = getattr(bot, "send_margin_ms", CHESS_SEND_MARGIN_MS)
         if isinstance(margin, bool) or not isinstance(margin, int) or margin < 0:
             margin = CHESS_SEND_MARGIN_MS
         budget_ms = max(state.timeout_ms - margin, 1)
-        decide: Any = bot.decide
-        task = asyncio.ensure_future(asyncio.to_thread(decide, state))
         try:
-            action = await asyncio.wait_for(asyncio.shield(task), budget_ms / 1000.0)
+            action = await _think(request.get("request_id"), state, start, budget_ms)
+        except _ConnectionGone:
+            raise
         except asyncio.TimeoutError:
-            busy["task"] = task
-            task.add_done_callback(lambda t: t.cancelled() or t.exception())
             return _chess_fallback(request, state, f"no answer within {budget_ms}ms"), _elapsed()
         except Exception as exc:
             logger.exception("Bot.decide() raised an exception")
@@ -750,33 +922,6 @@ async def _session_loop(
             if isinstance(preferred, str) and preferred in listed and preferred not in tried:
                 return preferred
         return next((m for m in listed if m not in tried), None)
-
-    async def _answer_chess(request: dict) -> None:
-        request_id = request.get("request_id")
-        if isinstance(request_id, str) and request_id in chess_answered:
-            logger.info(
-                "%s request %s was already answered; ignoring the repeat", state_shape, request_id
-            )
-            return
-        action, decision_ms = await _decide_chess(request)
-        last_request.clear()
-        last_request.update(request)
-        if action is None:
-            return
-        chess_sent["request_id"] = request_id
-        chess_sent["moves"] = [action.params.get("move")]
-        if isinstance(request_id, str):
-            chess_answered.add(request_id)
-        await _send_json(
-            ws,
-            {
-                "type": "turn_action",
-                "match_id": match_id,
-                "request_id": request_id,  # MUST echo
-                **action.to_wire(),
-            },
-        )
-        _call_hook(bot.on_decision_latency, decision_ms)
 
     # --- Layer 1 handshake --------------------------------------------
     auth_msg: dict[str, Any] = {
@@ -836,6 +981,8 @@ async def _session_loop(
         return None
     is_bigbadbots = state_shape == BIGBADBOTS_STATE_SHAPE
     is_chess = state_shape in MOVE_LIST_STATE_SHAPES  # chess or Fog of War
+    if is_bigbadbots or is_chess:
+        seat.step_game = True
     if not is_bigbadbots and not is_chess and state_shape not in POKER_STATE_SHAPES:
         logger.error("%s", UnsupportedStateShapeError(state_shape))
         return None
@@ -907,7 +1054,11 @@ async def _session_loop(
             continue
 
         msg_type = payload.get("type")
-        if on_progress is not None and msg_type != "ping":
+        if seat.step_game:
+            moved_on = msg_type == "turn_request" and payload.get("request_id") != seat.asked_id
+        else:
+            moved_on = msg_type != "ping"
+        if on_progress is not None and moved_on:
             on_progress()
             on_progress = None
         seq = payload.get("seq")
@@ -951,11 +1102,8 @@ async def _session_loop(
             # correlate turns to rounds.
             if "round_id" not in payload and current_round_id:
                 payload = {**payload, "round_id": current_round_id}
-            if is_bigbadbots:
-                await _answer_bigbadbots(payload)
-                continue
-            if is_chess:
-                await _answer_chess(payload)
+            if is_bigbadbots or is_chess:
+                await _answer_step(payload)
                 continue
             turn_seat, turn_dealer = _turn_seat_context(
                 payload,
@@ -993,22 +1141,14 @@ async def _session_loop(
                 payload.get("remaining_ms", 0),
             )
             request_id = payload.get("request_id")
-            if last_request.get("request_id") != request_id:
+            if seat.request.get("request_id") != request_id:
                 logger.warning("No retry for rejected request %s", request_id)
                 continue
-            rejected = dict(last_request)
-            last_request.clear()
+            rejected, seat.request = seat.request, {}
             retry = _bbb_fallback(rejected, "the answer was rejected")
             if retry is not None:
-                await _send_json(
-                    ws,
-                    {
-                        "type": "turn_action",
-                        "match_id": match_id,
-                        "request_id": request_id,
-                        **retry.to_wire(),
-                    },
-                )
+                seat.keep(request_id, retry, retry=True)
+                await _send_kept_answer()
 
         elif msg_type == "action_rejected" and is_chess:
             # Answer again with a listed move not sent yet for this request.
@@ -1025,10 +1165,12 @@ async def _session_loop(
                 remaining,
             )
             request_id = payload.get("request_id")
-            if last_request.get("request_id") != request_id:
+            if seat.request.get("request_id") != request_id:
                 logger.warning("No retry for rejected request %s", request_id)
                 continue
-            tried: list[Any] = chess_sent["moves"] if chess_sent["request_id"] == request_id else []
+            # An answer sent again after a reconnect is not a new one: the
+            # first copy was never read, or the server has counted both.
+            tried: list[Any] = seat.moves if seat.answered(request_id) else []
             if len(tried) >= CHESS_MAX_ANSWERS:
                 logger.warning(
                     "No retry for rejected request %s: %d answers sent, the most the "
@@ -1040,7 +1182,7 @@ async def _session_loop(
             if isinstance(remaining, int) and not isinstance(remaining, bool) and remaining <= 0:
                 logger.warning("No retry for rejected request %s: no time left", request_id)
                 continue
-            retry_move = _chess_retry_move(dict(last_request), tried)
+            retry_move = _chess_retry_move(seat.request, tried)
             if retry_move is None:
                 logger.warning("No other listed move to retry rejected request %s", request_id)
                 continue
@@ -1048,17 +1190,8 @@ async def _session_loop(
                 retry = Action.move(retry_move)
             except ValueError:
                 continue
-            chess_sent["request_id"] = request_id
-            chess_sent["moves"] = [*tried, retry_move]
-            await _send_json(
-                ws,
-                {
-                    "type": "turn_action",
-                    "match_id": match_id,
-                    "request_id": request_id,
-                    **retry.to_wire(),
-                },
-            )
+            seat.keep(request_id, retry, retry=True)
+            await _send_kept_answer()
 
         elif msg_type == "action_rejected":
             # Retry within ``remaining_ms`` using the SAME request_id.
@@ -1101,6 +1234,7 @@ async def _session_loop(
             if is_bigbadbots and isinstance(details, dict) and details.get("phase") == "fight":
                 # The action as applied (after defaults and corrections) is
                 # what the server repeats on a missed tick.
+                last_fight = seat.last_fight
                 last_fight["round"] = details.get("round", last_fight["round"])
                 last_fight["action"] = details.get("action", last_fight["action"])
             _call_hook(bot.on_turn_result, payload)
@@ -1156,10 +1290,8 @@ async def _session_loop(
                     break
             _call_hook(bot.on_reconnected, payload)
             pending = payload.get("pending_request")
-            if pending and is_bigbadbots:
-                await _answer_bigbadbots(pending)
-            elif pending and is_chess:
-                await _answer_chess(pending)
+            if pending and (is_bigbadbots or is_chess):
+                await _answer_step(pending)
             elif pending:
                 # Treat the pending request exactly like a ``turn_request``.
                 turn_seat, turn_dealer = _turn_seat_context(
@@ -1188,6 +1320,10 @@ async def _session_loop(
                 _call_hook(bot.on_decision_latency, decision_ms)
 
         elif msg_type == "match_end":
+            if seat.step_game and _is_relay_refusal(payload):
+                # Still the bot's last message, so that it can clean up.
+                _call_hook(bot.on_match_end, {**payload, CONNECTION_LOST: True})
+                raise ConnectionLostError
             _call_hook(bot.on_match_end, payload)
             return payload
 

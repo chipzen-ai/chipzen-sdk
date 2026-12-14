@@ -37,7 +37,7 @@ from chipzen.bigbadbots import (
 )
 from chipzen.bigbadbots_bot import BigBadBotsBot, fallback_action
 from chipzen.bot import ChipzenBot
-from chipzen.client import BotDecisionError, _run_session
+from chipzen.client import BotDecisionError, _run_session, _StepSeat
 from chipzen.models import Action, GameState
 
 DOC = (
@@ -670,6 +670,49 @@ async def test_rejected_answer_is_retried_once_with_the_default():
 
 
 @pytest.mark.asyncio
+def _cut_after(*turns: dict) -> list[dict]:
+    """A connection that is lost after ``turns``."""
+    return _bbb_session(*turns)[:-1]
+
+
+async def test_an_answer_is_sent_again_on_a_new_connection():
+    """A request the bot answered comes back on the next connection: the same answer."""
+    seat = _StepSeat()
+    bot = DocBot()
+    first, _ = await _play(bot, _cut_after(_fight()), seat=seat)
+    asked = len(bot.calls)
+    again = _fight(timeout_ms=900)
+    second, _ = await _play(bot, [_server_hello(_descriptor()), again, _match_end()], seat=seat)
+    assert second.of_type("turn_action") == first.of_type("turn_action")
+    assert len(bot.calls) == asked
+
+
+async def test_the_default_after_a_rejection_is_what_a_new_connection_gets():
+    """The retry is kept, and a second rejection still gets no second retry."""
+    seat = _StepSeat()
+    rejected = {"type": "action_rejected", "request_id": "req_r1_t21", "remaining_ms": 900}
+    first, _ = await _play(DocBot(), _cut_after(_fight(), rejected), seat=seat)
+    answer, default = first.of_type("turn_action")
+    assert answer != default
+    frames = [_server_hello(_descriptor()), _fight(), rejected, _match_end()]
+    second, _ = await _play(DocBot(), frames, seat=seat)
+    assert second.of_type("turn_action") == [default]
+
+
+async def test_the_previous_fight_action_survives_a_new_connection():
+    seat = _StepSeat()
+    result = {"type": "turn_result", "details": {"phase": "fight", "round": 1, "action": "block"}}
+    await _play(DocBot(), _cut_after(_fight(), result), seat=seat)
+
+    class Broken(BigBadBotsBot):
+        def act(self, state):
+            raise ValueError("bug")
+
+    frames = [_server_hello(_descriptor()), _fight(tick=22), _match_end()]
+    ws, _ = await _play(Broken(), frames, seat=seat)
+    assert [a["action"] for a in ws.of_type("turn_action")] == ["block"]
+
+
 async def test_rejected_body_choice_retries_the_first_body_on_the_offer():
     rejection = {
         "type": "action_rejected",

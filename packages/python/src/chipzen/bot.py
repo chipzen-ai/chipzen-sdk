@@ -169,7 +169,10 @@ class ChipzenBot(ABC):
         """Called once when the match ends.
 
         Args:
-            results: The full ``match_end`` message with final standings.
+            results: The full ``match_end`` message with final standings. At a
+                step game (Big Bad Bots, chess, Fog of War) whose connection was
+                lost for good it has no ``results`` and has
+                ``connection_lost: True``: how the match ended is not known.
         """
 
     def on_reconnected(self, message: dict) -> None:
