@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose game has no bot is refused without opening its socket. A single bot or
   factory works exactly as before.
 - `GameUnsupportedError`, for a match this client cannot play.
+- `ConnectionLostError`, for a step game (Big Bad Bots, chess, Fog of War)
+  whose connection was lost for good. `run_external_bot` records the match with
+  `end: None` and `error_code: "connection_lost"`, and the `match_end` the bot's
+  hook gets has `connection_lost: True`. A `match_end` without results from the
+  relay is no longer taken for a played match at these games.
 
 ### Changed
 
@@ -29,6 +34,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A move-list bot (`ChessBot`, `FogOfWarBot`) answers each request once.** If
   the same `request_id` is delivered again on a connection, the repeat is
   ignored. A retry after `action_rejected` is unchanged.
+- **A step game carries on across a lost connection.** When the server sends the
+  pending request again on a new connection:
+  - an answer the bot already gave is sent again, instead of asking the bot again;
+  - a `decide()` still running is waited for, instead of starting a second one.
+
+  The SDK also reconnects while the bot is still thinking, notices a dead
+  connection within 11 seconds, waits at most 4 seconds between attempts, and
+  starts counting attempts from zero after each new request. Hold'em, 2-7 Triple
+  Draw and OFC are unchanged.
 
 ## [0.8.1] — 2026-12-07
 

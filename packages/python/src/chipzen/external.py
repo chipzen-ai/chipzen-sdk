@@ -52,12 +52,16 @@ import websockets
 from chipzen import __version__ as _VERSION  # noqa: N812
 from chipzen.bot import ChipzenBot
 from chipzen.client import (
+    CONNECTION_LOST_LOG,
     GAME_UNSUPPORTED_LOG,
     SEAT_REPLACED_LOG,
+    STEP_GAMES,
     BotDecisionError,
+    ConnectionLostError,
     GameUnsupportedError,
     SeatReplacedError,
     _run_session,
+    _StepSeat,
 )
 from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError
 from chipzen.config import ChipzenConfig, load_chipzen_config, resolve_token
@@ -91,6 +95,19 @@ _MATCH_DRAIN_GRACE_S = 5.0
 #: dead and reconnects. The server pings every 15s, so 45s is three missed
 #: heartbeats in a row (chipzen-ai/chipzen-sdk#136).
 DEFAULT_LOBBY_SILENCE_TIMEOUT_S = 45.0
+
+#: Keepalive of a step game's match socket (``chipzen.client.STEP_GAMES``). The
+#: bot's own clock runs while its connection is dead, so a dead one is noticed
+#: and closed within 11 s (5 + 5 + 1). The ``websockets`` defaults, which every
+#: other game keeps, take up to 50 s (20 + 20 + 10).
+_STEP_KEEPALIVE: dict[str, Any] = {"ping_interval": 5, "ping_timeout": 5, "close_timeout": 1}
+
+#: The longest wait between two reconnect attempts at a step game, for the same reason.
+_STEP_MAX_BACKOFF_MS = 4_000
+
+#: How many connections in a row a step game may lose without a new request
+#: before the SDK stops. The server gives a seat back 5 times in a match.
+_STEP_MAX_STALLED_CONNECTIONS = 5
 
 #: Lobby capabilities this SDK declares in its client ``hello``. Empty until the
 #: SDK can handle an inbound challenge push (``inbound_challenges``, the
@@ -328,6 +345,7 @@ async def _play_one_match(
     safe_mode: bool,
     user_agent: str,
     supported_games: list[str] | None = None,
+    game_type: str = _DEFAULT_GAME_TYPE,
 ) -> dict | None:
     """Play one match end-to-end over the per-match gateway WS, reconnecting
     across a mid-match drop.
@@ -344,6 +362,14 @@ async def _play_one_match(
     state across the gap. ``websockets``' built-in keepalive
     (``ping_interval``/``ping_timeout``) closes a dead or stalled socket, which
     surfaces here as a drop and triggers the same reconnect.
+
+    A step game (``game_type`` in :data:`chipzen.client.STEP_GAMES`) has no
+    ``reconnected`` frame: the server sends the pending request again, with the
+    time left. What the client must remember for that lives here, in one
+    :class:`~chipzen.client._StepSeat` for all of the match's connections. The
+    bot's clock runs meanwhile, so a dead socket is noticed sooner and the
+    waits are short. The attempts start again from zero once a connection
+    brought a new request, as in :func:`chipzen.client.run_bot`.
 
     Returns the ``match_end`` payload, or ``None`` if the match could not be
     completed within the reconnect budget.
@@ -362,9 +388,20 @@ async def _play_one_match(
 
     Nor is a refusal because this client did not declare the match's game: it
     logs one ERROR line and raises :class:`~chipzen.client.GameUnsupportedError`.
+    Nor is a step game's refused reconnect, which raises
+    :class:`~chipzen.client.ConnectionLostError` the same way.
     """
+    seat = _StepSeat(step_game=game_type in STEP_GAMES)
+    progressed = [False]
+
+    def _on_progress() -> None:
+        progressed[0] = True
+
     attempt = 0
+    stalled = 0  # connections in a row that brought no new request
     while True:
+        progressed[0] = False
+        keepalive = _STEP_KEEPALIVE if seat.step_game else {}
         try:
             logger.info("match %s: connecting gateway", match_id)
             async with websockets.connect(
@@ -372,7 +409,9 @@ async def _play_one_match(
                 max_size=_MAX_WS_SIZE,
                 subprotocols=bot_token_subprotocols(token),  # type: ignore[arg-type]
                 user_agent_header=user_agent,
+                **keepalive,
             ) as ws:
+                stalled += 1
                 # The inner leg's token is the gateway's internal JWT
                 # (authoritative); the executor ignores the value we send, but
                 # the authenticate frame MUST be first. _run_session sends an
@@ -387,6 +426,8 @@ async def _play_one_match(
                     client_version=client_version,
                     safe_mode=safe_mode,
                     supported_games=supported_games,
+                    on_progress=_on_progress,
+                    seat=seat,
                 )
             if end is not None:
                 return end  # clean match_end — done
@@ -405,20 +446,31 @@ async def _play_one_match(
             # The same hello would be refused again. Surface it, never reconnect.
             logger.error(GAME_UNSUPPORTED_LOG, match_id, exc)
             raise
+        except ConnectionLostError as exc:
+            # The server refused this connection and would refuse the next.
+            logger.error(CONNECTION_LOST_LOG, match_id, exc)
+            raise
         except BotDecisionError:
             raise  # deterministic bot bug — terminal, never reconnect-retry
         except (OSError, websockets.WebSocketException) as exc:
             reason = str(exc) or exc.__class__.__name__
 
+        if seat.step_game and progressed[0]:
+            attempt = stalled = 0
         attempt += 1
-        if attempt > policy.max_reconnect_attempts:
+        if attempt > policy.max_reconnect_attempts or (
+            seat.step_game and stalled >= _STEP_MAX_STALLED_CONNECTIONS
+        ):
             logger.warning(
                 "match %s: reconnect budget exhausted (%s); abandoning",
                 match_id,
                 reason,
             )
             return None
-        delay = policy.backoff_ms(attempt) / 1000.0
+        delay_ms = policy.backoff_ms(attempt)
+        if seat.step_game:
+            delay_ms = min(delay_ms, _STEP_MAX_BACKOFF_MS)
+        delay = delay_ms / 1000.0
         logger.info(
             "match %s: reconnecting in %.1fs (attempt %d/%d; %s)",
             match_id,
@@ -479,8 +531,9 @@ async def _run_lobby_once(
     completed match, and a later ``matched`` for it is ignored: playing it
     would take the seat back from the connection that now holds it.
 
-    ``refused`` (caller-owned too) holds the ids of matches whose game this
-    client cannot play. Such a match is recorded once as a result with no
+    ``refused`` (caller-owned too) holds the ids of matches the server will not
+    seat this client at: their game is one it cannot play, or its reconnect to a
+    step game was refused. Such a match is recorded once as a result with no
     ``end``, and a later ``matched`` for it is ignored.
 
     ``factory`` is one bot factory for every match, or a ``{game_type:
@@ -513,7 +566,7 @@ async def _run_lobby_once(
                     "close_reason": exc.reason,
                 }
             )
-        except GameUnsupportedError as exc:
+        except (GameUnsupportedError, ConnectionLostError) as exc:
             # Already logged. Over for this bot, like a terminal close above.
             refused.add(task.get_name())
             completed[0] += 1
@@ -612,8 +665,9 @@ async def _run_lobby_once(
                     # Known narrow case: if the connection that took the seat
                     # then dies, this lobby still gets the resume ``matched``
                     # for it and ignores it, so the seat forfeits on the turn
-                    # clock. Accepted: the server caps takeovers per seat at 3,
-                    # so the trade is bounded, and a restarted process (empty
+                    # clock (a step game's loses on time). Accepted: the server
+                    # caps takeovers per seat (3, or 5 at a step game), so the
+                    # trade is bounded, and a restarted process (empty
                     # ``replaced``) picks the match back up.
                     logger.info(
                         "lobby: match %s is held by another connection of this bot; ignoring",
@@ -621,12 +675,12 @@ async def _run_lobby_once(
                     )
                     continue
                 if match_id in refused:
-                    logger.info("lobby: match %s was refused (its game); ignoring", match_id)
+                    logger.info("lobby: match %s was refused before; ignoring", match_id)
                     continue
                 make_bot: Callable[[], ChipzenBot]
                 declared_games = supported_games
+                game_type = _matched_game_type(msg)
                 if isinstance(factory, Mapping):
-                    game_type = _matched_game_type(msg)
                     if game_type not in factory:
                         task = asyncio.create_task(
                             _refuse_match(match_id, game_type, list(factory)), name=match_id
@@ -664,6 +718,7 @@ async def _run_lobby_once(
                         safe_mode=safe_mode,
                         user_agent=user_agent,
                         supported_games=declared_games,
+                        game_type=game_type,
                     ),
                     name=match_id,  # how a repeat ``matched`` finds this task
                 )
@@ -763,7 +818,10 @@ async def run_external_bot(
         retry_policy: Reconnect-pacing policy for both lobby drops and mid-match
             gateway drops (a dropped match reconnects and resumes via the
             server's reconnect-resume). Defaults to
-            :data:`chipzen.retry.DEFAULT_RETRY_POLICY`.
+            :data:`chipzen.retry.DEFAULT_RETRY_POLICY`. At a step game, where
+            the bot's clock runs while it is away, the attempts start again
+            from zero after each new request, no wait is longer than 4 seconds,
+            and 5 connections in a row without a new request are the limit.
         client_name / client_version: Sent in the per-match ``hello``
             handshake, and in the client ``hello`` sent once per lobby
             connection after the server's lobby ``hello`` (with an empty
@@ -804,7 +862,10 @@ async def run_external_bot(
         ``close_code`` and ``close_reason``. A match refused because this
         client cannot play its game has ``end`` ``None`` plus ``error_code``
         (``"EXTAPI_CLIENT_GAME_UNSUPPORTED"``) and ``error_message``; it is not
-        retried, and the session goes on to the next match.
+        retried, and the session goes on to the next match. A step game (Big
+        Bad Bots, chess, Fog of War) whose connection was lost for good is
+        recorded the same way, with ``error_code`` ``"connection_lost"``: how
+        it ended is not known here.
 
     Raises:
         ValueError: If no token can be resolved, or neither ``url`` nor a

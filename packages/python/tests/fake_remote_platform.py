@@ -12,7 +12,9 @@ answers as the protocol says:
   ``supported_games`` check, then the match;
 * every frame the client sends during a match: at most 10 messages in any
   second, where the first answer to each request and a ``pong`` are not
-  counted, and nothing the server did not ask for.
+  counted, and nothing the server did not ask for;
+* a chess match whose connection is lost (``ChessMatch(cuts=...)``): the next
+  connection gets the pending request again, with the time left, or is refused.
 
 What the client did wrong is collected in :attr:`FakeRemotePlatform.problems`.
 """
@@ -70,6 +72,10 @@ CHESS_DESCRIPTOR = {
 }
 
 
+class ConnectionCut(Exception):  # noqa: N818 - the script, not a mistake
+    """The script cut this connection; the match goes on without it."""
+
+
 class Match:
     """What every fake match shares: its ids, its game and what the client sent."""
 
@@ -87,6 +93,8 @@ class Match:
         self.sent: list[str] = []
         self.answers: list[dict[str, Any]] = []
         self.over = asyncio.Event()
+        #: The connections after this many are refused, as a seat that is not given back.
+        self.refuse_after: int | None = None
 
     def matched(self, **extra: Any) -> dict[str, Any]:
         return {
@@ -139,6 +147,18 @@ class ChessMatch(Match):
     the next one is taken. ``repeat_at``: at these plies the same request is
     delivered twice, and once more after it was answered. ``ping_at``: a
     ``ping`` goes out just before the request.
+
+    ``cuts``: what happens to the connection at a ply, one entry for each time
+    the request is sent there (or would be). The next connection is asked again,
+    and an answer is taken once the entries have run out.
+
+    * ``"before"``: lost before the request goes out (the opponent is thinking);
+    * ``"thinking"``: lost while the bot decides;
+    * ``"1012"``: the same, with a close frame;
+    * ``"unread"``: the answer is sent, and lost with the connection;
+    * ``"half-open"``: nothing passes any more, and nobody is told;
+    * ``"rejected"``: the answer is read and rejected, and the rejection is lost;
+    * ``"retry-unread"``: rejected, and the next answer is lost.
     """
 
     game_type = "chess"
@@ -151,12 +171,26 @@ class ChessMatch(Match):
         reject_at: tuple[int, ...] = (),
         repeat_at: tuple[int, ...] = (),
         ping_at: tuple[int, ...] = (),
+        cuts: dict[int, list[str]] | None = None,
+        refuse_after: int | None = None,
     ) -> None:
         super().__init__(match_id)
         self.bot_seat = bot_seat
         self._reject_at = reject_at
         self._repeat_at = repeat_at
         self._ping_at = ping_at
+        self._cuts = {ply: list(kinds) for ply, kinds in (cuts or {}).items()}
+        self.refuse_after = refuse_after
+        #: Answers that were lost with their connection, and the rejected ones.
+        self.lost: list[dict[str, Any]] = []
+        self.rejected: list[dict[str, Any]] = []
+        #: The ``timeout_ms`` of every request as sent, by ply.
+        self.asked: dict[int, list[int]] = {}
+        # Where the match is, whatever connection the client has.
+        self._started = False
+        self._ply = 0
+        self._banks = [CHESS_GAME_CONFIG["rule_set"]["bank_ms"]] * 2
+        self._asked_at: float | None = None
         rules = CHESS_GAME_CONFIG["rule_set"]
         self.matched_extra = {
             "game_type": "chess",
@@ -208,26 +242,42 @@ class ChessMatch(Match):
         seats = [
             {"seat": s, "participant_id": f"p-{s}", "display_name": f"seat {s}"} for s in (0, 1)
         ]
-        await seat.send(
-            {
-                "type": "match_start",
-                "seats": [{**s, "is_self": s["seat"] == self.bot_seat} for s in seats],
-                "game_config": {**CHESS_GAME_CONFIG, "seed_commitment": "0" * 64},
-                "turn_timeout_ms": 1000,
-                "your_seat": self.bot_seat,
-            }
-        )
-        banks = [rules["bank_ms"], rules["bank_ms"]]
-        for ply, expected in enumerate(CHESS_MOVES):
+        if not self._started:  # a new connection is not told again
+            self._started = True
+            await seat.send(
+                {
+                    "type": "match_start",
+                    "seats": [{**s, "is_self": s["seat"] == self.bot_seat} for s in seats],
+                    "game_config": {**CHESS_GAME_CONFIG, "seed_commitment": "0" * 64},
+                    "turn_timeout_ms": 1000,
+                    "your_seat": self.bot_seat,
+                }
+            )
+        while self._ply < len(CHESS_MOVES):
+            ply, expected = self._ply, CHESS_MOVES[self._ply]
             if ply % 2 != self.bot_seat:
+                self._ply += 1
                 continue  # the recorded opponent's move; the client is sent nothing
             if ply in self._ping_at:
                 await seat.ping()
-            request = self._request(ply, banks)
+            cuts = self._cuts.get(ply)
+            cut = cuts.pop(0) if cuts else None
+            if cut == "before":
+                await seat.cut()
+            request = self._request(ply, self._banks)
+            if self._asked_at is None:
+                self._asked_at = time.monotonic()
+            before_ms = int((time.monotonic() - self._asked_at) * 1000)
+            request["timeout_ms"] -= before_ms
+            self.asked.setdefault(ply, []).append(request["timeout_ms"])
+            if cut is not None:
+                await seat.ask_and_cut(request, cut, self)
             answer, used_ms = await seat.ask(
                 request, reject_first=ply in self._reject_at, repeat=ply in self._repeat_at
             )
-            banks[self.bot_seat] -= max(0, used_ms - rules["window_ms"])
+            self._banks[self.bot_seat] -= max(0, before_ms + used_ms - rules["window_ms"])
+            self._asked_at = None
+            self._ply += 1
             if answer.get("action") != "move" or answer.get("params") != {"move": expected}:
                 seat.problem(f"ply {ply}: expected {expected}, got {answer}")
             if ply in self._repeat_at:
@@ -302,6 +352,47 @@ class _Seat:
             self.problem("a pong nobody asked for")
         return True
 
+    async def cut(self) -> None:
+        self._ws.transport.abort()
+        raise ConnectionCut
+
+    async def ask_and_cut(self, request: dict[str, Any], cut: str, match: ChessMatch) -> None:
+        """Send ``request`` and lose the connection as ``cut`` says (see ``ChessMatch``)."""
+        await self.send(request)
+        if cut == "thinking":
+            await asyncio.sleep(0.1)  # the request has arrived, and the bot is at it
+        elif cut == "1012":
+            await asyncio.sleep(0.1)
+            await self._ws.close(1012)
+            raise ConnectionCut
+        elif cut == "unread":
+            match.lost.append(await self._next())
+        elif cut == "half-open":
+            self._ws.transport.pause_reading()  # so no pong either
+            connects, give_up = match.connects, time.monotonic() + 10
+            while match.connects == connects and time.monotonic() < give_up:
+                await asyncio.sleep(0.01)
+        elif cut in ("rejected", "retry-unread"):
+            match.rejected.append(await self._next())
+            if cut == "retry-unread":
+                await self._reject(request, 0)
+                match.lost.append(await self._next())
+        await self.cut()
+
+    async def _reject(self, request: dict[str, Any], used_ms: int) -> None:
+        await self.send(
+            {
+                "type": "action_rejected",
+                "request_id": request["request_id"],
+                "reason": "answer rejected: not_in_legal_set",
+                "message": "answer rejected: not_in_legal_set",
+                "details": {"code": "not_in_legal_set"},
+                "submitted_action": "move",
+                "remaining_ms": request["timeout_ms"] - used_ms,
+                "valid_actions": request["valid_actions"],
+            }
+        )
+
     async def ask(
         self, request: dict[str, Any], *, reject_first: bool = False, repeat: bool = False
     ) -> tuple[dict[str, Any], int]:
@@ -327,18 +418,7 @@ class _Seat:
             self._match.answers.append(frame)
             if first and reject_first:
                 first = False
-                await self.send(
-                    {
-                        "type": "action_rejected",
-                        "request_id": request["request_id"],
-                        "reason": "answer rejected: not_in_legal_set",
-                        "message": "answer rejected: not_in_legal_set",
-                        "details": {"code": "not_in_legal_set"},
-                        "submitted_action": "move",
-                        "remaining_ms": request["timeout_ms"] - used_ms,
-                        "valid_actions": request["valid_actions"],
-                    }
-                )
+                await self._reject(request, used_ms)
                 continue
             if not first:
                 self._count(frame)  # only the first answer to a request is free
@@ -439,6 +519,7 @@ class FakeRemotePlatform:
 
     async def _gateway(self, ws: Any, match: Match) -> None:
         match.connects += 1
+        over = True
         try:
             offered = ws.request.headers.get("Sec-WebSocket-Protocol", "")
             if [part.strip() for part in offered.split(",")] != [BOT_TOKEN_SUBPROTOCOL, TOKEN]:
@@ -466,21 +547,29 @@ class FakeRemotePlatform:
                 self.problems.append(f"{match.match_id}: unknown handshake fields {extra}")
             declared = match.client_hello.get("supported_games")
             if match.game_type != "poker" and match.game_type not in (declared or []):
-                await self._refuse(ws, match)
+                message = f"This match is `{match.game_type}`, which your client did not declare."
+                game = {"game_type": match.game_type}
+                await self._refuse(ws, match, "EXTAPI_CLIENT_GAME_UNSUPPORTED", message, **game)
+                return
+            if match.refuse_after is not None and match.connects > match.refuse_after:
+                await self._refuse(ws, match, "duplicate_participant", "the seat is taken")
                 return
             seat = _Seat(ws, match, self.problems)
             await match.play(seat)
             await seat.drain()
+        except ConnectionCut:
+            over = False
         finally:
-            match.over.set()
+            if over:
+                match.over.set()
 
-    async def _refuse(self, ws: Any, match: Match) -> None:
+    async def _refuse(self, ws: Any, match: Match, code: str, message: str, **extra: Any) -> None:
         envelope = {"match_id": match.match_id, "seq": 1, "server_ts": "2026-01-01T00:00:00.000Z"}
         error = {
             "type": "error",
-            "code": "EXTAPI_CLIENT_GAME_UNSUPPORTED",
-            "message": f"This match is `{match.game_type}`, which your client did not declare.",
-            "game_type": match.game_type,
+            "code": code,
+            "message": message,
+            **extra,
             **envelope,
         }
         await ws.send(json.dumps(error))
