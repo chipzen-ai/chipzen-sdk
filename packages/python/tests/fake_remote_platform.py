@@ -426,7 +426,11 @@ class FakeRemotePlatform:
                 await ws.close(1011)
                 return
             if isinstance(step, asyncio.Event):
-                await step.wait()
+                # Or until the client hangs up, so a failing test ends.
+                waits = [asyncio.ensure_future(w) for w in (step.wait(), ws.wait_closed())]
+                await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+                for wait in waits:
+                    wait.cancel()
             elif isinstance(step, (int, float)):
                 await asyncio.sleep(step)
             else:
