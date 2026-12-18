@@ -460,9 +460,9 @@ Header: Sec-WebSocket-Protocol: chipzen-bot-token, cz_extbot_AbC123…
 > `Sec-WebSocket-Protocol` header carries it at connect time without any of that exposure; the
 > gateway then pumps every subsequent frame verbatim.
 >
-> **Deprecated fallback:** a `?token=cz_extbot_…` query string is still accepted during the
-> beta cutover so bots written against the old protocol keep working, but it is deprecated and
-> will be removed — migrate to the header.
+> **The header is the only channel.** A `?token=cz_extbot_…` query string is not read: the
+> connection is refused, the same as one that carries no token. (Earlier versions of this
+> document described it as a deprecated fallback; that fallback has been removed.)
 
 Once the gateway accepts your socket, you are speaking **directly** to the match executor's
 bot route through a verbatim relay. Run the standard two-layer handshake next.
