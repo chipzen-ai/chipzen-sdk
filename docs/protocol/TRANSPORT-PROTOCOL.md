@@ -46,7 +46,7 @@ Layer 1 treats all game state objects as opaque. A bot framework implements Laye
 
 ## 2. Architecture
 
-Communication uses WebSocket (RFC 6455). All messages are UTF-8 encoded JSON objects. Binary frames are not used and must be rejected.
+Communication uses WebSocket (RFC 6455). All messages are UTF-8 encoded JSON objects. Binary frames are not used and must be rejected. On a binary frame from a remote bot, the External API gateway closes the connection with code 1003 (unsupported data, section 15). The frame is not relayed to the match, and the close is a disconnect like any other: the reconnection rules of section 11 apply (chipzen-ai/Chipzen#9298).
 
 The protocol follows a strict request-response pattern for actions: the server sends a `turn_request`, the bot responds with a `turn_action`. The server never accepts actions outside this cycle.
 
@@ -991,6 +991,7 @@ Each participant receives only the game state they are entitled to see. The serv
 |------|------|-------------|
 | 1000 | Normal Closure | Clean shutdown (match complete or client departing) |
 | 1001 | Going Away | Server shutting down |
+| 1003 | Unsupported Data | The bot sent a binary frame (section 2); reason `binary frames are not supported` |
 | 4001 | `auth_failed` | Authentication failed (invalid ticket or token) |
 | 4002 | `match_not_found` | The specified match does not exist |
 | 4003 | `match_full` | All seats in the match are occupied |
