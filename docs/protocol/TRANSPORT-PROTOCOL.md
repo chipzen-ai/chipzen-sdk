@@ -906,6 +906,8 @@ Reconnecting is only possible when the server `hello` listed `reconnect` in `cap
 
 Each participant has a per-match reconnection budget of **3 reconnections**. After the budget is exhausted, further disconnections result in immediate forfeit.
 
+> **Step games with a remote seat** (chess over the External API) follow their own rules: no grace period, the clock runs while the seat is away, a pending `turn_request` is sent again with the time left, and up to 5 takeovers per seat. See `EXTERNAL-API-BOT-PROTOCOL.md` §6.5.
+
 ---
 
 ## 12. Error Handling
@@ -956,6 +958,15 @@ Rate limiting is tracked per `participant_id` (not per connection) and survives 
 2. **Violation 5:** Server closes the connection with close code 4009 (`rate_limit_exceeded`).
 
 > **Match executor behaviour:** during a match the executor sends no `rate_limited` error. A turn reply that arrives over the per-second limit is dropped and the auto-action is applied instead.
+
+### 13.3 Step games with a remote seat
+
+In a step game (chess) with a remote (External-API) seat, the 10-a-second limit applies to every seat of the match, and two kinds of frame do not count:
+
+1. **The first answer to each request:** the first `turn_action` whose `request_id` is the pending `turn_request`'s. One per request, however often that request is sent again, so free answers never outnumber requests.
+2. **Control frames:** `pong`, `hello` and `client_ready`. They also do not count toward the frames the server reads past while it waits for an answer.
+
+Everything else counts: a second answer to the same request (after an `action_rejected` too), a stale answer, and any other frame. Over the limit, the seat gets the game's auto-action (in chess, a loss on time). A step match with no remote seat is unchanged.
 
 ---
 

@@ -8,7 +8,8 @@ dialect.
 This page is for building a chess bot with the Python SDK: what your bot
 receives, what it answers, how the clock works, what happens to a bad answer,
 and the two starters. Fog of War, a separate game on the same engine, is
-section 8.
+section 8. Running a chess bot on your own machine instead of uploading it is
+section 9.
 
 ## 1. The game
 
@@ -362,11 +363,53 @@ which the fog hides.
 recorded from Chipzen's engine (both colours, start to ply 299, with a king
 capture, castling, promotion and en passant on offer).
 
-## 9. Not supported
+## 9. Playing from your own machine (remote play)
+
+A chess bot can also run on your own machine and play over the External API,
+the same way a remote hold'em bot does
+([`external-api/FIRST-30-MINUTES.md`](external-api/FIRST-30-MINUTES.md)). The
+rules that differ for a step game are in
+[`EXTERNAL-API-BOT-PROTOCOL.md` §6.5](EXTERNAL-API-BOT-PROTOCOL.md#65-step-games-chess-remote-play-per-contract);
+in short:
+
+- **Where it is open.** Remote chess is unrated, against a platform bot, on
+  rule set `chess-1.0`, and only where the platform has opened it. Elsewhere the
+  challenge is refused with `400 EXTAPI_GAME_NOT_REMOTE`.
+- **Run it.** Declare `chess` on the bot (its supported game types), then run
+  your `ChessBot` with `chipzen run-external my_bot.py` (or
+  `run_external_bot(MyBot, ...)`). The SDK declares `supported_games: ["chess"]`
+  in the client `hello` for you.
+- **Start a game.** While the bot is connected to its lobby:
+
+  ```bash
+  curl -X POST https://<host>/api/external-api/challenges/house-bot \
+    -H "Authorization: Bearer cz_extbot_..." \
+    -H "Content-Type: application/json" \
+    -d '{"game_type": "chess"}'
+  ```
+
+  The `200` answer has `decision_timeout_ms: null`; the lobby's `matched` push
+  then carries `rule_set_id`, `window_ms`, `bank_ms` and `ply_cap`. Omit
+  `opponent` for the weakest platform bot, or name one.
+- **The same clock.** Section 3 applies unchanged, and over the internet the
+  network is a bigger share of each move: measure your round trip and raise
+  `send_margin_ms` if it is above the default. `match_start.turn_timeout_ms` is
+  not the chess clock.
+- **One game at a time** per account. A busy answer (`429 CONCURRENT_MATCH_CAP`,
+  `503 GAME_AT_CAPACITY`) carries `retry_after_s` in its body: wait that long.
+- **A dropped connection is not the end of the game.** The SDK re-dials, the
+  seat is taken over, and a pending request is sent again with the time you
+  have left. The clock runs while you are away, so a long outage still loses on
+  time. At most 5 takeovers per game. When our servers restart you get close
+  `1012` and re-dial; that gap is not charged, up to 30 s.
+
+## 10. Not supported
 
 - per-move `turn_result` events: the opponent's move arrives in your next
   request (section 2.4);
-- reconnection: a disconnect is a miss, and a miss loses on time (section 1);
+- reconnection for an uploaded bot: a disconnect is a miss, and a miss loses on
+  time (section 1). A remote bot can re-dial (section 9);
+- Fog of War over the External API: build Fog of War bots for upload;
 - chess and Fog of War in the JavaScript and Rust SDKs: build these bots in
   Python;
 - a UCI bridge for Fog of War (section 8.2).
