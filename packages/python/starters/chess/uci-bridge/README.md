@@ -73,7 +73,7 @@ two retries); a 3rd rejected answer is a miss, which loses on time.
 ## Check and package
 
 ```
-chipzen-sdk validate .        # runs with or without an engine: no engine means fallback moves
+chipzen-sdk validate .        # runs engine/engine; fails if no engine starts
 docker build -t my-uci-bot:v1 .
 docker save my-uci-bot:v1 | gzip > my-uci-bot.tar.gz
 ```

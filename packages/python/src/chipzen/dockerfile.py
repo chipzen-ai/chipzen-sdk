@@ -4,7 +4,7 @@ The platform runs the Docker image a builder uploads, not the folder
 ``validate`` reads. A folder can pass every check on ``decide()`` and still
 build an image that starts nothing: issue #260 was ``chipzen-sdk init``
 writing a ``main.py`` with no ``main()`` and no Dockerfile. The checks here
-close that gap for poker bots:
+close that gap for every game's bots:
 
 * ``dockerfile``: the folder has a ``Dockerfile`` whose final stage sets an
   ENTRYPOINT or CMD, and when that command names the bot's module, it names
@@ -31,14 +31,20 @@ from typing import Literal
 Severity = Literal["pass", "warn", "fail"]
 Result = tuple[Severity, str, str]
 
-#: Where a fresh copy of the files comes from, for the fix-it messages.
-_STARTER_HINT = (
-    "Run `chipzen-sdk init <name>` for a fresh project to copy from (it writes the "
-    "Python starter, packages/python/starters/python in the SDK repo)."
-)
+#: Where a fresh copy of the files comes from, for the fix-it messages, per game.
+_STARTER_HINTS = {
+    "nlhe": "Run `chipzen-sdk init <name>` for a fresh project to copy from (it writes the "
+    "Python starter, packages/python/starters/python in the SDK repo).",
+    "chess": "Run `chipzen-sdk init <name> --template chess` for a fresh project to copy from.",
+    "fogofwar": "Run `chipzen-sdk init <name> --template fogofwar` for a fresh project to copy "
+    "from.",
+    "bigbadbots": "Copy from a Big Bad Bots starter: packages/python/starters/bigbadbots in the "
+    "SDK repo (https://github.com/chipzen-ai/chipzen-sdk).",
+}
 
 _IMPORT_MAIN = re.compile(r"\bfrom\s+([A-Za-z_][\w.]*)\s+import\s+(?:\(?\s*)?main\b")
 _RUN_MODULE = re.compile(r"(?:^|\s)-m\s+([A-Za-z_][\w.]*)")
+_LOG_CAP_WRAPPER = re.compile(r"^.*/log_cap\.py\s+--\s*")
 _RUN_SCRIPT = re.compile(r"([\w./-]+)\.py\b")
 
 StartMode = Literal["import_main", "script"]
@@ -115,6 +121,8 @@ def start_command(bot_dir: Path) -> str | None:
 
 def _started_module(command: str) -> tuple[StartMode, str] | None:
     """What the command starts: ``(mode, module or file name)``, or None if unclear."""
+    # Behind the Big Bad Bots log-cap wrapper, the bot's command follows the "--".
+    command = _LOG_CAP_WRAPPER.sub("", command)
     match = _IMPORT_MAIN.search(command)
     if match:
         return "import_main", match.group(1)
@@ -145,8 +153,11 @@ def _has_main_guard(tree: ast.Module) -> bool:
     return False
 
 
-def check_poker_image(bot_dir: Path, entry_point: Path, tree: ast.Module) -> list[Result]:
-    """The ``dockerfile`` and ``entry_main`` checks for a poker bot folder."""
+def check_image_start(
+    bot_dir: Path, entry_point: Path, tree: ast.Module, game: str = "nlhe"
+) -> list[Result]:
+    """The ``dockerfile`` and ``entry_main`` checks for a bot folder."""
+    starter_hint = _STARTER_HINTS[game]
     results: list[Result] = []
     mode: StartMode = "import_main"
     module = entry_point.stem
@@ -158,7 +169,7 @@ def check_poker_image(bot_dir: Path, entry_point: Path, tree: ast.Module) -> lis
                 "dockerfile",
                 f"No Dockerfile in {bot_dir}. The platform runs the Docker image you upload "
                 "(docker build, then docker save | gzip), so this folder cannot be packaged. "
-                "Copy Dockerfile and .dockerignore into it. " + _STARTER_HINT,
+                "Copy Dockerfile and .dockerignore into it. " + starter_hint,
             )
         )
     else:
@@ -202,7 +213,7 @@ def check_poker_image(bot_dir: Path, entry_point: Path, tree: ast.Module) -> lis
                     f"The Dockerfile runs {entry_point.name} as a script, but it has no "
                     '`if __name__ == "__main__":` block that starts the bot, so the container '
                     "would define the bot class and exit. Add `main()` and the block from the "
-                    "starter. " + _STARTER_HINT,
+                    "starter. " + starter_hint,
                 )
             )
     elif _has_main_function(tree):
@@ -215,7 +226,7 @@ def check_poker_image(bot_dir: Path, entry_point: Path, tree: ast.Module) -> lis
                 f"{entry_point.name} has no top-level main() function. The starter's image "
                 f"starts the bot with `from {module} import main; main()`, and main() reads "
                 "CHIPZEN_WS_URL and connects (run_bot), so without it the image builds but "
-                "the bot never plays after upload. Copy main() from the starter. " + _STARTER_HINT,
+                "the bot never plays after upload. Copy main() from the starter. " + starter_hint,
             )
         )
     return results

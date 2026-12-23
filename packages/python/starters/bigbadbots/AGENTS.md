@@ -130,9 +130,9 @@ asked at the same moment and neither sees the other's answer first.
     the bot can log in one match; the platform's review rejects an image
     that does not start through it. Never edit `log_cap.py` or the
     ENTRYPOINT; the bot command is `CMD`. Add dependencies to
-    `requirements.txt` only if needed; `chipzen validate` checks them
-    against the platform's allow-list, and checks the Dockerfile's
-    ENTRYPOINT.
+    `requirements.txt` only if needed; `chipzen validate` checks that every
+    package and local file the bot imports reaches the image, and checks the
+    Dockerfile's ENTRYPOINT.
 11. **Keep `main()`** in `bot.py` as the starter has it. The platform runs
     the image and passes the match URL in `CHIPZEN_WS_URL`.
 

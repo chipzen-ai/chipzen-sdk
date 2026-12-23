@@ -33,6 +33,7 @@ from __future__ import annotations
 import copy
 import functools
 import json
+import os
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -46,6 +47,7 @@ from chipzen.chess import (
     parse_chess_turn_request,
 )
 from chipzen.chess_bot import MoveListBot
+from chipzen.chess_uci import ENGINE_ENV, UciBridgeBot, UciEngineError
 from chipzen.fogofwar import parse_fogofwar_turn_request
 from chipzen.models import Action
 
@@ -251,4 +253,83 @@ def run_chess_checks(
     return results
 
 
-__all__ = ["judge_answer", "judge_turn_action", "load_fixtures", "run_chess_checks"]
+#: Where the bot's folder is inside the image (the starters' WORKDIR).
+_IMAGE_BOT_DIR = "/bot/"
+
+
+def run_uci_engine_checks(
+    bot: UciBridgeBot, bot_dir: Path | None, *, game: str = "chess"
+) -> list[tuple[Severity, str, str]]:
+    """:func:`run_chess_checks` with the bot's UCI engine really running.
+
+    ``engine_path`` names the engine's place in the image (``/bot/engine/engine``),
+    so here the bot folder stands in for ``/bot``. ``CHIPZEN_UCI_ENGINE`` still wins.
+    Adds a ``chess_engine`` result: a failure when no engine starts (the moves
+    are then not checked: they would all be the SDK's fallback), or when the
+    engine gave no usable move.
+    """
+    name = f"{game}_engine"
+    path = bot.engine_path or ""
+    if bot_dir is not None and path.startswith(_IMAGE_BOT_DIR) and not Path(path).exists():
+        local = bot_dir.resolve() / path.removeprefix(_IMAGE_BOT_DIR)
+        if not local.is_file() and not os.environ.get(ENGINE_ENV):
+            shown = local.relative_to(bot_dir.resolve()).as_posix()
+            return [
+                (
+                    "fail",
+                    name,
+                    f"No engine at {shown} in the bot folder, so nothing was tested and the image "
+                    "would not have one either. Put your engine there, built for Linux x86-64.",
+                )
+            ]
+        # On the instance only: the bot's class keeps the image's path.
+        bot.engine_path = str(local)  # type: ignore[misc]
+    try:
+        command = bot.engine_command()
+        with bot._lock:
+            bot._ensure_engine()
+    except UciEngineError as exc:
+        return [
+            (
+                "fail",
+                name,
+                f"The engine did not start here, so no move was tested: {exc}. If it is the Linux "
+                "engine for the image and this computer is not Linux x86-64, set "
+                f"{ENGINE_ENV} to a build of the same engine that runs here. On Linux, check "
+                "that the file is executable (chmod +x).",
+            )
+        ]
+
+    fallbacks = 0
+    original = bot.fallback_move
+
+    def counted(state: Any) -> str:
+        nonlocal fallbacks
+        fallbacks += 1
+        return original(state)
+
+    bot.fallback_move = counted  # type: ignore[method-assign]
+    try:
+        results = run_chess_checks(bot, game=game)
+    finally:
+        del bot.fallback_move
+        bot.close_engine()
+
+    asked = len(load_fixtures(game)["pairs"])
+    if fallbacks:
+        severity: Severity = "fail" if fallbacks >= asked else "warn"
+        message = (
+            f"The engine started ({command[0]}) but gave no usable move on {fallbacks} of {asked} "
+            "requests, so the SDK played its fallback move there. See the messages above."
+        )
+        return [(severity, name, message), *results]
+    return [("pass", name, f"The engine answered every request ({command[0]})"), *results]
+
+
+__all__ = [
+    "judge_answer",
+    "judge_turn_action",
+    "load_fixtures",
+    "run_chess_checks",
+    "run_uci_engine_checks",
+]

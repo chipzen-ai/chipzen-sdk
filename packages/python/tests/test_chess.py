@@ -8,6 +8,7 @@ import copy
 import dataclasses
 import json
 import logging
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -534,9 +535,11 @@ def _write_bot(tmp_path: Path, body: str, base: str = "ChessBot") -> Path:
     bot_dir.mkdir()
     (bot_dir / "bot.py").write_text(
         f"from chipzen import ChessBot\nfrom chipzen.chess_uci import UciBridgeBot\n\n"
-        f"class MyBot({base}):\n{body}\n",
+        f"class MyBot({base}):\n{body}\n\n\ndef main():\n    pass\n",
         encoding="utf-8",
     )
+    shutil.copy(STARTERS / "legal-mover" / "Dockerfile", bot_dir)
+    shutil.copy(STARTERS / "legal-mover" / "requirements.txt", bot_dir)
     return bot_dir
 
 
@@ -657,10 +660,9 @@ def test_init_cli_template_flag(tmp_path, capsys):
         scaffold_bot("x", parent_dir=tmp_path, template="go")
 
 
-@pytest.mark.parametrize("folder", ["legal-mover", "uci-bridge"])
-def test_starter_passes_validate(folder, monkeypatch):
-    monkeypatch.delenv("CHIPZEN_UCI_ENGINE", raising=False)
-    results = validate_bot(STARTERS / folder)
+def test_starter_passes_validate():
+    # The UCI bridge starter needs an engine to test: tests/test_validate_engine.py.
+    results = validate_bot(STARTERS / "legal-mover")
     failures = [(name, msg) for sev, name, msg in results if sev == "fail"]
     assert failures == []
     assert any(name == "chess_move" and sev == "pass" for sev, name, _ in results)

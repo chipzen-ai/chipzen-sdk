@@ -9,7 +9,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import pytest
 
 from chipzen.validate import (
-    ALLOWED_PACKAGES,
     BLOCKED_MODULES,
     validate_bot,
 )
@@ -115,7 +114,7 @@ class TestImportCheck:
 
     def test_warn_import_warns(self, tmp_path):
         code = textwrap.dedent("""\
-            import os
+            import socket
             from chipzen import Bot, GameState, Action
 
             class MyBot(Bot):
@@ -126,6 +125,13 @@ class TestImportCheck:
         results = validate_bot(tmp_path)
         import_results = [(sev, msg) for sev, name, msg in results if name == "imports"]
         assert any(sev == "warn" for sev, _ in import_results)
+
+    def test_os_is_not_worth_a_warning(self, tmp_bot):
+        # Every starter imports os to read CHIPZEN_WS_URL.
+        code = (tmp_bot / "main.py").read_text()
+        (tmp_bot / "main.py").write_text("import os\n" + code)
+        results = validate_bot(tmp_bot)
+        assert [sev for sev, name, _ in results if name == "imports"] == ["pass"]
 
     def test_clean_imports_pass(self, tmp_bot):
         results = validate_bot(tmp_bot)
@@ -167,14 +173,14 @@ class TestRequirementsCheck:
         req_results = [(sev, msg) for sev, name, msg in results if name == "requirements"]
         assert all(sev == "pass" for sev, _ in req_results)
 
-    def test_disallowed_package_fails(self, tmp_bot):
-        # The platform sandbox will reject the bot at install time if a
-        # disallowed package is in requirements.txt — surface that as a
-        # hard fail in the validator, not a warning.
-        (tmp_bot / "requirements.txt").write_text("pandas>=1.0\n")
+    def test_any_package_passes(self, tmp_bot):
+        # The platform runs the uploaded image and installs nothing, so no
+        # package list applies. This used to fail everything but numpy and scipy.
+        (tmp_bot / "requirements.txt").write_text("chess==1.11.2\npandas>=1.0\n")
         results = validate_bot(tmp_bot)
-        req_results = [(sev, msg) for sev, name, msg in results if name == "requirements"]
-        assert any(sev == "fail" for sev, _ in req_results)
+        [(sev, msg)] = [(sev, msg) for sev, name, msg in results if name == "requirements"]
+        assert sev == "pass"
+        assert "chess==1.11.2, pandas>=1.0" in msg
 
     def test_comments_and_blanks_ignored(self, tmp_bot):
         (tmp_bot / "requirements.txt").write_text("# a comment\n\nnumpy\n")

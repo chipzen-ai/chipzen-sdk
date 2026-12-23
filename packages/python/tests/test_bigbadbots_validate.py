@@ -483,7 +483,20 @@ def test_check_connectivity_is_skipped_for_big_bad_bots():
 
 
 def _write(tmp_path, code: str) -> Path:
-    (tmp_path / "main.py").write_text(textwrap.dedent(code))
+    """A bot folder whose image starts: the code, a main(), a Dockerfile and the wrapper."""
+    source = textwrap.dedent(code)
+    if "def main(" not in source:
+        source += "\n\ndef main():\n    pass\n"
+    (tmp_path / "main.py").write_text(source)
+    (tmp_path / "log_cap.py").write_text("# the wrapper\n")
+    (tmp_path / "Dockerfile").write_text(
+        "FROM python:3.12-slim\n"
+        "RUN pip install chipzen-bot\n"
+        "COPY main.py /bot/\n"
+        "COPY log_cap.py /opt/chipzen/log_cap.py\n"
+        'ENTRYPOINT ["python", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]\n'
+        'CMD ["python", "-u", "-c", "from main import main; main()"]\n'
+    )
     return tmp_path
 
 
@@ -589,32 +602,15 @@ def test_poker_bots_are_validated_exactly_as_before(tmp_path):
         "bot_class",
         "decide_method",
         "requirements",
-        # The two image checks every poker bot gets since issue #260.
+        # The two image checks every poker bot gets since issue #260, and the
+        # two on what the image holds.
         "dockerfile",
         "entry_main",
+        "image_files",
+        "image_packages",
         "smoke_test",
         "timeout",
     ]
-
-
-@pytest.mark.parametrize(
-    ("line", "ok"),
-    [
-        (
-            "chipzen-bot @ https://github.com/chipzen-ai/chipzen-sdk/archive/refs/heads/main"
-            ".tar.gz#subdirectory=packages/python",
-            True,
-        ),
-        ("numpy>=1.20; python_version >= '3.10'", True),
-        ("evil @ https://example.com/evil.tar.gz", False),
-    ],
-)
-def test_requirements_accept_direct_references_by_package_name(tmp_path, line, ok):
-    from chipzen.validate import _check_requirements
-
-    (tmp_path / "requirements.txt").write_text(line + "\n")
-    [(sev, _, _)] = _check_requirements(tmp_path / "requirements.txt")
-    assert (sev == "pass") is ok
 
 
 # ---------------------------------------------------------------------------
@@ -681,9 +677,11 @@ def test_a_good_dockerfile_passes(tmp_path):
     assert [sev for sev, _ in _dockerfile_entry(results)] == ["pass"]
 
 
-def test_no_dockerfile_means_no_dockerfile_check(tmp_path):
+def test_no_dockerfile_fails_as_for_every_game(tmp_path):
     results = validate_bot(_b3_dir(tmp_path, None))
     assert _dockerfile_entry(results) == []
+    [(severity, message)] = _entries(results, "dockerfile")
+    assert severity == "fail" and "starters/bigbadbots" in message
 
 
 def test_the_python3_entrypoint_is_accepted(tmp_path):
@@ -768,7 +766,8 @@ def test_a_poker_bot_dockerfile_is_not_checked(tmp_path):
         """,
     )
     (tmp_path / "Dockerfile").write_text(
-        'FROM python:3.12-slim\nENTRYPOINT ["python", "main.py"]\n'
+        "FROM python:3.12-slim\nRUN pip install chipzen-bot\nCOPY main.py .\n"
+        'ENTRYPOINT ["python", "main.py"]\n'
     )
     results = validate_bot(tmp_path)
     assert _dockerfile_entry(results) == []

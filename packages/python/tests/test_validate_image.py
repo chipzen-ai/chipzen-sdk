@@ -40,7 +40,10 @@ def _check(results, name):
 
 
 def _dockerfile(start: str) -> str:
-    return f"FROM python:3.12-slim\nWORKDIR /bot\nCOPY bot.py .\n{start}\n"
+    return (
+        "FROM python:3.12-slim\nWORKDIR /bot\nRUN pip install chipzen-bot\n"
+        f"COPY bot.py .\n{start}\n"
+    )
 
 
 def _remove_main(bot_py):

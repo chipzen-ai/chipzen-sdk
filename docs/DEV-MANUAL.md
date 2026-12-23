@@ -645,12 +645,17 @@ exits non-zero on any failure. Categories:
 
 - **Image / size budget** — bot directory size, presence of an entry
   point, no archive larger than the 250 MB compressed upload cap (§7.2).
-- **Startable image** (poker bots): a `Dockerfile` whose final stage sets
+- **Startable image**: a `Dockerfile` whose final stage sets
   an ENTRYPOINT or CMD that names your entry point, and the entry point
   has what that command runs: a top-level `main()` for the starter's
   `from bot import main; main()`, or an `if __name__ == "__main__":`
   block for `python bot.py`. A folder without these passes every other
   check and then never plays after upload (issue #260).
+- **Complete image** (Python SDK): every local file and every installed
+  package the bot imports, and every file it opens while the checks run, is
+  one the `Dockerfile` puts in the image. Your computer has them all; the
+  image has only what the `Dockerfile` copies and installs. Any package may be
+  used: the platform runs your image as it is and installs nothing.
 - **Imports** — your bot module imports cleanly under the same Python
   version the platform uses, with only the SDK + your stated deps on the
   path.
@@ -1942,7 +1947,8 @@ speaks the protocol some other way, add `--game bigbadbots`.
 | `bigbadbots_timing` | Every answer arrives within `timeout_ms`; warns when `act()` takes over the rule set's 100 ms `deadline_ms` (stricter than the platform's 250 ms window, §10.3). |
 | `bigbadbots_exit` | No method raises `SystemExit` or another `BaseException`. |
 | `bigbadbots_crash_every_tick` | `act()` does not crash on every tick. |
-| `bigbadbots_dockerfile` | Only when the folder has a `Dockerfile`: its final stage copies `log_cap.py` to `/opt/chipzen/log_cap.py` and its ENTRYPOINT is `["python", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]` (`python3` in the JavaScript starter), so the image starts through the platform's log-cap wrapper. The platform's review rejects an image that does not. |
+| `dockerfile`, `entry_main`, `image_files`, `image_packages` | As for any bot (§4.1): the image starts your bot and holds what it imports. |
+| `bigbadbots_dockerfile` | The `Dockerfile`'s final stage copies `log_cap.py` to `/opt/chipzen/log_cap.py` and its ENTRYPOINT is `["python", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]` (`python3` in the JavaScript starter), so the image starts through the platform's log-cap wrapper. The platform's review rejects an image that does not. |
 
 The file, syntax, import, requirements and size checks run as for any bot.
 `--check-connectivity` drives the poker protocol only; for a Big Bad Bots bot
