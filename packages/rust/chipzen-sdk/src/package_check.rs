@@ -21,7 +21,7 @@ const RECORDINGS: &str = include_str!("package_check/recordings.json");
 
 pub const QUESTION: &str =
     "Also test the finished package? It builds your Docker image and starts your bot, \
-     about 1 minute the first time, less after that. [Y/n] ";
+     about 2 minutes when your code changed. [Y/n] ";
 
 /// How much of the bot's own output a failure shows.
 const LOG_LINES: usize = 15;

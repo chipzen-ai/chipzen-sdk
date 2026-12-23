@@ -788,7 +788,8 @@ finished package, the Docker image you upload. When the other checks pass, it as
 Also test the finished package? It builds your Docker image and starts your bot, about 1 minute the first time, less after that. [Y/n]
 ```
 
-Yes is the default. It needs Docker, running.
+Yes is the default. It needs Docker, running. The Rust command line says about 2
+minutes: the starter's Dockerfile compiles the dependencies again after each change.
 
 **What it does.** It builds the image, starts it the way upload review does, and
 plays one recorded hand to it. The bot starts with its own `ENTRYPOINT`, the same
