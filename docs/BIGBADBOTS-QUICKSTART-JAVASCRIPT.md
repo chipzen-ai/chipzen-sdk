@@ -160,6 +160,8 @@ Chipzen Bot Validation
   [PASS] imports: No blocked imports detected
   [PASS] bot_class: Found bot class: Rusher
   [PASS] act_method: Rusher.act() implemented
+  [PASS] dockerfile: Dockerfile starts the bot with: python3 -I -S -u /opt/chipzen/log_cap.py -- dumb-init /bot/bot
+  [PASS] entry_main: bot.js starts the bot
   [PASS] bigbadbots_dockerfile: Dockerfile starts the bot through the log-cap wrapper
   [PASS] smoke_test: Rusher instantiated
   [PASS] bigbadbots_choose_body: choose_body() answered all 10 requests legally

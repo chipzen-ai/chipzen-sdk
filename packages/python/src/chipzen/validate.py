@@ -40,8 +40,8 @@ DEFAULT_MAX_UPLOAD_BYTES = 250 * 1024 * 1024
 # Default decide() timeout warning threshold in milliseconds
 DEFAULT_TIMEOUT_WARN_MS = 100
 
-# Platform decision timeout
-PLATFORM_TIMEOUT_MS = 500
+# The platform's decision timeout at a poker table (match_start.turn_timeout_ms)
+PLATFORM_TIMEOUT_MS = 5000
 
 # Blocked Python modules -- the platform sandbox (Docker + seccomp) prevents
 # most of these at the syscall level, but importing them will still cause
@@ -769,100 +769,70 @@ def _smoke_test(
     class_name: str,
     timeout_warn_ms: int,
 ) -> list[tuple[Severity, str, str]]:
-    """Try to instantiate the bot, call decide() with a mock state."""
-    results: list[tuple[Severity, str, str]] = []
+    """Instantiate the bot, call decide() once per street and time each call."""
+    from chipzen.conformance import NLHE_ACTIONS, STREETS, _turn_request
+    from chipzen.models import Action, GameState
 
     try:
         module = importlib.import_module(entry_point.stem)
         bot = getattr(module, class_name)()
-
-        # Build a mock GameState
-        from chipzen.models import Action, Card, GameState
-
-        mock_state = GameState(
-            hand_number=1,
-            phase="preflop",
-            hole_cards=[Card.from_str("Ah"), Card.from_str("Kd")],
-            board=[],
-            pot=150,
-            your_stack=9900,
-            opponent_stacks=[9850],
-            your_seat=0,
-            dealer_seat=0,
-            to_call=50,
-            min_raise=200,
-            max_raise=9900,
-            valid_actions=["fold", "call", "raise"],
-            action_history=[],
-        )
-
-        start = time.perf_counter()
-        action = bot.decide(mock_state)
-        elapsed_ms = (time.perf_counter() - start) * 1000
-
-        # Verify return type
-        if not isinstance(action, Action):
-            results.append(
-                (
-                    "fail",
-                    "smoke_test",
-                    f"decide() returned {type(action).__name__}, expected Action",
-                )
-            )
-        elif action.action not in ("fold", "check", "call", "raise"):
-            results.append(
-                (
-                    "fail",
-                    "smoke_test",
-                    f"decide() returned unknown action: {action.action!r}",
-                )
-            )
-        else:
-            results.append(
-                (
-                    "pass",
-                    "smoke_test",
-                    f"decide() returned {action.action} successfully",
-                )
-            )
-
-        # Timeout check
-        if elapsed_ms > PLATFORM_TIMEOUT_MS:
-            results.append(
-                (
-                    "fail",
-                    "timeout",
-                    f"decide() took {elapsed_ms:.0f}ms, exceeds platform limit "
-                    f"of {PLATFORM_TIMEOUT_MS}ms",
-                )
-            )
-        elif elapsed_ms > timeout_warn_ms:
-            results.append(
-                (
-                    "warn",
-                    "timeout",
-                    f"decide() took {elapsed_ms:.0f}ms (platform limit: {PLATFORM_TIMEOUT_MS}ms). "
-                    f"Consider optimizing for consistent sub-{timeout_warn_ms}ms performance.",
-                )
-            )
-        else:
-            results.append(
-                (
-                    "pass",
-                    "timeout",
-                    f"decide() completed in {elapsed_ms:.1f}ms",
-                )
-            )
-
     except Exception as e:
+        return [("fail", "smoke_test", f"Failed to run bot: {type(e).__name__}: {e}")]
+
+    results: list[tuple[Severity, str, str]] = []
+    problems: dict[str, list[str]] = {}  # what went wrong -> the streets it happened on
+    answers: list[str] = []
+    slowest_ms, slowest_street = 0.0, ""
+    for street in STREETS:
+        state = GameState.from_turn_request(_turn_request(street=street))
+        start = time.perf_counter()
+        problem = None
+        try:
+            action = bot.decide(state)
+        except Exception as e:
+            problem = f"decide() raised {type(e).__name__}: {e}"
+        else:
+            if not isinstance(action, Action):
+                problem = f"decide() returned {type(action).__name__}, expected Action"
+            elif action.action not in NLHE_ACTIONS:
+                problem = f"decide() returned unknown action: {action.action!r}"
+            else:
+                answers.append(f"{action.action} ({street})")
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        if elapsed_ms > slowest_ms:
+            slowest_ms, slowest_street = elapsed_ms, street
+        if problem:
+            problems.setdefault(problem, []).append(street)
+        if elapsed_ms > PLATFORM_TIMEOUT_MS:
+            break  # one is enough; do not wait for the other streets
+
+    for problem, streets in problems.items():
+        results.append(("fail", "smoke_test", f"{problem} ({', '.join(streets)})"))
+    if not problems:
+        results.append(("pass", "smoke_test", f"decide() returned {', '.join(answers)}"))
+
+    if slowest_ms > PLATFORM_TIMEOUT_MS:
         results.append(
             (
                 "fail",
-                "smoke_test",
-                f"Failed to run bot: {type(e).__name__}: {e}",
+                "timeout",
+                f"decide() took {slowest_ms:.0f}ms ({slowest_street}), exceeds platform limit "
+                f"of {PLATFORM_TIMEOUT_MS}ms",
             )
         )
-
+    elif slowest_ms > timeout_warn_ms:
+        results.append(
+            (
+                "warn",
+                "timeout",
+                f"decide() took {slowest_ms:.0f}ms ({slowest_street}); the platform limit is "
+                f"{PLATFORM_TIMEOUT_MS}ms. The platform's processor is likely slower than yours.",
+            )
+        )
+    else:
+        results.append(
+            ("pass", "timeout", f"Every decide() call completed in {slowest_ms:.1f}ms or less")
+        )
     return results
 
 
@@ -892,7 +862,8 @@ def validate_cli(args: list[str] | None = None) -> None:
             "  image_data             The Dockerfile copies every file the bot opened\n"
             "                         during the checks (shown only on a problem)\n"
             "  smoke_test             Bot can be instantiated and returns an Action\n"
-            "  timeout                decide() completes within time limits\n"
+            "                         preflop and on the flop, turn and river\n"
+            "  timeout                Every decide() completes within the time limit\n"
             "  size                   Artifact size within upload limits\n"
             "  connectivity_full_match    (with --check-connectivity) Drive the bot\n"
             "                             through a canned handshake + 1 hand + match_end\n"

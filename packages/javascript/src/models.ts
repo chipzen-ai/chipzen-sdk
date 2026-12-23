@@ -520,7 +520,7 @@ export function isAllInOnlyRaise(
   return state.validActions.includes("raise") && state.maxRaise < state.minRaise;
 }
 
-interface RawTurnRequest {
+export interface RawTurnRequest {
   request_id?: string;
   round_id?: string;
   valid_actions?: string[];

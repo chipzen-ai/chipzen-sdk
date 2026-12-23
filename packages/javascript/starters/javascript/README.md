@@ -59,8 +59,9 @@ statically linked into the binary.
 **Decision time:** an uploaded bot has **5 seconds** per decision, end to
 end. If `decide()` is slower, the server plays a safe default for you.
 `match_start.turn_timeout_ms` tells your bot the clock for each match.
-`chipzen-sdk validate` is stricter on purpose: it times one `decide()` call
-on a canned state and fails it above 500 ms.
+`chipzen-sdk validate` times one `decide()` call on each street against the
+same 5 seconds. The platform's processor is likely slower than yours, so leave
+a wide margin.
 
 ## Verifying the IP-protection worked
 

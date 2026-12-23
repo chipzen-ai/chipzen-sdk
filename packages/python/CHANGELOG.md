@@ -43,6 +43,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when no engine starts or it gives no usable move. It used to check the SDK's
   fallback moves instead and pass.
 
+- **`validate` shows a poker bot the flop, turn and river.** `smoke_test` called
+  `decide()` on one preflop hand, and the `--check-connectivity` scenario
+  "across preflop/flop/turn" sent that same hand three times, so a bot that
+  crashed or hung on the flop passed. Each street is now a real state of its
+  own, and each decision is timed.
+- **`validate` uses the platform's 5 second limit** (`PLATFORM_TIMEOUT_MS`). It
+  failed a bot at 500 ms.
+- `validate` accepts `Action.all_in()`, and a passing `--check-connectivity` run
+  no longer prints "Action rejected" warnings.
+
 ### Changed
 
 - **A match refused with `EXTAPI_CLIENT_GAME_UNSUPPORTED` ends at once.** The

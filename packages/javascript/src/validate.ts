@@ -12,10 +12,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { checkBigBadBotsDockerfile } from "./bigbadbots_dockerfile.js";
-import { checkPokerImage } from "./image_checks.js";
+import { checkImageStart } from "./image_checks.js";
 import { runBigBadBotsChecks, type BigBadBotsCheckable } from "./bigbadbots_validate.js";
-import { type GameState } from "./models.js";
-import { runConformanceChecks } from "./conformance.js";
+import { parseGameState, type GameState, type RawTurnRequest } from "./models.js";
+import { runConformanceChecks, STREETS, streetTurnRequest, type Street } from "./conformance.js";
 import type { Bot } from "./bot.js";
 
 const VALID_ACTION_KINDS = new Set(["fold", "check", "call", "raise", "all_in"]);
@@ -88,7 +88,8 @@ const BOT_BASE_PATTERN = Object.keys(BOT_BASES).join("|");
 // capped at 200 MB.
 export const DEFAULT_MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 export const DEFAULT_TIMEOUT_WARN_MS = 100;
-export const PLATFORM_TIMEOUT_MS = 500;
+/** The platform's decision timeout at a poker table (`match_start.turn_timeout_ms`). */
+export const PLATFORM_TIMEOUT_MS = 5000;
 
 const ALLOWED_ENTRY_POINTS = ["bot.js", "bot.mjs", "bot.cjs", "main.js", "main.mjs"];
 
@@ -270,9 +271,9 @@ async function checkDirectory(
   if (decideResult.severity === "fail") return results;
 
   // dockerfile + entry_main — can the uploaded image start the bot (#260, #239)?
-  results.push(...(await checkPokerImage(dir, entry, source)));
+  results.push(...(await checkImageStart(dir, entry, source)));
 
-  // smoke_test + timeout — dynamic import + invoke decide() once.
+  // smoke_test + timeout — dynamic import + invoke decide() on every street.
   results.push(
     ...(await smokeTest(entry, botClassName, timeoutWarnMs, checkConnectivity, conformanceTimeoutMs)),
   );
@@ -431,6 +432,7 @@ async function checkBigBadBots(
   results.push(methodResult);
   if (methodResult.severity === "fail") return results;
 
+  results.push(...(await checkImageStart(dir, entry, source, "bigbadbots")));
   results.push(...(await checkBigBadBotsDockerfile(dir)));
 
   const loaded = await loadBot(entry, className);
@@ -530,56 +532,70 @@ async function smokeTest(
   }
   const bot = loaded.bot;
 
-  const mockState = mockGameState();
-  const start = performance.now();
-  let action: unknown;
-  try {
-    action = bot.decide(mockState);
-  } catch (err) {
+  // One decision per street, each on its own state, each one timed.
+  const streets = Object.keys(STREETS) as Street[];
+  const problems = new Map<string, Street[]>(); // what went wrong -> the streets
+  const answers: string[] = [];
+  let slowest = { ms: 0, street: streets[0]! };
+  for (const street of streets) {
+    let problem: string | null = null;
+    const state = parseGameState(streetTurnRequest(street) as unknown as RawTurnRequest);
+    const start = performance.now();
+    try {
+      const action: unknown = bot.decide(state);
+      if (isAction(action)) {
+        answers.push(`${(action as { action: string }).action} (${street})`);
+      } else {
+        problem = `${className}.decide() returned ${describe(action)} — expected an Action`;
+      }
+    } catch (err) {
+      problem = `${className}.decide() threw: ${(err as Error).message}`;
+    }
+    const ms = performance.now() - start;
+    if (problem !== null) problems.set(problem, [...(problems.get(problem) ?? []), street]);
+    if (ms > slowest.ms) slowest = { ms, street };
+    // One late answer is enough; do not wait for the other streets.
+    if (ms > PLATFORM_TIMEOUT_MS) break;
+  }
+
+  for (const [problem, where] of problems) {
     results.push({
       severity: "fail",
       name: "smoke_test",
-      message: `${className}.decide() threw: ${(err as Error).message}`,
+      message: `${problem} (${where.join(", ")})`,
     });
-    return results;
   }
-  const elapsedMs = performance.now() - start;
-
-  if (!isAction(action)) {
+  if (problems.size === 0) {
     results.push({
-      severity: "fail",
+      severity: "pass",
       name: "smoke_test",
-      message: `${className}.decide() returned ${describe(action)} — expected an Action`,
+      message: `decide() returned ${answers.join(", ")}`,
     });
-    return results;
   }
 
-  results.push({
-    severity: "pass",
-    name: "smoke_test",
-    message: `decide() returned ${(action as { action: string }).action} successfully`,
-  });
-
-  // Timeout sanity check.
-  if (elapsedMs > PLATFORM_TIMEOUT_MS) {
+  const took = `decide() took ${slowest.ms.toFixed(1)} ms (${slowest.street})`;
+  if (slowest.ms > PLATFORM_TIMEOUT_MS) {
     results.push({
       severity: "fail",
       name: "timeout",
-      message: `decide() took ${elapsedMs.toFixed(1)} ms — exceeds platform default ${PLATFORM_TIMEOUT_MS} ms`,
+      message: `${took}, exceeds the platform limit of ${PLATFORM_TIMEOUT_MS} ms`,
     });
-  } else if (elapsedMs > timeoutWarnMs) {
+  } else if (slowest.ms > timeoutWarnMs) {
     results.push({
       severity: "warn",
       name: "timeout",
-      message: `decide() took ${elapsedMs.toFixed(1)} ms — over the warn threshold of ${timeoutWarnMs} ms`,
+      message:
+        `${took}; the platform limit is ${PLATFORM_TIMEOUT_MS} ms. ` +
+        "The platform's processor is likely slower than yours.",
     });
   } else {
     results.push({
       severity: "pass",
       name: "timeout",
-      message: `decide() completed in ${elapsedMs.toFixed(1)} ms`,
+      message: `Every decide() call completed in ${slowest.ms.toFixed(1)} ms or less`,
     });
   }
+  if (problems.size > 0) return results;
 
   if (checkConnectivity) {
     // Reuse the bot instance — same shape the user's production code does.
@@ -590,30 +606,6 @@ async function smokeTest(
   }
 
   return results;
-}
-
-function mockGameState(): GameState {
-  return {
-    handNumber: 1,
-    phase: "preflop",
-    holeCards: [
-      { rank: "A", suit: "h" },
-      { rank: "K", suit: "d" },
-    ],
-    board: [],
-    pot: 150,
-    yourStack: 9900,
-    opponentStacks: [9850],
-    yourSeat: 0,
-    dealerSeat: 0,
-    toCall: 50,
-    minRaise: 200,
-    maxRaise: 9900,
-    validActions: ["fold", "call", "raise"],
-    actionHistory: [],
-    roundId: "",
-    requestId: "",
-  };
 }
 
 function stripComments(source: string): string {
