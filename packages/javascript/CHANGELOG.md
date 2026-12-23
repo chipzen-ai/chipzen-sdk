@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `COPY` stored the binary again, so the image was about 80 MB larger to upload.
 - `init` and the docs build with `--platform linux/amd64`, so an Apple Silicon
   Mac builds the image the platform can run.
+- **2-7 Triple Draw: `Action.discard(state.holeCards.slice(0, 2))` works.** It
+  sent the `Card` objects as they were, which the server does not read as cards.
 
 ## [0.7.0] — 2026-12-07
 

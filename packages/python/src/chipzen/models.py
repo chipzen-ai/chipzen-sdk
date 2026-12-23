@@ -245,13 +245,13 @@ class Action:
     # ------------------------------------------------------------------
 
     @classmethod
-    def discard(cls, cards: Sequence[str | int] | None = None) -> Action:
+    def discard(cls, cards: Sequence[Card | str | int] | None = None) -> Action:
         """2-7 Triple Draw: the ``draw`` action.
 
         Args:
-            cards: What to throw away -- card strings matched against your
-                own holding (``["Ah", "Kd"]``), or 0-based positions into
-                ``GameState.hole_cards``. At most ``GameState.max_discard``
+            cards: What to throw away -- cards from your own holding
+                (``state.hole_cards[:2]`` or ``["Ah", "Kd"]``), or 0-based
+                positions into ``GameState.hole_cards``. At most ``GameState.max_discard``
                 entries. ``None`` or ``[]`` is a **stand pat**.
 
         Emits ``{"action": "draw", "params": {"discard": [...]}}``. A stand
@@ -260,7 +260,10 @@ class Action:
 
         See ``docs/protocol/DRAW27-GAME-STATE-PROTOCOL.md`` sections 3.5 and 5.5.
         """
-        return cls(action="draw", params={"discard": [c for c in (cards or [])]})
+        return cls(
+            action="draw",
+            params={"discard": [c if isinstance(c, int) else str(c) for c in (cards or [])]},
+        )
 
     @classmethod
     def stand_pat(cls) -> Action:
