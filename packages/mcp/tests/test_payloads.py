@@ -87,6 +87,17 @@ TOOL_OUTPUT: dict[str, set[str]] = {
         "request_id",
         "pending_request_id",
     },
+    "play_move": {
+        "accepted",
+        "error",
+        "note",
+        "action",
+        "sent",
+        "sent_move",
+        "request_id",
+        "pending_request_id",
+        *(f"next.{name}" for name in TURN | {"status"}),
+    },
     "list_matches": MATCH,
     "get_last_result": RESULT | {"status", "note"},
     "get_status": {
@@ -337,6 +348,7 @@ async def _walk(match: Match, monkeypatch: pytest.MonkeyPatch) -> dict[str, list
                 await call("get_last_result")
                 await call("act", **ids, action="no move")
                 await call("act", match_id=mid, request_id="old", action="e2e4")
+                await call("play_move", match_id=mid, request_id="old", move="e2e4")
                 legal = turn["state"].get("legal_moves")
                 if legal and seen["turn"]:
                     await call("act", **ids, action=match.wanted(turn["state"], legal))

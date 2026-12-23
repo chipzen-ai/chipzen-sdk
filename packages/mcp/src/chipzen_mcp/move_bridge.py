@@ -3,8 +3,9 @@
 It hands each turn to the same :class:`~chipzen_mcp.bridge.TurnRegistry`, and
 differs from the poker bridge in three ways:
 
-* the clock comes from each request's ``timeout_ms`` (the move's free window
-  plus the bank left), because ``match_start`` only announces the window;
+* the clock comes from each request (the move's free window and the bank left),
+  because ``match_start`` only announces the window, and
+  :mod:`chipzen_mcp.move_clock` gives each move its share of it;
 * the fallback is a random legal move, because a player who sends nothing loses
   on time;
 * the state it publishes is the game's own, cut to what
@@ -24,6 +25,7 @@ from chipzen.chess_bot import MoveListBot
 
 from chipzen_mcp.bridge import TurnRegistry, TurnSnapshot
 from chipzen_mcp.games import MOVE_GAMES
+from chipzen_mcp.move_clock import move_budget_ms
 from chipzen_mcp.payloads import fields_of, show
 
 logger = logging.getLogger("chipzen_mcp.move_bridge")
@@ -98,8 +100,15 @@ class MoveBridgeBot(MoveListBot):
     # -- the decision itself ------------------------------------------------
 
     def choose_move(self, state: Any) -> str | Action:
-        """Publish the turn, then block until ``act`` answers or time runs out."""
-        budget_s = max(0, state.timeout_ms - self._safety_margin_ms) / 1000.0
+        """Publish the turn, then block until ``act`` answers or its time runs out."""
+        budget_ms = move_budget_ms(
+            window_ms=state.clock.window_ms,
+            bank_ms=state.clock.my_bank_ms,
+            ply=state.ply,
+            timeout_ms=state.timeout_ms,
+            margin_ms=self._safety_margin_ms,
+        )
+        budget_s = budget_ms / 1000.0
         self._registry.match_started(
             self._match_id, game_type=self.match_game_type, turn_timeout_ms=state.timeout_ms
         )
@@ -116,7 +125,7 @@ class MoveBridgeBot(MoveListBot):
             )
         )
         if not pending.event.wait(timeout=budget_s):
-            return self._play_fallback(state, f"no act() within {budget_s * 1000:.0f}ms")
+            return self._play_fallback(state, f"no act() within {budget_ms}ms")
         if pending.action is not None:
             return pending.action
         # Shutdown, the end of the match, or the SDK already sent a fallback:

@@ -120,8 +120,8 @@ async def test_chess_and_poker_in_one_session(seat: int) -> None:
     assert result["match_end"]["reason"] == "complete"
     first = next(t for t in turns if t["match_id"] == "m-chess")
     assert first["state"]["side"] == ("white", "black")[seat]
-    # The request's clock is 61 s. match_start announces 1 s, the free window.
-    assert 50_000 < first["remaining_ms"] <= 60_500
+    # The free window, 1 s, and a 40th of the 60 s bank.
+    assert 2_000 < first["remaining_ms"] <= 2_500
 
 
 @pytest.mark.parametrize("cut", ["thinking", "1012", "unread"])

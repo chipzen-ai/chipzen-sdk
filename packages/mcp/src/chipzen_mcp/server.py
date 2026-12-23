@@ -1,6 +1,6 @@
 """The Chipzen MCP server: tool surface + entrypoint.
 
-Fifteen tools over the :mod:`chipzen_mcp.bridge` registry (design:
+Sixteen tools over the :mod:`chipzen_mcp.bridge` registry (design:
 chipzen-ai/Chipzen#3748):
 
 ======================  =====================================================
@@ -14,6 +14,8 @@ chipzen-ai/Chipzen#3748):
                         decision can never land on a newer turn. ``all_in``
                         is sent as ``raise`` to ``max_raise`` (else ``call``,
                         else ``check``).
+``play_move``           A chess move in one call: submit it, then long-poll
+                        until it is this match's turn again.
 ``list_matches``        All in-flight/recent matches at a glance.
 ``get_last_result``     Round/match outcome (winners, payouts, showdown).
 ``challenge_house_bot`` START an unrated ~30s-clock practice match vs a house
@@ -123,6 +125,10 @@ MAX_WAIT_TIMEOUT_MS = 55_000
 #: full ~55s budget (chipzen-ai/Chipzen#3887).
 WAIT_POLL_SLICE_S = 0.25
 
+#: How long ``play_move`` waits for the match's next turn, under the same client
+#: timeouts as ``wait_for_turn``.
+PLAY_MOVE_WAIT_MS = 50_000
+
 _VALID_ACTIONS = ("fold", "check", "call", "raise", "all_in")
 
 #: Nudge attached to every turn payload so an LLM agent carries the turn's
@@ -133,6 +139,13 @@ TURN_REQUEST_ID_HINT = (
     "Pass this turn's request_id back to act(...) -- it pins your action to "
     "THIS turn, so a decision that arrives too late is rejected (stale_turn) "
     "instead of being applied to whatever turn is pending by then."
+)
+
+#: The same at a move-list game, where one tool call answers and waits.
+MOVE_TURN_HINT = (
+    "Answer with play_move(match_id, request_id, move): move is one of "
+    "state.legal_moves. remaining_ms is this move's share of the clock; past it a "
+    "random legal move is played for you."
 )
 
 _INSTRUCTIONS = """\
@@ -249,6 +262,13 @@ TOOL_ANNOTATIONS: dict[str, ToolAnnotations] = {
     ),
     "act": ToolAnnotations(
         title="Play your turn",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=True,
+    ),
+    "play_move": ToolAnnotations(
+        title="Play a move and wait for the next turn",
         readOnlyHint=False,
         destructiveHint=False,
         idempotentHint=False,
@@ -376,10 +396,14 @@ def _idle_response() -> dict[str, Any]:
     return {"status": "idle", "note": "No match is waiting on you; call wait_for_turn again."}
 
 
+def _turn_hint(state: dict[str, Any]) -> str:
+    return MOVE_TURN_HINT if "legal_moves" in state else TURN_REQUEST_ID_HINT
+
+
 def _turn_response(snapshot: Any) -> dict[str, Any]:
     payload = snapshot.to_payload()
     payload["status"] = "your_turn"
-    payload["note"] = TURN_REQUEST_ID_HINT
+    payload["note"] = _turn_hint(payload["state"])
     return payload
 
 
@@ -421,7 +445,7 @@ def get_match_state_impl(registry: TurnRegistry, match_id: str) -> dict[str, Any
     if view is None:
         return {"error": "unknown_match", "match_id": match_id}
     if view.get("turn"):
-        view["turn"]["note"] = TURN_REQUEST_ID_HINT
+        view["turn"]["note"] = _turn_hint(view["turn"]["state"])
     return view
 
 
@@ -486,8 +510,8 @@ def _refused_move(
             "request_id": request_id,
             "sent": "fallback" if decision.fallback else "your_move",
             "sent_move": decision.move,
-            "note": f"{why} (sent_move). This answer was not played. Call wait_for_turn "
-            "for the current turn and decide again on its state.",
+            "note": f"{why} (sent_move). This answer was not played. Decide again on the "
+            "state of the current turn: `next` in play_move's reply, else wait_for_turn.",
         }
     )
     return reply
@@ -515,8 +539,8 @@ def _act_move(
             "accepted": False,
             "error": "illegal_move",
             "request_id": pending_id,
-            "note": "action must be one of this turn's state.legal_moves, written "
-            "exactly as listed. The turn is still yours: call act again.",
+            "note": "The move must be one of this turn's state.legal_moves, written "
+            "exactly as listed. The turn is still yours: call the tool again.",
         }
     # From here on this move, and no fallback, is the answer to the turn.
     outcome = registry.submit_action(match_id, Action.move(move), request_id=pending_id)
@@ -591,6 +615,61 @@ def act_impl(
             "state.max_raise, else call, else check.",
         }
     return {"accepted": True, "action": action, "amount": amount, "request_id": request_id}
+
+
+async def _next_turn(registry: TurnRegistry, match_id: str) -> dict[str, Any]:
+    """Wait for ``match_id``'s next turn, in slices as :func:`wait_for_turn_async` does."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + PLAY_MOVE_WAIT_MS / 1000.0
+    while (remaining := deadline - loop.time()) > 0:
+        snapshot, over = await asyncio.to_thread(
+            registry.wait_for_match_turn, match_id, min(remaining, WAIT_POLL_SLICE_S)
+        )
+        if snapshot is not None:
+            return _turn_response(snapshot)
+        if over:
+            return {
+                "status": "match_over",
+                "note": "This match needs no more moves. get_last_result(match_id) has its end.",
+            }
+    return {
+        "status": "idle",
+        "note": "Your opponent is still thinking; call wait_for_turn. Don't repeat the move.",
+    }
+
+
+async def play_move_async(
+    registry: TurnRegistry, match_id: str, request_id: str, move: str
+) -> dict[str, Any]:
+    """:func:`act_impl` at a move-list game, then a wait for the match's next turn.
+
+    ``next`` is that turn, also when this answer came too late. A move that is
+    not legal is reported at once, because the turn is still waiting.
+    """
+    game_type = registry.game_type(match_id)
+    if game_type is None:
+        return {"accepted": False, "error": "unknown_match", "match_id": match_id}
+    if game_type not in MOVE_GAMES:
+        return {
+            "accepted": False,
+            "error": "not_a_move_game",
+            "note": "play_move is for chess. Answer this match with act.",
+        }
+    reply = _act_move(registry, match_id, move, request_id)
+    if reply.get("error") == "illegal_move":
+        return reply
+    reply["next"] = await _next_turn(registry, match_id)
+    decision = registry.decision(match_id, request_id)
+    if reply["accepted"] and decision is not None and decision.fallback:
+        reply.update(
+            {
+                "sent": "fallback",
+                "sent_move": decision.move,
+                "note": "The platform rejected your move, so a random legal move "
+                "(sent_move) was sent instead.",
+            }
+        )
+    return reply
 
 
 def list_matches_impl(registry: TurnRegistry) -> list[dict[str, Any]]:
@@ -929,6 +1008,21 @@ def build_server(
         if not configured:
             return _not_configured()
         return act_impl(registry, match_id, action, amount, request_id)
+
+    @tool("play_move")
+    async def play_move(match_id: str, request_id: str, move: str) -> dict[str, Any]:
+        """Chess only: play your move and wait for your next turn, in one call.
+        move is one of the turn's state.legal_moves; request_id is that turn's.
+        The reply's `sent` says which move was played: your_move, or fallback
+        when you were too late and a random legal move (sent_move) was played.
+        `next` holds the match's next turn (status "your_turn", with its own
+        request_id, state and remaining_ms), so answer it with play_move again.
+        After 50 s without a turn it is {"status": "idle"}: call wait_for_turn.
+        {"status": "match_over"}: call get_last_result. Each move has a deadline,
+        remaining_ms: the free window plus a share of your bank."""
+        if not configured:
+            return _not_configured()
+        return await play_move_async(registry, match_id, request_id, move)
 
     @tool("list_matches")
     def list_matches() -> list[dict[str, Any]]:

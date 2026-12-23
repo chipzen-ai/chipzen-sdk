@@ -36,6 +36,7 @@ EXPECTED_TOOLS = {
     "wait_for_turn",
     "get_match_state",
     "act",
+    "play_move",
     "list_matches",
     "get_last_result",
     "challenge_house_bot",
@@ -595,6 +596,7 @@ TOOL_ARGS: dict[str, dict] = {
     "wait_for_turn": {"timeout_ms": 50},
     "get_match_state": {"match_id": MATCH},
     "act": {"match_id": MATCH, "action": "fold"},
+    "play_move": {"match_id": MATCH, "request_id": "req-1", "move": "e2e4"},
     "list_matches": {},
     "get_last_result": {},
     "challenge_house_bot": {},
@@ -725,6 +727,7 @@ async def test_writes_are_marked_as_writes() -> None:
     tools = {tool.name: tool for tool in await build_server(TurnRegistry()).list_tools()}
     for name in (
         "act",
+        "play_move",
         "challenge_house_bot",
         "join_rated_queue",
         "leave_rated_queue",

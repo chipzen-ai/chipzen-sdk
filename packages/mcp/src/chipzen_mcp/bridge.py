@@ -331,6 +331,7 @@ class TurnRegistry:
             record = self._matches.get(match_id)
             if record is not None:
                 record.seat_closed = True
+                self._turn_available.notify_all()
 
     def set_match_connection(
         self, match_id: str, state: str, *, attempt: int | None = None
@@ -513,6 +514,7 @@ class TurnRegistry:
             record.last_turn = None
             record.result_seq = self._next_result_seq()
             self._evict_finished_over_cap()
+            self._turn_available.notify_all()  # for wait_for_match_turn
 
     def _evict_finished_over_cap(self) -> None:
         """Evict oldest FINISHED matches beyond ``MAX_FINISHED_MATCHES``.
@@ -553,6 +555,29 @@ class TurnRegistry:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
+                self._turn_available.wait(timeout=remaining)
+
+    def wait_for_match_turn(
+        self, match_id: str, timeout_s: float
+    ) -> tuple[TurnSnapshot | None, bool]:
+        """Block until ``match_id`` has a pending turn or no more turns: ``(turn, over)``.
+
+        ``over`` is true when the match has ended, its seat or the registry is closed.
+        ``(None, False)`` is a timeout.
+        """
+        deadline = time.monotonic() + max(0.0, timeout_s)
+        with self._turn_available:
+            while True:
+                record = self._matches.get(match_id)
+                if self._closed or record is None:
+                    return None, True
+                if record.match_end is not None or record.seat_closed:
+                    return None, True
+                if record.pending is not None:
+                    return record.pending.snapshot, False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None, False
                 self._turn_available.wait(timeout=remaining)
 
     def submit_action(self, match_id: str, action: Action, *, request_id: str | None = None) -> str:
