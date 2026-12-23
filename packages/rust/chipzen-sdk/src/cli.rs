@@ -1,7 +1,9 @@
 //! Argument parsing + command dispatch for `chipzen-sdk`.
 
 use crate::scaffold::{scaffold_bot, ScaffoldOptions};
-use crate::validate::{validate_bot, Severity, ValidateOptions, DEFAULT_MAX_UPLOAD_BYTES};
+use crate::validate::{
+    check_compiles, validate_bot, Severity, ValidateOptions, DEFAULT_MAX_UPLOAD_BYTES,
+};
 use anyhow::{bail, Context, Result};
 use chipzen_bot::{connect_to_chipzen, load_chipzen_config, resolve_token, ChipzenConfig, EnvName};
 use clap::{Parser, Subcommand};
@@ -27,7 +29,8 @@ pub enum Command {
         dir: Option<PathBuf>,
     },
     /// Run pre-upload checks: size, file_structure, cargo_metadata,
-    /// imports, bot_impl, decide_method.
+    /// imports, bot_impl, decide_method, dockerfile, entry_main, and compile
+    /// (`cargo check`, which writes to the project's `target/`).
     ///
     /// Note: there is no `--check-connectivity` flag (cf. the Python
     /// and JavaScript SDKs). In Rust the protocol-conformance harness
@@ -185,7 +188,11 @@ fn run_validate(path: &std::path::Path, max_size_mb: Option<u64>, no_color: bool
             .map(|mb| mb * 1024 * 1024)
             .unwrap_or(DEFAULT_MAX_UPLOAD_BYTES),
     };
-    let results = validate_bot(path, &opts)?;
+    let mut results = validate_bot(path, &opts)?;
+    if !results.iter().any(|r| r.severity == Severity::Fail) {
+        eprintln!("Running cargo check (the first run also builds the dependencies)...");
+        results.push(check_compiles(path));
+    }
     print_results(&results, !no_color);
 
     let fails = results
@@ -227,5 +234,10 @@ fn print_results(results: &[crate::validate::ValidationResult], color: bool) {
         println!("{red}{fails} check{plural} failed.{reset}");
     } else {
         println!("{green}All checks passed! Your bot is ready to upload.{reset}");
+        println!(
+            "These checks do not call decide(). To play your bot through a test hand, run\n\
+             chipzen_bot::run_conformance_checks from a test, as the starter does:\n\
+             https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/rust/starters/rust/tests/conformance.rs"
+        );
     }
 }

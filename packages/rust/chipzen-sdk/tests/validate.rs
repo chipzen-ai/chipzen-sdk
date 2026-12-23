@@ -1,4 +1,6 @@
-use chipzen_sdk::{scaffold_bot, validate_bot, ScaffoldOptions, Severity, ValidateOptions};
+use chipzen_sdk::{
+    check_compiles, scaffold_bot, validate_bot, ScaffoldOptions, Severity, ValidateOptions,
+};
 use std::fs;
 use std::path::Path;
 use tempfile::tempdir;
@@ -40,6 +42,8 @@ fn scaffolded_bot_passes_every_static_check() {
     assert!(passes.contains(&"imports"));
     assert!(passes.contains(&"bot_impl"));
     assert!(passes.contains(&"decide_method"));
+    assert!(passes.contains(&"dockerfile"));
+    assert!(passes.contains(&"entry_main"));
 }
 
 #[test]
@@ -138,8 +142,9 @@ tempfile = "3"
     );
     write(
         &dir.join("src").join("main.rs"),
-        "impl Bot for X {} fn decide() {}",
+        "impl Bot for X {} fn decide() {} fn main() { run_bot(url, X, options); }",
     );
+    write(&dir.join("Dockerfile"), "FROM debian\nCMD [\"/bot\"]\n");
     let results = validate_bot(&dir, &ValidateOptions::default()).unwrap();
     let warns = names_with_severity(&results, Severity::Warn);
     assert!(warns.contains(&"imports"));
@@ -206,4 +211,133 @@ fn validate_handles_unparseable_cargo_toml() {
     let results = validate_bot(&dir, &ValidateOptions::default()).unwrap();
     let fails = names_with_severity(&results, Severity::Fail);
     assert!(fails.contains(&"cargo_metadata"));
+}
+
+/// The `(name, message)` of every failure, for a scaffold changed by `change`.
+fn fails_after(change: impl Fn(&Path)) -> Vec<(String, String)> {
+    let parent = tempdir().unwrap();
+    let dir = scaffolded("changed_bot", parent.path());
+    change(&dir);
+    validate_bot(&dir, &ValidateOptions::default())
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.severity == Severity::Fail)
+        .map(|r| (r.name, r.message))
+        .collect()
+}
+
+fn edit(path: &Path, from: &str, to: &str) {
+    let text = fs::read_to_string(path).unwrap();
+    assert!(text.contains(from), "{from:?} not in {}", path.display());
+    fs::write(path, text.replace(from, to)).unwrap();
+}
+
+fn repo_dir(relative: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
+}
+
+#[test]
+fn the_repo_starter_with_its_bot_in_lib_rs_passes() {
+    let starter = repo_dir("../starters/rust");
+    let results = validate_bot(&starter, &ValidateOptions::default()).unwrap();
+    assert!(names_with_severity(&results, Severity::Fail).is_empty());
+    let bot_impl = results.iter().find(|r| r.name == "bot_impl").unwrap();
+    assert!(bot_impl.message.contains("src/lib.rs"));
+    let entry_main = results.iter().find(|r| r.name == "entry_main").unwrap();
+    assert!(entry_main.message.contains("src/main.rs"));
+}
+
+#[test]
+fn the_reference_bot_lacks_only_its_dockerfile() {
+    // It ships none on purpose (see its README).
+    let example = repo_dir("../../../examples/reference-bot-rust");
+    let results = validate_bot(&example, &ValidateOptions::default()).unwrap();
+    assert_eq!(
+        names_with_severity(&results, Severity::Fail),
+        ["dockerfile"]
+    );
+}
+
+#[test]
+fn a_bot_in_a_module_of_its_own_is_found() {
+    let fails = fails_after(|dir| {
+        let main = dir.join("src").join("main.rs");
+        edit(&main, "impl Bot for MyBot {", "impl MyBot {");
+        edit(&main, "fn decide", "fn think");
+        write(
+            &dir.join("src").join("strategy").join("mod.rs"),
+            "impl Bot for MyBot { fn decide(&mut self) {} }",
+        );
+    });
+    assert_eq!(fails, []);
+}
+
+#[test]
+fn a_missing_dockerfile_fails() {
+    let fails = fails_after(|dir| fs::remove_file(dir.join("Dockerfile")).unwrap());
+    assert_eq!(fails.len(), 1);
+    assert_eq!(fails[0].0, "dockerfile");
+    assert!(fails[0].1.starts_with("No Dockerfile in "));
+}
+
+#[test]
+fn a_dockerfile_that_starts_nothing_fails() {
+    let fails = fails_after(|dir| {
+        edit(
+            &dir.join("Dockerfile"),
+            "ENTRYPOINT [\"dumb-init\", \"/bot/bot\"]",
+            "",
+        )
+    });
+    assert_eq!(fails.len(), 1);
+    assert!(fails[0].1.contains("no ENTRYPOINT or CMD"));
+}
+
+#[test]
+fn a_dockerfile_that_builds_another_binary_fails() {
+    let fails = fails_after(|dir| {
+        edit(
+            &dir.join("Cargo.toml"),
+            "name = \"bot\"",
+            "name = \"shark\"",
+        )
+    });
+    assert_eq!(fails.len(), 1);
+    assert_eq!(fails[0].0, "dockerfile");
+    assert!(fails[0].1.contains("`--bin bot`"));
+    assert!(fails[0].1.contains("shark"));
+}
+
+#[test]
+fn a_bot_that_never_connects_fails() {
+    // The `use` line and a comment still name run_bot; only the call is gone.
+    let fails = fails_after(|dir| {
+        edit(
+            &dir.join("src").join("main.rs"),
+            "run_bot(&url, MyBot, options).await.map(|_| ())",
+            "Ok(()) // run_bot(&url, MyBot, options)",
+        )
+    });
+    assert_eq!(fails.len(), 1);
+    assert_eq!(fails[0].0, "entry_main");
+}
+
+#[test]
+fn compile_reports_the_compiler_error() {
+    let parent = tempdir().unwrap();
+    let dir = parent.path().join("plain");
+    write(
+        &dir.join("Cargo.toml"),
+        "[package]\nname = \"plain\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    let main = dir.join("src").join("main.rs");
+    write(&main, "fn main() { let _x: u32 = 1; }");
+    assert_eq!(check_compiles(&dir).severity, Severity::Pass);
+
+    write(&main, "fn main() {\n    let _x: u32 = \"one\";\n}");
+    let result = check_compiles(&dir);
+    assert_eq!(result.severity, Severity::Fail);
+    assert_eq!(result.name, "compile");
+    assert!(result.message.contains("E0308"), "{}", result.message);
+    assert!(result.message.contains("main.rs:2"), "{}", result.message);
 }
