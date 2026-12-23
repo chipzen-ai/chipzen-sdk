@@ -108,11 +108,7 @@ class MoveBridgeBot(MoveListBot):
             )
         )
         if not pending.event.wait(timeout=budget_s):
-            # Taking the turn back and answering it are settled under the
-            # registry's lock: an ``act`` that was accepted is always played.
-            if self._registry.cancel_turn(self._match_id, state.request_id):
-                return self._play_fallback(state, f"no act() within {budget_s * 1000:.0f}ms")
-            pending.event.wait()
+            return self._play_fallback(state, f"no act() within {budget_s * 1000:.0f}ms")
         if pending.action is not None:
             return pending.action
         # Shutdown, the end of the match, or the SDK already sent a fallback:
@@ -121,20 +117,39 @@ class MoveBridgeBot(MoveListBot):
         return str(random.choice(state.legal_moves))
 
     def fallback_move(self, state: Any) -> str:
-        """The SDK's own fallback: its deadline passed, or a move was rejected."""
-        self._registry.cancel_turn(self._match_id, state.request_id)
-        return self._play_fallback(state, "the SDK asked for a move")
+        """The SDK's own fallback: its deadline passed, or a move was rejected.
 
-    def _play_fallback(self, state: Any, why: str) -> str:
-        """Every move played for the agent is picked, and logged, here."""
-        move = str(random.choice(state.legal_moves))
-        logger.warning(
-            "match %s: %s for turn %s; falling back to a random legal move, %s",
-            self._match_id,
-            why,
-            state.request_id,
-            move,
+        Its deadline can pass although ``act`` was accepted, when the thread in
+        :meth:`choose_move` wakes late. The agent's move is sent then.
+        """
+        return self._play_fallback(state, "the SDK asked for a move", sdk_asks=True)
+
+    def on_decision_latency(self, latency_ms: float) -> None:
+        """The SDK calls this when it has sent the answer to a turn."""
+        self._registry.answer_sent(self._match_id)
+
+    def _play_fallback(self, state: Any, why: str, *, sdk_asks: bool = False) -> str:
+        """Every move played for the agent is picked, and logged, here.
+
+        Unless the turn is decided already: the registry's lock settles whether
+        ``act`` or the fallback answers it, and that move is the one returned.
+        """
+
+        def pick(rejected: list[str]) -> str:
+            moves = [m for m in state.legal_moves if m not in rejected]
+            return str(random.choice(moves or state.legal_moves))
+
+        move, is_new = self._registry.decide_fallback(
+            self._match_id, state.request_id, pick, sdk_asks=sdk_asks
         )
+        if is_new:
+            logger.warning(
+                "match %s: %s for turn %s; falling back to a random legal move, %s",
+                self._match_id,
+                why,
+                state.request_id,
+                move,
+            )
         return move
 
 

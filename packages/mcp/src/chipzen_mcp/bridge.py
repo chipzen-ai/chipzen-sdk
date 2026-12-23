@@ -157,6 +157,23 @@ class _PendingTurn:
     cancelled: bool = False
 
 
+@dataclass
+class TurnDecision:
+    """Which move answers one turn of a move-list game, and who chose it.
+
+    One per ``request_id``, made under the registry's lock, so ``act`` and the
+    bridge's fallback can never both answer a turn.
+    """
+
+    move: str
+    fallback: bool
+    #: The SDK has sent an answer to this turn. If it asks for a move after
+    #: that, the answer was rejected.
+    sent: bool = False
+    #: Moves sent for this turn before, and rejected.
+    rejected: list[str] = field(default_factory=list)
+
+
 #: Per-match gateway connection states surfaced in match summaries.
 #: ``pending`` (dispatched, gateway not opened yet) -> ``connected`` ->
 #: possibly ``reconnecting`` (mid-match drop, resume in progress) ->
@@ -191,6 +208,8 @@ class _MatchRecord:
     #: "most recent across all matches" by recency of the RESULT rather than
     #: by dict-insertion order of the match (chipzen-ai/Chipzen#3884).
     result_seq: int = 0
+    #: Move-list games only: how each turn so far was decided, by ``request_id``.
+    decisions: dict[str, TurnDecision] = field(default_factory=dict)
 
     def to_summary(self) -> dict[str, Any]:
         summary = {
@@ -279,6 +298,9 @@ class TurnRegistry:
         NOT registered as pending: a ``turn_request`` that lands mid-teardown
         must not park the session thread on an event nobody will ever set
         (chipzen-ai/Chipzen#3900).
+
+        So is one for a turn of a move-list game that is decided already: it
+        carries the move that was chosen, and ``act`` never sees the turn.
         """
         pending = _PendingTurn(snapshot=snapshot)
         with self._turn_available:
@@ -289,6 +311,11 @@ class TurnRegistry:
             record = self._matches.setdefault(
                 snapshot.match_id, _MatchRecord(match_id=snapshot.match_id)
             )
+            decision = record.decisions.get(snapshot.request_id)
+            if decision is not None:
+                pending.action = Action.move(decision.move)
+                pending.event.set()
+                return pending
             record.last_turn = snapshot
             record.pending = pending
             record.hand_number = int(snapshot.state.get("hand_number", record.hand_number))
@@ -320,6 +347,58 @@ class TurnRegistry:
         pending.cancelled = True
         pending.event.set()
         return True
+
+    def decide_fallback(
+        self,
+        match_id: str,
+        request_id: str,
+        pick: Callable[[list[str]], str],
+        *,
+        sdk_asks: bool = False,
+    ) -> tuple[str, bool]:
+        """The move to send for a turn of a move-list game when time has run out.
+
+        ``(move, is_new_fallback)``. A turn that ``act`` answered first keeps
+        the agent's move, and one that already fell back keeps that move.
+        Otherwise ``pick`` chooses, given the moves that were rejected for this
+        turn, and ``act`` can no longer answer it.
+
+        ``sdk_asks``: the SDK wants a move to send now. If it has sent one for
+        this turn before, that one was rejected.
+        """
+        with self._lock:
+            record = self._matches.get(match_id)
+            if record is None or record.match_end is not None:
+                return pick([]), False  # over: nothing is sent any more
+            last = record.decisions.get(request_id)
+            if last is not None and not (sdk_asks and last.sent):
+                return last.move, False
+            rejected = [] if last is None else [*last.rejected, last.move]
+            move = pick(rejected)
+            # The SDK reports an answer as sent only once a turn; whatever it
+            # asks for after a rejection it sends at once.
+            record.decisions[request_id] = TurnDecision(
+                move, fallback=True, sent=last is not None, rejected=rejected
+            )
+            pending = record.pending
+            if pending is not None and pending.snapshot.request_id == request_id:
+                record.pending = None
+                pending.cancelled = True
+                pending.event.set()
+            return move, True
+
+    def answer_sent(self, match_id: str) -> None:
+        """The SDK sent the answer to the latest decided turn of ``match_id``."""
+        with self._lock:
+            record = self._matches.get(match_id)
+            if record is not None and record.decisions:
+                record.decisions[next(reversed(record.decisions))].sent = True
+
+    def decision(self, match_id: str, request_id: str) -> TurnDecision | None:
+        """How the turn ``request_id`` of a move-list game was decided, if it was."""
+        with self._lock:
+            record = self._matches.get(match_id)
+            return None if record is None else record.decisions.get(request_id)
 
     def close(self) -> int:
         """Cancel every pending turn and refuse new ones (shutdown).
@@ -460,6 +539,10 @@ class TurnRegistry:
             if request_id is not None and pending.snapshot.request_id != request_id:
                 return SUBMIT_STALE_TURN
             record.pending = None
+            if record.game_type != POKER:
+                record.decisions[pending.snapshot.request_id] = TurnDecision(
+                    str(action.params["move"]), fallback=False
+                )
         pending.action = action
         pending.event.set()
         return SUBMIT_ACCEPTED

@@ -212,7 +212,12 @@ async def test_a_new_game_needs_only_its_id_and_bot_class(monkeypatch: pytest.Mo
         )
         await agent.finished("m-fog")
     assert platform.problems == []
-    assert reply == {"accepted": True, "action": move, "request_id": turn["request_id"]}
+    assert reply == {
+        "accepted": True,
+        "sent": "your_move",
+        "action": move,
+        "request_id": turn["request_id"],
+    }
     assert [a["params"] for a in match.answers] == [{"move": move}]
 
 
@@ -255,10 +260,12 @@ def test_the_bridge_is_the_games_own_bot(registry: TurnRegistry) -> None:
 def test_act_refuses_a_move_that_is_not_listed_and_keeps_the_turn(registry: TurnRegistry) -> None:
     turn = _Turn(registry)
     assert registry.wait_for_any_turn(5) is not None
+    ids = {"match_id": "m1", "request_id": turn.state.request_id}
     for action in ("e2e5", "check", "all_in"):
-        assert act_impl(registry, "m1", action)["error"] == "illegal_move"
+        assert act_impl(registry, **ids, action=action)["error"] == "illegal_move"
     assert act_impl(registry, "m1", "e2e4", request_id="another")["error"] == "stale_turn"
-    assert act_impl(registry, "m1", "e2e4")["accepted"] is True
+    assert act_impl(registry, "m1", "e2e4")["error"] == "request_id_required"
+    assert act_impl(registry, **ids, action="e2e4")["accepted"] is True
     assert turn.join() == "e2e4"
     assert act_impl(registry, "m1", "e2e4")["error"] == "no_pending_turn"
 
@@ -293,6 +300,176 @@ def test_cancel_turn_leaves_an_answered_or_newer_turn_alone(registry: TurnRegist
     turn = _Turn(registry)
     assert registry.wait_for_any_turn(5) is not None
     assert registry.cancel_turn("m1", "another") is False
-    assert act_impl(registry, "m1", "e2e4")["accepted"] is True
+    reply = act_impl(registry, "m1", "e2e4", request_id=turn.state.request_id)
+    assert reply["accepted"] is True
     assert registry.cancel_turn("m1", turn.state.request_id) is False
     assert turn.join() == "e2e4"
+
+
+# ---------------------------------------------------------------------------
+# Who answers a turn: act or the fallback, never both
+# ---------------------------------------------------------------------------
+
+
+class _Stalled(threading.Event):
+    """The bridge's thread wakes up only when ``wake`` is set, however long ago it was due."""
+
+    def __init__(self, wake: threading.Event) -> None:
+        super().__init__()
+        self._wake = wake
+
+    def wait(self, timeout: float | None = None) -> bool:
+        answered = super().wait(timeout)
+        self._wake.wait(10)
+        return answered
+
+
+def _stall(monkeypatch: pytest.MonkeyPatch, registry_class: Any = TurnRegistry) -> threading.Event:
+    """Hold every bridge thread at the end of its wait until the event returned is set."""
+    wake, publish = threading.Event(), registry_class.publish_turn
+
+    def publish_turn(self: TurnRegistry, snapshot: Any) -> Any:
+        pending = publish(self, snapshot)
+        if not pending.event.is_set():
+            pending.event = _Stalled(wake)
+        return pending
+
+    monkeypatch.setattr(registry_class, "publish_turn", publish_turn)
+    return wake
+
+
+@pytest.mark.parametrize("answered", [True, False], ids=["act-first", "fallback-first"])
+async def test_a_stalled_bridge_thread_never_belies_the_reply(
+    answered: bool, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bridge's thread oversleeps, so the SDK's own deadline sends the move."""
+    wake = _stall(monkeypatch)
+    match = ChessMatch("m1", 0)
+    match._banks = [0, 0]
+    # The recorded move is never the fallback here.
+    monkeypatch.setattr("chipzen_mcp.move_bridge.random.choice", lambda moves: moves[-1])
+    assert CHESS_PLIES[0]["legal_moves"].split()[-1] != CHESS_MOVES[0]
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        async with _online([match]) as (_, agent):
+            [turn] = await agent.peek("wait_for_turn", timeout_ms=10_000)
+            ids = {k: turn[k] for k in ("match_id", "request_id")}
+            if not answered:
+                await asyncio.sleep(0.75)  # past the SDK's deadline, 700 ms
+            [reply] = await agent.peek("act", **ids, action=CHESS_MOVES[0])
+            while not match.answers:
+                await asyncio.sleep(0.01)
+            wake.set()
+            [again] = await agent.peek("act", **ids, action="d2d4")
+    [move] = _taken(match)[:1]
+    if answered:
+        assert reply["accepted"] is True and move == CHESS_MOVES[0]
+        assert reply["sent"] == "your_move"
+        assert not [r for r in caplog.records if r.name == LOGGER and "req_m1_0" in r.getMessage()]
+        assert (again["accepted"], again["sent"], again["sent_move"]) == (False, "your_move", move)
+    else:
+        assert (reply["accepted"], reply["sent"], reply["sent_move"]) == (False, "fallback", move)
+        assert move != CHESS_MOVES[0]
+        lines = [r.getMessage() for r in caplog.records if r.name == LOGGER]
+        assert len([line for line in lines if "req_m1_0" in line]) == 1
+        assert (again["accepted"], again["sent"]) == (False, "fallback")
+
+
+def test_act_against_the_sdks_deadline_at_the_same_instant() -> None:
+    """Whoever gets the lock first, the reply names the move the SDK was given."""
+    for _ in range(150):
+        registry = TurnRegistry()
+        turn = _Turn(registry)
+        assert registry.wait_for_any_turn(5) is not None
+        start, given = threading.Barrier(2), []
+
+        def sdk(turn: _Turn = turn, start: Any = start, given: list[str] = given) -> None:
+            start.wait()
+            given.append(turn.bot.fallback_move(turn.state))
+
+        racer = threading.Thread(target=sdk)
+        racer.start()
+        turn.state.legal_moves.remove("e2e4")  # so the fallback is never the agent's move
+        start.wait()
+        reply = act_impl(registry, "m1", "e2e4", request_id=turn.state.request_id)
+        racer.join(5)
+        turn.join()
+        assert reply["accepted"] is (given == ["e2e4"])
+        assert reply["sent"] == ("your_move" if given == ["e2e4"] else "fallback")
+
+
+def test_a_turn_that_fell_back_before_the_bridge_saw_it_is_never_offered(
+    registry: TurnRegistry,
+) -> None:
+    first = _Turn(registry)
+    assert registry.wait_for_any_turn(5) is not None
+    sent = first.bot.fallback_move(first.state)
+    first.join()
+    # The same request again: a thread that started late, or a new bot for the match.
+    late = _Turn(registry)
+    assert late.join() == sent
+    assert registry.wait_for_any_turn(0) is None
+
+
+def test_a_bridge_that_wakes_after_the_sdk_sent_a_fallback_changes_nothing(
+    registry: TurnRegistry, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    wake = _stall(monkeypatch)
+    turn = _Turn(registry, timeout_ms=520)  # the bridge gives up after 20 ms
+    assert registry.wait_for_any_turn(5) is not None
+    time.sleep(0.1)
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        sent = turn.bot.fallback_move(turn.state)
+        turn.bot.on_decision_latency(220.0)
+        wake.set()
+        assert turn.join() == sent
+    assert len([r for r in caplog.records if r.name == LOGGER]) == 1
+    reply = act_impl(registry, "m1", "e2e4", request_id=turn.state.request_id)
+    assert (reply["sent"], reply["sent_move"]) == ("fallback", sent)
+
+
+async def test_a_rejected_answer_is_replaced_and_the_replies_say_so() -> None:
+    match = ChessMatch("m1", 0, reject_at=(0,))
+    async with _online([match]) as (_, agent):
+        [turn] = await agent.peek("wait_for_turn", timeout_ms=10_000)
+        ids = {k: turn[k] for k in ("match_id", "request_id")}
+        [reply] = await agent.peek("act", **ids, action=CHESS_MOVES[0])
+        while len(match.answers) < 2:
+            await asyncio.sleep(0.01)
+        [again] = await agent.peek("act", **ids, action=CHESS_MOVES[0])
+    first, second = _taken(match)[:2]
+    assert reply["accepted"] is True and first == CHESS_MOVES[0]
+    assert second != first
+    assert (again["accepted"], again["sent"], again["sent_move"]) == (False, "fallback", second)
+
+
+def test_each_retry_after_a_rejection_is_a_move_not_sent_before(registry: TurnRegistry) -> None:
+    turn = _Turn(registry)
+    assert registry.wait_for_any_turn(5) is not None
+    del turn.state.legal_moves[3:]
+    moves = list(turn.state.legal_moves)
+    act_impl(registry, "m1", moves[1], request_id=turn.state.request_id)
+    turn.join()
+    turn.bot.on_decision_latency(5.0)
+    retries = [turn.bot.fallback_move(turn.state) for _ in range(2)]
+    assert sorted([moves[1], *retries]) == moves
+
+
+async def test_a_late_answer_never_lands_on_the_next_turn() -> None:
+    match = ChessMatch("m1", 0)
+    match._banks = [0, 0]
+    async with _online([match]) as (_, agent):
+        [turn] = await agent.peek("wait_for_turn", timeout_ms=10_000)
+        while True:
+            [newer] = await agent.peek("wait_for_turn", timeout_ms=1000)
+            if newer.get("request_id") not in (None, turn["request_id"]):
+                break
+        ids = {k: turn[k] for k in ("match_id", "request_id")}
+        move = newer["state"]["legal_moves"][0]
+        [late] = await agent.peek("act", **ids, action=move)
+        [bare] = await agent.peek("act", match_id="m1", action=move)
+        [pending] = await agent.peek("wait_for_turn", timeout_ms=100)
+    assert (late["accepted"], late["error"]) == (False, "stale_turn")
+    assert (late["sent"], late["sent_move"]) == ("fallback", _taken(match)[0])
+    assert late["pending_request_id"] == newer["request_id"]
+    assert bare["error"] == "request_id_required"
+    assert pending["request_id"] == newer["request_id"]

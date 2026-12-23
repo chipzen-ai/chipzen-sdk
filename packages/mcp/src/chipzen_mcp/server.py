@@ -466,16 +466,47 @@ def _refused(
     }
 
 
+def _refused_move(
+    registry: TurnRegistry, match_id: str, request_id: str | None, outcome: str
+) -> dict[str, Any]:
+    """:func:`_refused` at a move-list game, with the move that was sent instead."""
+    reply = _refused(registry, match_id, request_id, outcome)
+    decision = registry.decision(match_id, request_id) if request_id else None
+    if decision is None:
+        return reply
+    if decision.fallback:
+        why = "No answer of yours was taken for that turn, so a random legal move was sent"
+    else:
+        why = "You had answered that turn already, and that move was sent"
+    reply.update(
+        {
+            "request_id": request_id,
+            "sent": "fallback" if decision.fallback else "your_move",
+            "sent_move": decision.move,
+            "note": f"{why} (sent_move). This answer was not played. Call wait_for_turn "
+            "for the current turn and decide again on its state.",
+        }
+    )
+    return reply
+
+
 def _act_move(
     registry: TurnRegistry, match_id: str, move: str, request_id: str | None
 ) -> dict[str, Any]:
     """Answer a pending turn of a move-list game: ``move`` is a legal move."""
     pending = registry.pending_turn(match_id)
     if pending is None:
-        return _refused(registry, match_id, request_id, SUBMIT_NO_PENDING_TURN)
+        return _refused_move(registry, match_id, request_id, SUBMIT_NO_PENDING_TURN)
     pending_id, state = pending
-    if request_id not in (None, pending_id):
-        return _refused(registry, match_id, request_id, SUBMIT_STALE_TURN)
+    if request_id is None:
+        return {
+            "accepted": False,
+            "error": "request_id_required",
+            "note": "This game needs the request_id of the turn you are answering, so "
+            "that a late move is never played on a newer turn. Nothing was played.",
+        }
+    if request_id != pending_id:
+        return _refused_move(registry, match_id, request_id, SUBMIT_STALE_TURN)
     if move not in (state.get("legal_moves") or []):
         return {
             "accepted": False,
@@ -484,11 +515,11 @@ def _act_move(
             "note": "action must be one of this turn's state.legal_moves, written "
             "exactly as listed. The turn is still yours: call act again.",
         }
-    # Pinned to the turn whose list was checked, even without a request_id.
+    # From here on this move, and no fallback, is the answer to the turn.
     outcome = registry.submit_action(match_id, Action.move(move), request_id=pending_id)
     if outcome != SUBMIT_ACCEPTED:
-        return _refused(registry, match_id, pending_id, outcome)
-    return {"accepted": True, "action": move, "request_id": pending_id}
+        return _refused_move(registry, match_id, pending_id, outcome)
+    return {"accepted": True, "sent": "your_move", "action": move, "request_id": pending_id}
 
 
 def act_impl(
@@ -508,7 +539,9 @@ def act_impl(
     is applied to whatever is pending, which is exactly the unsafe path -- so
     agents should always quote it.
 
-    At a move-list game ``action`` is the move itself.
+    At a move-list game ``action`` is the move itself and ``request_id`` is
+    required. The reply says which move was ``sent``: ``your_move``, or the
+    bridge's ``fallback`` when the answer came too late.
     """
     if registry.game_type(match_id) in MOVE_GAMES:
         return _act_move(registry, match_id, action, request_id)
@@ -847,7 +880,9 @@ def build_server(
         hand moved on) you get error=stale_turn instead of your action being
         applied to whatever turn is pending by then. Omitting it keeps the
         old, unsafe behaviour: the action lands on the match's current pending
-        turn, whichever turn that now is."""
+        turn, whichever turn that now is. At a chess match action is one of the
+        turn's state.legal_moves, request_id is required, and the reply's
+        `sent` says whether your_move or a random fallback was played."""
         if not configured:
             return _not_configured()
         return act_impl(registry, match_id, action, amount, request_id)
