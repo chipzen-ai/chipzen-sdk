@@ -263,14 +263,16 @@ seed_commitment = SHA-256(nonce || str(seed))
 **Reveal.** After the match, the seed and the nonce are revealed in two places:
 
 - the match replay (the engine log, `GET /matches/{match_id}/replay_log`) carries the seed in its header's `seed` field;
-- the match result carries the reveal `{"scheme": "seed_commit_v1", "seed": <integer>, "nonce": "<64 hex characters>"}`.
+- the match detail (`GET /matches/{match_id}`) carries the reveal in `seed_reveal`: `{"scheme": "seed_commit_v1", "seed": <integer>, "nonce": "<64 hex characters>"}`.
 
-**Open:** which API serves the reveal to a bot or a third party is not yet specified.
+`seed_reveal` is set only when the match's `status` is `completed`. Until then, and for a match that ended in an error or was cancelled, it is `null` for every reader. A match the reader may not open answers `404` and gives no seed. It is also `null` while the reader is not allowed to see the result yet (`result_withheld` is `true`), and in match lists.
+
+`seed` can be as large as 2^63 - 1. Read it as a 64-bit or arbitrary-precision integer: a parser that turns JSON numbers into doubles (JavaScript's `JSON.parse`) changes the last digits of a large seed, and the check then fails.
 
 **Verification.**
 
 1. Keep `game_config.seed_commitment` from `match_start`.
-2. After the match, take `seed` from the replay header and `nonce` from the reveal. Check that the reveal's `scheme` is `seed_commit_v1` and that its `seed` equals the replay's.
+2. After the match, take `seed` from the replay header and `nonce` from `seed_reveal`. Check that the reveal's `scheme` is `seed_commit_v1` and that its `seed` equals the replay's.
 3. Compute `SHA-256(nonce || str(seed))` and compare it with `seed_commitment`. If they are equal, the replay was played from the seed committed before the match. If they differ, it was not.
 
 In Python, step 3 is:
