@@ -21,7 +21,7 @@
   every pitfall below has more depth in there under its corresponding
   section.
 - [`docs/ERROR-CODES.md`](ERROR-CODES.md) — API + wire-error catalogue.
-  Pitfalls in this doc tag the relevant `bot_error.reason` and HTTP
+  Pitfalls in this doc tag the relevant `bot_errors` reason and HTTP
   error code so you can cross-reference from a stack trace.
 - [`docs/protocol/TRANSPORT-PROTOCOL.md`](protocol/TRANSPORT-PROTOCOL.md) +
   [`docs/protocol/POKER-GAME-STATE-PROTOCOL.md`](protocol/POKER-GAME-STATE-PROTOCOL.md)
@@ -91,7 +91,7 @@
   decision after the first hand or two.
 - API log: `WARN safe_default fold ...`
 - API log: `Bot turn_action round-trip for match <id>: 5001.3ms (budget=5000ms)`
-- Human-vs-bot UI shows a `bot_error` toast with
+- The match's `bot_errors` list has entries with
   `reason=bot_decision_timeout`.
 
 **Why it happens.**
@@ -108,9 +108,9 @@ your bot the clock of the match it is in. See
 between the server sending `turn_request` and the server receiving
 `turn_action`: WebSocket hops + SDK queue drain + your Python body + WS
 serialize back. If you overshoot, the server applies the safe default
-(`check` if legal, else `fold`) on your behalf and surfaces a `bot_error`
-with `reason=bot_decision_timeout` to the human's UI (so the human knows
-they're playing a stub, not your real strategy).
+(`check` if legal, else `fold`) on your behalf and records a `bot_errors` entry
+with `reason=bot_decision_timeout`. A human opponent is not told: they only
+see your bot check or fold.
 
 An answer that arrives after that is dropped. The next turn gets the full
 budget again. After three late turns in a row the server stops waiting for
@@ -152,7 +152,7 @@ server, a heads-up match is lost. The poker SDKs do not cut off a slow
 
 - `docs/DEV-MANUAL.md` §6 (Performance), §9.2, §9.3
 - `docs/ERROR-CODES.md` — `BOT_003` (HTTP) +
-  `bot_error.reason=bot_decision_timeout` (wire)
+  `bot_errors` reason `bot_decision_timeout`
 - Historical incident: CZ issue 1091
 
 ---
@@ -440,7 +440,7 @@ calls or folds instead.
 - `docs/protocol/POKER-GAME-STATE-PROTOCOL.md` §2 (Action Vocabulary)
 - `docs/DEV-MANUAL.md` §2.3 (`min_raise` / `max_raise`), §2.4 (`Action`),
   §3.4 (Action vocabulary)
-- `docs/ERROR-CODES.md` — `bot_error.reason=bot_invalid_action`
+- `docs/ERROR-CODES.md` — `bot_errors` reason `bot_invalid_action`
 
 ---
 
@@ -520,7 +520,7 @@ legal sets didn't even intersect.
 
 - Container exits with code 1 after a brief network hiccup.
 - API log: `bot_connector_disconnected_midmatch` for your participant.
-- Human's UI: `bot_error` toast with `reason=bot_connector_disconnected_midmatch`.
+- The match's `bot_errors` list: `reason=bot_connector_disconnected_midmatch`.
 - Match completes with one bot eliminated by auto-fold for every
   post-disconnect hand — exactly the silent-fold-cascade pattern from
   CZ issue 1682.
@@ -556,7 +556,7 @@ Details: `docs/EXTERNAL-API-BOT-PROTOCOL.md` §8.6.
 - Container exits prematurely; `docker logs <id>` shows a stack trace
   ending in `websockets.exceptions.ConnectionClosedError` or similar.
 - API log: `bot_connector_disconnected_midmatch` (this is the canonical
-  `bot_error.reason`).
+  `bot_errors` reason).
 - The match ends early as a loss for your bot: after 15 turns in a row
   that the server had to play for it, a heads-up match is lost.
 
@@ -609,7 +609,7 @@ Key points:
 - `docs/protocol/TRANSPORT-PROTOCOL.md` §11 (Reconnection)
 - `docs/DEV-MANUAL.md` §2.5 (Runner) — the SDK handles this for you
 - `docs/ERROR-CODES.md` —
-  `bot_error.reason=bot_connector_disconnected_midmatch`
+  `bot_errors` reason `bot_connector_disconnected_midmatch`
 - Historical incident:
   CZ issue 1682 (the
   fold-cascade masking bug that motivated the consecutive-auto-fold
@@ -886,8 +886,7 @@ controls the schedule, and your bot just reads what the server posted.
 
 - Container exits with code 137 (SIGKILL — OOM) or 139 (SIGSEGV) mid-match.
 - `docker logs` shows the bot starting normally and then nothing.
-- `bot_error.reason=bot_connector_disconnected_midmatch` from the
-  server's perspective.
+- The match's `bot_errors` list: `reason=bot_connector_disconnected_midmatch`.
 
 **Why it happens.**
 
