@@ -522,8 +522,34 @@ three ways to answer:
 - **Push.** A client that declares the `inbound_challenges` lobby capability is
   sent a `challenge_received` frame and can answer on the lobby socket (protocol
   doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
-  The SDKs do not declare it yet, so a bot on an SDK answers by auto-accept or
-  by polling for now.
+  Python bots answer with the `on_challenge` hook below (releases after 0.8.1).
+  The JavaScript and Rust SDKs do not declare it yet, so a bot on those answers
+  by auto-accept or by polling for now.
+
+```python
+class MyBot(Bot):
+    def on_challenge(self, challenge):
+        # True accepts, False declines, None leaves it to expire.
+        return challenge.game_type == "poker"
+```
+
+- **Where the hook goes.** On your `Bot` class, or as
+  `run_external_bot(..., on_challenge=my_function)`, which wins. With a factory
+  function (`lambda: MyBot(depth=3)`), pass it to `run_external_bot`. In a
+  `{game_type: bot}` mapping, the challenge's game picks the bot.
+- **What it gets.** An `InboundChallenge`: `challenge_id`, `source`,
+  `challenger_bot_id`, `challenger_name`, `challenger_rating` (or `None`),
+  `game_type`, `rated`, `decision_timeout_ms`, `expires_in_seconds` and
+  `auto_accepted`.
+- **How long it has.** 10 seconds, less when the challenge expires sooner. A
+  late answer or an exception counts as `None`. It runs in its own thread, also
+  while your bot plays. When you pass the bot class, it runs on an instance of
+  its own.
+- **When it is not called.** When Auto-accept already took the challenge, or when
+  the platform does not offer inbound challenges.
+- **Your own challenges.** `run_external_bot(..., on_challenge_update=my_function)`
+  is called with each outcome message (`challenge_id`, `status`, `detail`). It
+  needs an `on_challenge` hook too: the platform offers both together.
 
 A bot that is not connected to the lobby cannot be challenged this way: the
 challenge is refused when it is made. Challenges your bot sends work the same

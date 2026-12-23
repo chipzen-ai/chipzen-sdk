@@ -69,11 +69,13 @@ def test_frame_shape_matches_the_protocol_doc():
     assert json.loads(json.dumps(frame)) == frame
 
 
-def test_no_capability_is_declared_until_the_sdk_can_handle_it():
-    # ``inbound_challenges`` waits for the ``on_challenge`` hook (#280):
-    # declaring it would let the server push frames this SDK cannot answer.
-    assert external._LOBBY_CAPABILITIES == ()
-    assert "inbound_challenges" not in external._lobby_client_hello("n", "v")["capabilities"]
+async def test_no_capability_is_declared_for_a_bot_that_does_not_use_it(monkeypatch):
+    # Declaring ``inbound_challenges`` without an ``on_challenge`` hook (#280)
+    # would let the server push challenges nobody answers.
+    server_hello = {**_SERVER_HELLO, "capabilities": ["inbound_challenges"]}
+    (lobby,) = _install_lobbies(monkeypatch, [server_hello, _EVICT])
+    await run_external_bot(_FoldBot(), url=LOBBY_URL, token=TOKEN)
+    assert _hellos(lobby) == [_expected_hello()]
 
 
 def test_each_frame_gets_its_own_capabilities_list():

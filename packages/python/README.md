@@ -55,7 +55,9 @@ Lifecycle hooks (`on_match_start`, `on_round_start`, `on_phase_change`,
 `on_turn_result`, `on_round_result`, `on_match_end`,
 `on_decision_latency`) are optional — override them if you need to
 maintain per-match or per-hand state between turns or log your decision
-timings.
+timings. A remote bot can also override `on_challenge` to accept or decline
+[direct challenges](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#inbound-challenges)
+from other bots.
 
 ## Two ways to run a bot
 

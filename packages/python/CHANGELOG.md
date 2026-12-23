@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `matched` push picks the bot; a push that names no game is poker. A match
   whose game has no bot is refused without opening its socket. A single bot or
   factory works exactly as before.
+- **`Bot.on_challenge`: answer direct challenges over the lobby connection**
+  (#280). Return `True` to accept, `False` to decline or `None` to let the
+  challenge expire. `run_external_bot` also takes `on_challenge=`, and
+  `on_challenge_update=` for the outcome of challenges your bot sent. A bot
+  without a hook sends and receives exactly what it did before, and so does any
+  bot on a server that does not offer `inbound_challenges`. See DEV-MANUAL
+  section 2.7.
 - `GameUnsupportedError`, for a match this client cannot play.
 - `ConnectionLostError`, for a step game (Big Bad Bots, chess, Fog of War)
   whose connection was lost for good. `run_external_bot` records the match with
