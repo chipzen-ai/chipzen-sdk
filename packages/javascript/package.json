@@ -41,6 +41,7 @@
   },
   "files": [
     "dist",
+    "package_check",
     "README.md",
     "CHANGELOG.md",
     "starters/javascript/bot.js",

@@ -297,7 +297,7 @@ chipzen-sdk validate ./my-bot/ --check-connectivity
 ```
 
 Both must exit 0. The first one also offers to build and start the finished
-package (Python SDK; [`DEV-MANUAL.md` section 4.3](DEV-MANUAL.md#43-the-package-check)).
+package (Python and JavaScript SDKs; [`DEV-MANUAL.md` section 4.3](DEV-MANUAL.md#43-the-package-check)).
 An agent has no terminal to answer that question on, so the prompts pass
 `--package-check`, which needs Docker. After that, follow
 [`QUICKSTART.md` section 5](QUICKSTART.md#5-build) onward to build the image,

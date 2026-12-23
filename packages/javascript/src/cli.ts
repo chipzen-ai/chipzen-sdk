@@ -8,11 +8,20 @@
 import { parseArgs } from "node:util";
 import path from "node:path";
 
+import {
+  askOnTerminal,
+  lastLine,
+  OFF_FLAG,
+  ON_FLAG,
+  type Outcome,
+  packageCheck,
+  someoneThere,
+} from "./package_check.js";
 import { runExternalCli } from "./run_external.js";
 import { scaffoldBot } from "./scaffold.js";
 import {
   type ValidateGame,
-  type ValidationResult,
+  botGame,
   validateBot,
   DEFAULT_MAX_UPLOAD_BYTES,
   DEFAULT_TIMEOUT_WARN_MS,
@@ -161,6 +170,12 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  retry_storm_bounded        Verify reactive response to 3 back-to-back");
     console.log("                             action_rejected messages");
     console.log("");
+    console.log("Last step, the package check: validate offers to build your Docker image,");
+    console.log("start it the way the platform does and play one recorded hand to it. It");
+    console.log("needs Docker. Without a terminal to ask on (CI, scripts) it is skipped,");
+    console.log(`unless ${ON_FLAG} is given. A skip is not a failure; a package that`);
+    console.log("fails the check is.");
+    console.log("");
     console.log("The validator is a courtesy linter -- the authoritative gate is");
     console.log("server-side seccomp + cap-drop on the bot container.");
     console.log("");
@@ -174,6 +189,8 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  --game <auto|nlhe|bigbadbots>");
     console.log("                            Which game's checks to run (default: auto, which");
     console.log("                            picks bigbadbots for a BigBadBotsBot subclass)");
+    console.log(`  ${ON_FLAG}           Test the finished package too, without asking`);
+    console.log(`  ${OFF_FLAG}        Do not test the finished package`);
     console.log("  --no-color                Disable colored output");
     return;
   }
@@ -186,6 +203,8 @@ async function validateCli(args: string[]): Promise<void> {
       "timeout-warn-ms": { type: "string" },
       "check-connectivity": { type: "boolean" },
       game: { type: "string" },
+      "package-check": { type: "boolean" },
+      "no-package-check": { type: "boolean" },
       "no-color": { type: "boolean" },
     },
     allowPositionals: true,
@@ -212,44 +231,45 @@ async function validateCli(args: string[]): Promise<void> {
     process.exit(2);
   }
 
-  const results = await validateBot(path.resolve(target), {
-    game: gameArg === "auto" ? undefined : (gameArg as ValidateGame),
+  const wanted = values["no-package-check"] ? false : values["package-check"];
+  const dir = path.resolve(target);
+  const game = gameArg === "auto" ? undefined : (gameArg as ValidateGame);
+  const results = await validateBot(dir, {
+    game,
     entryPoint: values["entry-point"],
     maxUploadBytes: maxBytes,
     timeoutWarnMs: timeoutWarn,
     checkConnectivity: values["check-connectivity"] ?? false,
   });
 
-  printResults(results, !values["no-color"]);
-
-  if (results.some((r) => r.severity === "fail")) process.exit(1);
-}
-
-function printResults(results: ValidationResult[], color: boolean): void {
-  const supportsColor = color && process.stdout.isTTY;
-  const GREEN = supportsColor ? "\x1b[92m" : "";
-  const YELLOW = supportsColor ? "\x1b[93m" : "";
-  const RED = supportsColor ? "\x1b[91m" : "";
-  const RESET = supportsColor ? "\x1b[0m" : "";
-
+  const [green, yellow, red, reset] =
+    !values["no-color"] && process.stdout.isTTY
+      ? ["\x1b[92m", "\x1b[93m", "\x1b[91m", "\x1b[0m"]
+      : ["", "", "", ""];
+  const icons = {
+    pass: `${green}PASS${reset}`,
+    warn: `${yellow}WARN${reset}`,
+    fail: `${red}FAIL${reset}`,
+  };
   console.log("");
   console.log("Chipzen Bot Validation");
   console.log("=".repeat(50));
-  for (const r of results) {
-    const icon =
-      r.severity === "pass"
-        ? `${GREEN}PASS${RESET}`
-        : r.severity === "warn"
-          ? `${YELLOW}WARN${RESET}`
-          : `${RED}FAIL${RESET}`;
-    console.log(`  [${icon}] ${r.name}: ${r.message}`);
-  }
-
+  for (const r of results) console.log(`  [${icons[r.severity]}] ${r.name}: ${r.message}`);
   console.log("");
-  const fails = results.filter((r) => r.severity === "fail").length;
-  if (fails > 0) {
-    console.log(`${RED}${fails} check${fails === 1 ? "" : "s"} failed.${RESET}`);
-  } else {
-    console.log(`${GREEN}All checks passed! Your bot is ready to upload.${RESET}`);
+
+  const failed = results.filter((r) => r.severity === "fail").length;
+  let outcome: Outcome | null = null;
+  if (failed === 0) {
+    outcome = await packageCheck(dir, game ?? (await botGame(dir, values["entry-point"])), {
+      wanted,
+      ask: someoneThere() ? askOnTerminal : undefined,
+    });
+    if (outcome.status !== "skip") {
+      console.log(`  [${icons[outcome.status]}] package: ${outcome.message}`);
+      console.log("");
+    }
   }
+  const color = failed || outcome?.status === "fail" ? red : outcome?.status === "skip" ? yellow : green;
+  console.log(`${color}${lastLine(failed, outcome)}${reset}`);
+  if (failed || outcome?.status === "fail") process.exit(1);
 }

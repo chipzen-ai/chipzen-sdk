@@ -129,7 +129,9 @@ The SDK does three things and nothing else:
 
 1. **Protocol adapter** — your bot doesn't hand-roll WebSockets.
 2. **`chipzen-sdk validate`** — pre-upload conformance check,
-   equivalent to the Python CLI.
+   equivalent to the Python CLI. At the end it offers to test the finished
+   package: it builds the image, starts it the way the platform does and plays
+   one recorded hand to it.
 3. **IP-protected Dockerfile recipe** — `bun build --compile`
    multi-stage build that produces a single executable instead of
    shipping your `.ts`/`.js` source.

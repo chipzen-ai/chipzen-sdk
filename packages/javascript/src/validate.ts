@@ -180,6 +180,15 @@ export async function validateBot(
   return results;
 }
 
+/** The game of a bot folder that passed the checks. */
+export async function botGame(dir: string, entryPoint?: string): Promise<ValidateGame> {
+  const entry = await findEntryPoint(dir, entryPoint);
+  if (!entry) return "nlhe";
+  const source = await fs.readFile(entry, "utf-8");
+  const className = checkBotClass(source).message.replace("Found bot class: ", "");
+  return botBaseGame(source, className) ?? "nlhe";
+}
+
 // ---------------------------------------------------------------------------
 // Per-check implementations
 // ---------------------------------------------------------------------------
