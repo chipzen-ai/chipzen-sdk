@@ -82,3 +82,8 @@ def test_supported_games_cannot_claim_a_game_the_bridge_cannot_play(raw: str) ->
     ``act`` tool cannot express -- the silent fold-out the gate exists to stop."""
     with pytest.raises(McpConfigError, match=ENV_SUPPORTED_GAMES):
         load_config({ENV_TOKEN: TOKEN, ENV_BOT_ID: BOT_ID, ENV_SUPPORTED_GAMES: raw})
+
+
+def test_supported_games_can_add_chess() -> None:
+    cfg = load_config({ENV_TOKEN: TOKEN, ENV_BOT_ID: BOT_ID, ENV_SUPPORTED_GAMES: "poker,chess"})
+    assert cfg.supported_games == ("poker", "chess")

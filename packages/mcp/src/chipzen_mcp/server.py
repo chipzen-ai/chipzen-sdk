@@ -67,6 +67,7 @@ from mcp.types import ToolAnnotations
 
 from chipzen_mcp.bridge import (
     SUBMIT_ACCEPTED,
+    SUBMIT_NO_PENDING_TURN,
     SUBMIT_STALE_TURN,
     ExternalSession,
     TurnRegistry,
@@ -79,6 +80,7 @@ from chipzen_mcp.config import (
     McpConfigError,
     load_config,
 )
+from chipzen_mcp.games import MOVE_GAMES
 from chipzen_mcp.housebot import HttpPost, request_house_bot_challenge
 from chipzen_mcp.matchmaking import (
     HttpRequest,
@@ -440,6 +442,55 @@ def resolve_all_in(valid_actions: list[str], max_raise: int) -> Action:
     return Action.check()
 
 
+def _refused(
+    registry: TurnRegistry, match_id: str, request_id: str | None, outcome: str
+) -> dict[str, Any]:
+    """The reply when ``submit_action`` did not take the answer."""
+    if outcome == SUBMIT_STALE_TURN:
+        return {
+            "accepted": False,
+            "error": "stale_turn",
+            "request_id": request_id,
+            "pending_request_id": registry.pending_request_id(match_id),
+            "note": "The turn you answered (request_id above) is gone -- this "
+            "match has since moved on to a different turn, so your action was "
+            "NOT applied to it. Do not retry blindly: call wait_for_turn (or "
+            "get_match_state) to read the current turn and decide again on "
+            "the state that is actually live.",
+        }
+    return {
+        "accepted": False,
+        "error": "no_pending_turn",
+        "note": "Nothing is awaiting your action in this match (not your "
+        "turn, the match ended, or the decision clock already expired).",
+    }
+
+
+def _act_move(
+    registry: TurnRegistry, match_id: str, move: str, request_id: str | None
+) -> dict[str, Any]:
+    """Answer a pending turn of a move-list game: ``move`` is a legal move."""
+    pending = registry.pending_turn(match_id)
+    if pending is None:
+        return _refused(registry, match_id, request_id, SUBMIT_NO_PENDING_TURN)
+    pending_id, state = pending
+    if request_id not in (None, pending_id):
+        return _refused(registry, match_id, request_id, SUBMIT_STALE_TURN)
+    if move not in (state.get("legal_moves") or []):
+        return {
+            "accepted": False,
+            "error": "illegal_move",
+            "request_id": pending_id,
+            "note": "action must be one of this turn's state.legal_moves, written "
+            "exactly as listed. The turn is still yours: call act again.",
+        }
+    # Pinned to the turn whose list was checked, even without a request_id.
+    outcome = registry.submit_action(match_id, Action.move(move), request_id=pending_id)
+    if outcome != SUBMIT_ACCEPTED:
+        return _refused(registry, match_id, pending_id, outcome)
+    return {"accepted": True, "action": move, "request_id": pending_id}
+
+
 def act_impl(
     registry: TurnRegistry,
     match_id: str,
@@ -456,7 +507,11 @@ def act_impl(
     turn. Omitted, behaviour is unchanged from earlier versions -- the action
     is applied to whatever is pending, which is exactly the unsafe path -- so
     agents should always quote it.
+
+    At a move-list game ``action`` is the move itself.
     """
+    if registry.game_type(match_id) in MOVE_GAMES:
+        return _act_move(registry, match_id, action, request_id)
     if action not in _VALID_ACTIONS:
         return {
             "accepted": False,
@@ -487,25 +542,8 @@ def act_impl(
         chosen = getattr(Action, action)()
 
     outcome = registry.submit_action(match_id, chosen, request_id=request_id)
-    if outcome == SUBMIT_STALE_TURN:
-        return {
-            "accepted": False,
-            "error": "stale_turn",
-            "request_id": request_id,
-            "pending_request_id": registry.pending_request_id(match_id),
-            "note": "The turn you answered (request_id above) is gone -- this "
-            "match has since moved on to a different turn, so your action was "
-            "NOT applied to it. Do not retry blindly: call wait_for_turn (or "
-            "get_match_state) to read the current turn and decide again on "
-            "the state that is actually live.",
-        }
     if outcome != SUBMIT_ACCEPTED:
-        return {
-            "accepted": False,
-            "error": "no_pending_turn",
-            "note": "Nothing is awaiting your action in this match (not your "
-            "turn, the match ended, or the decision clock already expired).",
-        }
+        return _refused(registry, match_id, request_id, outcome)
     if action == "all_in":
         sent_amount = chosen.amount if chosen.action == "raise" else None
         return {

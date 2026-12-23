@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from chipzen import Action, Bot, GameState
+from chipzen.bot import ChipzenBot
 
 from chipzen_mcp.config import McpConfig
 
@@ -64,6 +65,9 @@ DEFAULT_SAFETY_MARGIN_MS = 1_500
 #: N most-recently-resulted finished matches are kept, so ``last_result()``'s
 #: "most recent across all matches" answer is always retained.
 MAX_FINISHED_MATCHES = 50
+
+#: The ``game_type`` of :class:`BridgeBot`'s matches.
+POKER = "poker"
 
 #: Outcomes of :meth:`TurnRegistry.submit_action` (mapped 1:1 onto ``act``'s
 #: response by :func:`chipzen_mcp.server.act_impl`).
@@ -169,6 +173,7 @@ class _MatchRecord:
     """Everything the registry tracks for one match."""
 
     match_id: str
+    game_type: str = POKER
     rated: bool | None = None
     hand_number: int = 0
     connection: str = MATCH_CONN_PENDING
@@ -188,7 +193,7 @@ class _MatchRecord:
     result_seq: int = 0
 
     def to_summary(self) -> dict[str, Any]:
-        return {
+        summary = {
             "match_id": self.match_id,
             "rated": self.rated,
             "hand_number": self.hand_number,
@@ -198,6 +203,9 @@ class _MatchRecord:
             "my_turn": self.pending is not None,
             "finished": self.match_end is not None,
         }
+        if self.game_type != POKER:
+            summary["game_type"] = self.game_type
+        return summary
 
 
 class TurnRegistry:
@@ -234,13 +242,17 @@ class TurnRegistry:
         *,
         rated: bool | None = None,
         turn_timeout_ms: int | None = None,
+        game_type: str | None = None,
     ) -> None:
         """Record a match the platform dispatched to us.
 
         ``turn_timeout_ms`` is the match's announced decision clock (from
         ``match_start``; the casual agent division advertises + enforces
         ~30s per chipzen-ai/Chipzen#3750), surfaced in match summaries so
-        the agent can see the clock it is playing under.
+        the agent can see the clock it is playing under. At a move-list game
+        it is the latest request's clock, so it changes from move to move.
+
+        ``game_type`` is given by the bridges of every game but poker.
         """
         with self._lock:
             record = self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
@@ -248,6 +260,8 @@ class TurnRegistry:
                 record.rated = rated
             if turn_timeout_ms is not None:
                 record.turn_timeout_ms = turn_timeout_ms
+            if game_type is not None:
+                record.game_type = game_type
 
     def set_match_connection(
         self, match_id: str, state: str, *, attempt: int | None = None
@@ -287,6 +301,25 @@ class TurnRegistry:
             record = self._matches.get(match_id)
             if record is not None:
                 record.pending = None
+
+    def cancel_turn(self, match_id: str, request_id: str | None = None) -> bool:
+        """Take the pending turn back, so that ``act`` can no longer answer it.
+
+        ``request_id`` limits this to that turn. Wakes the bridge that waits
+        for the answer. ``False`` when there was nothing to take back: the turn
+        was answered, or is gone already.
+        """
+        with self._lock:
+            record = self._matches.get(match_id)
+            if record is None or record.pending is None:
+                return False
+            pending = record.pending
+            if request_id is not None and pending.snapshot.request_id != request_id:
+                return False
+            record.pending = None
+        pending.cancelled = True
+        pending.event.set()
+        return True
 
     def close(self) -> int:
         """Cancel every pending turn and refuse new ones (shutdown).
@@ -430,6 +463,12 @@ class TurnRegistry:
         pending.action = action
         pending.event.set()
         return SUBMIT_ACCEPTED
+
+    def game_type(self, match_id: str) -> str | None:
+        """The game ``match_id`` is a match of (``None`` if unknown)."""
+        with self._lock:
+            record = self._matches.get(match_id)
+            return None if record is None else record.game_type
 
     def pending_turn(self, match_id: str) -> tuple[str, dict[str, Any]] | None:
         """``(request_id, state)`` of the turn pending on ``match_id``, if any."""
@@ -732,6 +771,9 @@ class SdkLogTap(logging.Handler):
         super().__init__(level=logging.DEBUG)
         self._registry = registry
         self._presence = presence
+        #: The match of the latest ``matched`` push. The SDK logs it right
+        #: before it makes that match's bot, on the same thread.
+        self.matched_id = ""
 
     # -- template routes ----------------------------------------------------
     # Emitted by every supported SDK (chipzen-bot >= 0.3.0).
@@ -790,6 +832,7 @@ class SdkLogTap(logging.Handler):
             elif template == self.T_SESSION_ENDED:
                 presence.session_over("session ended")
             elif template == self.T_MATCHED and args:
+                self.matched_id = str(args[0])
                 rated = args[1] if len(args) >= 2 and isinstance(args[1], bool) else None
                 self._registry.match_started(str(args[0]), rated=rated)
             elif template == self.T_GATEWAY_CONNECTING and args:
@@ -817,8 +860,8 @@ DEFAULT_STOP_DRAIN_GRACE_S = 5.0
 class ExternalSession:
     """Background thread running the SDK's External-API session.
 
-    Owns a thread that runs ``chipzen.run_external_bot`` with a
-    :class:`BridgeBot`-per-match factory on its own event loop. Starting the
+    Owns a thread that runs ``chipzen.run_external_bot`` with a fresh bridge
+    bot per match, picked by the match's game, on its own event loop. Starting the
     session is what puts the bot "online" in the lobby so the platform can
     dispatch matches to it.
 
@@ -987,7 +1030,7 @@ class ExternalSession:
         from chipzen import run_external_bot
 
         return run_external_bot(
-            lambda: BridgeBot(self._registry),
+            self._bots(),
             bot_id=self._config.bot_id or None,
             env=self._config.env,  # type: ignore[arg-type]
             url=self._config.lobby_url,
@@ -997,6 +1040,25 @@ class ExternalSession:
             # leaving the platform to infer it from an absent field.
             supported_games=list(self._config.supported_games),
         )
+
+    def _bots(self) -> Any:
+        """What makes each match's bot: one factory, or one per declared game."""
+        from chipzen_mcp.move_bridge import make_move_bridge
+
+        def poker() -> BridgeBot:
+            return BridgeBot(self._registry)
+
+        def move_game(game_type: str) -> Callable[[], ChipzenBot]:
+            return lambda: make_move_bridge(
+                game_type, self._registry, match_id=self._tap.matched_id
+            )
+
+        games = self._config.supported_games
+        if set(games) == {POKER}:
+            # Not a mapping, so that a match of any other game still reaches
+            # the platform, which refuses it because it was not declared.
+            return poker
+        return {game: poker if game == POKER else move_game(game) for game in games}
 
     # -- state surfaced to get_status ------------------------------------------
 

@@ -8,8 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A bridge for chess, beside the poker bridge.** With
+  `CHIPZEN_SUPPORTED_GAMES=poker,chess` the server also plays chess matches,
+  in the same session as poker ones; each match's `game_type` picks the bridge.
+  `act` takes one of the turn's `state.legal_moves` as its `action`, the clock
+  is each request's own, and a turn that is not answered in time gets a random
+  legal move, with a warning in the log. The default is still poker only, and
+  poker matches are played exactly as before. This needs a `chipzen-bot` newer
+  than 0.8.1.
+
 ### Changed
 
+- **`chipzen-bot` dependency floor raised to `>=0.8.1`.**
 - **`get_last_result` can say that the connection was lost.** When the SDK
   reports that a match's connection was lost for good, it answers `status:
   "connection_lost"` with `match_end: null` instead of a match end with no
