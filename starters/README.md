@@ -126,22 +126,22 @@ See [`docs/DEV-MANUAL.md`](../docs/DEV-MANUAL.md) §7.1 item 4.
 ```bash
 # Python example
 cd ../packages/python/starters/python
-docker build -t my-bot .
+docker build --platform linux/amd64 -t my-bot .
 docker run --rm -e CHIPZEN_TOKEN=... my-bot ws://host.docker.internal:8001/ws/match/{match_id}/bot
 
 # JavaScript example
 cd ../packages/javascript/starters/javascript
-docker build -t my-bot .
+docker build --platform linux/amd64 -t my-bot .
 docker run --rm -e CHIPZEN_TOKEN=... my-bot ws://host.docker.internal:8001/ws/match/{match_id}/bot
 
 # Rust example
 cd ../packages/rust/starters/rust
-docker build -t my-bot .
+docker build --platform linux/amd64 -t my-bot .
 docker run --rm -e CHIPZEN_TOKEN=... my-bot ws://host.docker.internal:8001/ws/match/{match_id}/bot
 
 # C++ example
 cd cpp
-docker build -t my-bot .
+docker build --platform linux/amd64 -t my-bot .
 docker run --rm -e CHIPZEN_TOKEN=... my-bot ws://host.docker.internal:8001/ws/match/{match_id}/bot
 ```
 

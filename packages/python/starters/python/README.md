@@ -17,7 +17,7 @@ for what this protects (and what it doesn't).
 |---|---|
 | `bot.py` | Your bot. Subclass `Bot`, implement `decide()`. Keep `main()` at the bottom: the image starts the bot by calling it. |
 | `requirements.txt` | Pins the SDK version. Add your own deps here. |
-| `Dockerfile` | Multi-stage Cython build. The runtime image contains no `.py` source for the bot. |
+| `Dockerfile` | Multi-stage Cython build of `bot.py` and any other `.py` next to it (not in subfolders). The runtime image contains no `.py` source for the bot. |
 | `.dockerignore` | Keeps the build context tight (no caches, virtualenvs, secrets, etc.). |
 | `.gitignore` | Keeps caches and your external-API token (`chipzen.toml`) out of git. |
 
@@ -30,8 +30,8 @@ $EDITOR bot.py
 # 2. Validate before packaging.
 chipzen-sdk validate .
 
-# 3. Build the image (on an Apple Silicon Mac, add --platform linux/amd64).
-docker build -t my-bot:v1 .
+# 3. Build the image (the platform runs linux/amd64).
+docker build --platform linux/amd64 -t my-bot:v1 .
 
 # 4. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
 docker save my-bot:v1 | gzip > my-bot.tar.gz

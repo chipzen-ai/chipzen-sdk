@@ -53,6 +53,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `validate` accepts `Action.all_in()`, and a passing `--check-connectivity` run
   no longer prints "Action rejected" warnings.
 
+- **Starter images: a failed `pip install` stops the build.** `|| true`, meant
+  for the clean-up after it, hid the failure, and the image had no SDK. A
+  failed clean-up still does not stop the build.
+- **Starter images compile every `.py` next to `bot.py`**, not only `bot.py`, so
+  a bot can be split into modules.
+- The UCI starter stores the engine once (`COPY --chmod`), not twice.
+- `init` and the docs build with `--platform linux/amd64`, so an Apple Silicon
+  Mac builds the image the platform can run.
+
 ### Changed
 
 - **A match refused with `EXTAPI_CLIENT_GAME_UNSUPPORTED` ends at once.** The

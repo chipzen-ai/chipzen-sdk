@@ -54,7 +54,7 @@ same way.
 | Step | Command | Pass condition |
 |---|---|---|
 | Check | `npx chipzen-sdk validate .` | Exit code 0. Every `bigbadbots_*` line PASS. |
-| Build | `docker build -t my-bot:v1 .` | Image builds. |
+| Build | `docker build --platform linux/amd64 -t my-bot:v1 .` | Image builds. |
 | Non-root | `docker run --rm --entrypoint id my-bot:v1` | Does not print `uid=0`. |
 | Export | `docker save my-bot:v1 \| gzip > my-bot.tar.gz` | Under 250 MB (the image under 200 MB). On Windows run this in Git Bash or WSL, not PowerShell. |
 

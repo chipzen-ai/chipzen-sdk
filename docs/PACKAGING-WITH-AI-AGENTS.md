@@ -69,7 +69,7 @@ agent's work.
   built image is separately capped at **200 MB**
   ([`DEV-MANUAL.md` §7.2](DEV-MANUAL.md#72-resource-limits)). Both caps are
   **platform-wide — there are no per-tier upload limits.** The Python/Rust
-  starters land ~25–30 MB, the JS starter ~50 MB, with no extra deps.
+  starters land ~25–45 MB, the JS starter ~115 MB, with no extra deps.
 - **Seccomp-safe dependencies:** the sandbox allowlists a minimal syscall set.
   **Prefer pure-Python (or pure-language) deps.** A native/C extension that
   needs an unlisted syscall can crash the container **silently on startup**,
@@ -170,7 +170,7 @@ STEPS
    Both must pass (exit 0). Fix whatever they flag and re-run until green. Do
    not proceed to the build while validate is red.
 7. Build and export the upload artifact:
-       docker build -t my-bot:v1 <my new bot dir>
+       docker build --platform linux/amd64 -t my-bot:v1 <my new bot dir>
        docker save my-bot:v1 | gzip > my-bot.tar.gz
    Report the compressed size (`ls -lh my-bot.tar.gz`) and confirm it's within
    budget. (On Windows, run the docker save | gzip pipe in Git Bash or WSL —

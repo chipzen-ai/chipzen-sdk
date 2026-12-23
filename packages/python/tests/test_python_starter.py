@@ -85,7 +85,7 @@ def test_dockerfile_compiles_then_strips_source():
     """
     text = (STARTER_DIR / "Dockerfile").read_text()
     # Builder stage must remove bot.py after cythonize.
-    assert "cythonize -i bot.py && rm bot.py" in text, (
+    assert "cythonize -i *.py && rm *.py" in text, (
         "Dockerfile must remove bot.py in the same RUN that compiles it; "
         "leaving the source in the builder layer defeats the IP-protection."
     )

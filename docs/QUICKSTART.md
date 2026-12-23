@@ -108,7 +108,7 @@ From the `examples/reference-bot/` directory:
 
 ```bash
 cd examples/reference-bot
-docker build -t my-first-bot:v1 .
+docker build --platform linux/amd64 -t my-first-bot:v1 .
 ```
 
 Expected tail: `naming to docker.io/library/my-first-bot:v1`. The

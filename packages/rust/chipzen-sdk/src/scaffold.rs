@@ -205,7 +205,7 @@ const DOCKERFILE_TEMPLATE: &str = r#"# syntax=docker/dockerfile:1.7
 #
 # See ../../IP-PROTECTION.md for what this protects (and what it doesn't).
 #
-# Build:   docker build -t my-bot:test .
+# Build:   docker build --platform linux/amd64 -t my-bot:test .
 # Export:  docker save my-bot:test | gzip > my-bot.tar.gz
 #
 # Build context for this directory should be small (Cargo.toml +
@@ -305,7 +305,7 @@ chipzen-sdk validate .
 Build and export the upload tarball:
 
 ```bash
-docker build -t {name}:v1 .
+docker build --platform linux/amd64 -t {name}:v1 .
 docker save {name}:v1 | gzip > {name}.tar.gz
 ```
 

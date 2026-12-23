@@ -10,7 +10,7 @@
 # checkpoints or native extensions).
 #
 # Build (from this directory):
-#   docker build -t reference-bot:test .
+#   docker build --platform linux/amd64 -t reference-bot:test .
 #
 # Export for upload:
 #   docker save reference-bot:test | gzip > reference-bot.tar.gz
@@ -34,9 +34,10 @@ WORKDIR /bot
 #    so we do NOT need build-base / gcc.
 # -----------------------------------------------------------------------------
 RUN pip install chipzen-bot \
-    && rm -rf /root/.cache \
-    && find /usr/local/lib/python3.11 -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true \
-    && find /usr/local/lib/python3.11 -type d -name tests -exec rm -rf {} + 2>/dev/null || true
+    && { rm -rf /root/.cache; \
+         find /usr/local/lib/python3.11 -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null; \
+         find /usr/local/lib/python3.11 -type d -name tests -exec rm -rf {} + 2>/dev/null; \
+         true; }
 
 # -----------------------------------------------------------------------------
 # 2. The bot itself.

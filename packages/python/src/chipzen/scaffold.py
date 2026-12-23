@@ -218,6 +218,6 @@ def init_cli(args: list[str] | None = None) -> None:
     hint = TEMPLATES[parsed.template].edit_hint
     print(f"  # Edit {hint} in bot.py. Keep main() at the bottom: the image calls it.")
     print("  chipzen-sdk validate .")
-    print("  docker build -t my-bot:v1 .")
+    print("  docker build --platform linux/amd64 -t my-bot:v1 .")
     print("  docker save my-bot:v1 | gzip > my-bot.tar.gz")
     print("  # Upload my-bot.tar.gz through the Chipzen web UI. See README.md.")

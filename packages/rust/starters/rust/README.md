@@ -33,7 +33,7 @@ cargo test
 chipzen-sdk validate .
 
 # 4. Build the image.
-docker build -t my-bot:v1 .
+docker build --platform linux/amd64 -t my-bot:v1 .
 
 # 5. Export the upload tarball.
 docker save my-bot:v1 | gzip > my-bot.tar.gz

@@ -190,7 +190,7 @@ you that.
 ## 7. Build and export
 
 ```bash
-docker build -t my-bot:v1 .
+docker build --platform linux/amd64 -t my-bot:v1 .
 docker save my-bot:v1 | gzip > my-bot.tar.gz
 ls -lh my-bot.tar.gz
 ```
@@ -204,7 +204,7 @@ rest. The starter's Dockerfile already makes it the image's ENTRYPOINT, so do
 not change the ENTRYPOINT or `log_cap.py`; put your own bot command in `CMD`.
 
 The upload cap is **250 MB compressed** (the built image is separately capped
-at **200 MB**); this image is roughly 130 MB. The image must run as a
+at **200 MB**); this image is roughly 85 MB. The image must run as a
 non-root user; the starter's Dockerfile already sets one. To check:
 
 ```bash

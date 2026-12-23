@@ -57,7 +57,7 @@ listed move, at most 3 answers per move. The game is drawn after 300 plies.
 
 ```
 chipzen-sdk validate .
-docker build -t my-fog-bot:v1 .
+docker build --platform linux/amd64 -t my-fog-bot:v1 .
 docker save my-fog-bot:v1 | gzip > my-fog-bot.tar.gz
 ```
 

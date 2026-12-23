@@ -143,7 +143,7 @@ class TestInitCli:
         out = capsys.readouterr().out
         assert (tmp_path / "cli_bot" / "Dockerfile").is_file()
         assert "chipzen-sdk validate ." in out
-        assert "docker build" in out
+        assert "docker build --platform linux/amd64 -t my-bot:v1 ." in out
 
     def test_existing_directory_exits_1(self, tmp_path, capsys):
         (tmp_path / "taken").mkdir()

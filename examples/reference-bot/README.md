@@ -55,7 +55,7 @@ deps.
 From this directory:
 
 ```bash
-docker build -t reference-bot:test .
+docker build --platform linux/amd64 -t reference-bot:test .
 ```
 
 Export for upload:

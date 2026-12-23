@@ -117,7 +117,7 @@ wins over both.
 
 ```bash
 # 1. Build the image (compiles bot.js and the SDK into one executable).
-docker build -t my-rusher:v1 .
+docker build --platform linux/amd64 -t my-rusher:v1 .
 
 # 2. Export the upload tarball.
 docker save my-rusher:v1 | gzip > my-rusher.tar.gz
@@ -138,7 +138,7 @@ way the server does. The platform's review then runs its own checks on the
 upload.
 
 Hard upload cap: **250 MB compressed** (the built image is separately capped
-at **200 MB**). This image is roughly 130 MB, most of it the Bun runtime
+at **200 MB**). This image is roughly 85 MB, most of it the Bun runtime
 inside the executable; the minimal Python that runs `log_cap.py` adds about
 10 MB.
 
