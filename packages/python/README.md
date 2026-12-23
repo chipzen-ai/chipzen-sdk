@@ -113,7 +113,7 @@ The `chipzen-sdk` CLI (aliased as `chipzen`) is installed alongside the package:
 | Command | Purpose |
 |---|---|
 | `chipzen-sdk init <name>` | Scaffold a new bot project from a starter template. |
-| `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs (size, imports, sandbox-blocked modules, decide() timeout sniff). The supported go/no-go before docker packaging. |
+| `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs (size, imports, sandbox-blocked modules, decide() timeout sniff). At the end it offers to build your image, start it the way the platform does and play one recorded hand to it. |
 | `chipzen run-external <bot.py>` | Run a bot on the external-API remote-play path (lobby → matched → play). |
 
 Run `chipzen-sdk <command> --help` for the full option list per command.

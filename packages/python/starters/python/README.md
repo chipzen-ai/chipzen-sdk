@@ -48,7 +48,10 @@ of the `Dockerfile`: a file that is not copied is not in the image.
 `chipzen-sdk validate .` checks the folder the way the upload pipeline
 does, including that there is a Dockerfile and that `bot.py` still has the
 `main()` the image starts. Add `--check-connectivity` to also play a
-scripted hand against an in-process mock server.
+scripted hand against an in-process mock server. At the end it offers to
+test the finished package: it builds the image, starts it the way the platform
+does and plays one recorded hand to it. Say yes, or pass `--package-check`; it
+needs Docker.
 
 Hard upload cap: **250 MB compressed** and 1500 MB unpacked; the upload is
 rejected above either.

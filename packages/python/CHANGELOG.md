@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`validate` can test the finished package.** As its last step it offers to
+  build your Docker image, start it the way the platform does and play one
+  recorded hand to it. It reports a bot that stops, does not connect, answers too
+  late or answers with something the message did not offer. It needs Docker, and
+  works for poker, chess, Fog of War and Big Bad Bots. `--package-check` runs it
+  without asking and `--no-package-check` skips it. Without a terminal, or
+  without Docker, it is skipped, which is not a failure. See DEV-MANUAL section
+  4.3.
 - **`run-external` says what to do next.** After connecting it says that the bot
   is waiting and how to get a first, unrated match. When the lobby refuses the
   token, or answers HTTP 403, it explains why at the first refusal.
@@ -85,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`validate` says "ready to upload" only after the package check passed.** Its
+  last line names what was and what was not checked.
 - **A match refused with `EXTAPI_CLIENT_GAME_UNSUPPORTED` ends at once.** The
   server sends it when the client's `hello` did not declare the match's game.
   `run_external_bot` and `run_bot` log one line saying so and do not reconnect.

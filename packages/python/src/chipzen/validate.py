@@ -26,6 +26,7 @@ from chipzen.dockerfile import (
     final_stage,
 )
 from chipzen.image_contents import check_image_contents, check_image_data, record_opened_files
+from chipzen.package_check import ON_FLAG, Outcome, package_check, someone_there
 
 # Severity levels for validation results
 Severity = Literal["pass", "warn", "fail"]
@@ -910,6 +911,12 @@ def validate_cli(args: list[str] | None = None) -> None:
             "fogofwar_state_mutation and fogofwar_timing, on recorded Fog of War\n"
             "requests (masked views, no fen and no moves).\n"
             "\n"
+            "Last step, the package check: validate offers to build your Docker\n"
+            "image, start it the way the platform does and play one recorded hand\n"
+            "to it. It needs Docker. Without a terminal to ask on (CI, scripts) it\n"
+            f"is skipped, unless {ON_FLAG} is given. A skip is not a failure;\n"
+            "a package that fails the check is.\n"
+            "\n"
             "The validator is a courtesy linter: it catches the most common\n"
             "upload-blocking issues before you ship. The authoritative gate is\n"
             "server-side -- the platform runs its own seccomp + cap-drop sandbox\n"
@@ -960,6 +967,15 @@ def validate_cli(args: list[str] | None = None) -> None:
         ),
     )
     parser.add_argument(
+        ON_FLAG,
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Test the finished package too, or don't, without asking (default: ask, "
+            "or skip it when there is no terminal)"
+        ),
+    )
+    parser.add_argument(
         "--no-color",
         action="store_true",
         help="Disable colored output",
@@ -967,60 +983,94 @@ def validate_cli(args: list[str] | None = None) -> None:
 
     parsed = parser.parse_args(args)
 
+    game = None if parsed.game == "auto" else parsed.game
     results = validate_bot(
         parsed.path,
         max_upload_bytes=parsed.max_size_mb * 1024 * 1024,
         timeout_warn_ms=parsed.timeout_warn_ms,
         entry_point=parsed.entry_point,
         check_connectivity=parsed.check_connectivity,
-        game=None if parsed.game == "auto" else parsed.game,
+        game=game,
     )
+    color = not parsed.no_color
+    _print_results(results, color=color)
+    failed = sum(1 for severity, _, _ in results if severity == "fail")
 
-    _print_results(results, color=not parsed.no_color)
-
-    # Exit with non-zero if any failures
-    has_failures = any(sev == "fail" for sev, _, _ in results)
-    if has_failures:
+    package = None
+    if not failed:
+        bot_dir = Path(parsed.path)
+        if bot_dir.is_dir():
+            package = package_check(
+                bot_dir,
+                game or _game_of(bot_dir, parsed.entry_point),
+                wanted=parsed.package_check,
+                ask=input if someone_there() else None,
+            )
+        else:
+            package = Outcome("skip", "it needs the bot's folder, not a .zip")
+    _print_last_line(failed, package, color=color)
+    if failed or (package is not None and package.status == "fail"):
         sys.exit(1)
+
+
+def _game_of(bot_dir: Path, entry_point: str | None) -> str:
+    """The game of a bot folder that passed the checks."""
+    path = _find_entry_point(bot_dir, entry_point)
+    assert path is not None
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return _bot_game(tree, _find_bot_class(tree) or "") or "nlhe"
+
+
+def _colors(color: bool) -> tuple[str, str, str, str, str]:
+    """The codes for green, yellow, red, bold and reset; empty without color."""
+    if color and _supports_color():
+        return "\033[92m", "\033[93m", "\033[91m", "\033[1m", "\033[0m"
+    return "", "", "", "", ""
 
 
 def _print_results(results: list[tuple[Severity, str, str]], *, color: bool = True) -> None:
     """Print validation results with optional color."""
-    if color and _supports_color():
-        GREEN = "\033[92m"
-        YELLOW = "\033[93m"
-        RED = "\033[91m"
-        RESET = "\033[0m"
-        BOLD = "\033[1m"
-    else:
-        GREEN = YELLOW = RED = RESET = BOLD = ""
-
+    green, yellow, red, bold, reset = _colors(color)
     icons = {
-        "pass": f"{GREEN}PASS{RESET}",
-        "warn": f"{YELLOW}WARN{RESET}",
-        "fail": f"{RED}FAIL{RESET}",
+        "pass": f"{green}PASS{reset}",
+        "warn": f"{yellow}WARN{reset}",
+        "fail": f"{red}FAIL{reset}",
     }
 
-    print(f"\n{BOLD}Chipzen Bot Validation{RESET}")
+    print(f"\n{bold}Chipzen Bot Validation{reset}")
     print("=" * 50)
 
     for severity, check_name, message in results:
         icon = icons.get(severity, severity)
         print(f"  [{icon}] {check_name}: {message}")
-
-    # Summary
-    warns = sum(1 for s, _, _ in results if s == "warn")
-    fails = sum(1 for s, _, _ in results if s == "fail")
-
     print()
-    if fails == 0:
-        if warns > 0:
-            print(f"{GREEN}All checks passed{RESET} ({warns} warning{'s' if warns != 1 else ''})")
-        else:
-            print(f"{GREEN}All checks passed!{RESET} Your bot is ready to upload.")
+
+
+def _print_last_line(failed: int, package: Outcome | None, *, color: bool = True) -> None:
+    """Say what was checked and what was not. Only a tested package is ready to upload."""
+    green, yellow, red, _, reset = _colors(color)
+    if package is None:
+        print(
+            f"{red}{failed} check{'s' if failed != 1 else ''} failed.{reset} Fix the issues above "
+            "before uploading. Not checked: the finished package."
+        )
+    elif package.status == "skip":
+        print(
+            f"{green}The checks on your folder passed.{reset} {yellow}Not checked: the finished "
+            f"package{reset} ({package.message})."
+        )
+    elif package.status == "fail":
+        print(f"  [{red}FAIL{reset}] package: {package.message}\n")
+        print(
+            f"{red}The finished package failed.{reset} The checks on your folder passed. Fix the "
+            "package before uploading."
+        )
     else:
-        suffix = "s" if fails != 1 else ""
-        print(f"{RED}{fails} check{suffix} failed.{RESET} Fix the issues above before uploading.")
+        print(f"  [{green}PASS{reset}] package: {package.message}\n")
+        print(
+            f"{green}All checks passed{reset}, on your folder and on the finished package. "
+            "Your bot is ready to upload."
+        )
 
 
 def _supports_color() -> bool:

@@ -123,7 +123,7 @@ STEPS
    valid_actions. Follow the harness described in DEV-MANUAL.md section 4.
 5. Run the gate, in this order, and fix whatever it reports until both are green:
        chipzen-sdk validate <PATH FOR MY BOT>
-       chipzen-sdk validate <PATH FOR MY BOT> --check-connectivity
+       chipzen-sdk validate <PATH FOR MY BOT> --check-connectivity --package-check
    Do not tell me it is done while either is red. Show me the actual output.
 
 DELIVERABLES
@@ -296,7 +296,10 @@ chipzen-sdk validate ./my-bot/
 chipzen-sdk validate ./my-bot/ --check-connectivity
 ```
 
-Both must exit 0. After that, follow
+Both must exit 0. The first one also offers to build and start the finished
+package (Python SDK; [`DEV-MANUAL.md` section 4.3](DEV-MANUAL.md#43-the-package-check)).
+An agent has no terminal to answer that question on, so the prompts pass
+`--package-check`, which needs Docker. After that, follow
 [`QUICKSTART.md` section 5](QUICKSTART.md#5-build) onward to build the image,
 export the tarball, and upload.
 

@@ -166,8 +166,14 @@ Chipzen Bot Validation
   [PASS] bigbadbots_state_mutation: no handler changed its state
   [PASS] bigbadbots_timing: every call answered in time (slowest 0.1ms)
 
-All checks passed! Your bot is ready to upload.
+Also test the finished package? It builds your Docker image and starts your bot, about 1 minute the first time, less after that. [Y/n]
+  [PASS] package: it connected after 0.9 s and answered all 14 recorded questions in time (slowest 7 ms)
+
+All checks passed, on your folder and on the finished package. Your bot is ready to upload.
 ```
+
+The last question needs Docker; see
+[DEV-MANUAL.md section 4.3](DEV-MANUAL.md#43-the-package-check).
 
 `validate` sees `BigBadBotsBot` and runs the Big Bad Bots checks: it hands
 each of your four methods real `turn_request`s from recorded matches and
