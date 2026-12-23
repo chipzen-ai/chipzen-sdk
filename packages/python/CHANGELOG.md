@@ -31,6 +31,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A remote bot comes back after an outage of the platform.** Once connected,
+  `run_external_bot` gave up after 5 tries, about 16 seconds, and returned
+  without an error, so the bot stayed offline until its owner started it again.
+  It now keeps trying, with waits that grow to 60 seconds. The limit still holds
+  for a token that is refused from the start. See DEV-MANUAL section 2.7.
+- **When it does give up, it raises** (`run-external` exits with 1), also after a
+  session that worked: when the token was revoked while connected (close code
+  4002), or with `max_reconnect_attempts=0`. A bot that was replaced by a newer
+  connection still returns normally, now also when only the close says so.
+- **The log names the reason a lobby try failed.** It said "invalid or revoked
+  token?" for every close code; 1013 now reads "the platform is not available
+  right now".
 - **`validate` no longer rejects packages.** It failed any `requirements.txt`
   entry other than numpy, scipy, websockets and chipzen-bot, saying the platform
   would refuse it. The platform runs the image you upload and installs nothing,

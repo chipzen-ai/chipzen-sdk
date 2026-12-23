@@ -34,6 +34,10 @@ the server terminates the match-side state. The step games (Big Bad Bots,
 chess, Fog of War) have no grace window: the bot's own clock keeps running
 until it is back, so there ``run_external_bot`` never waits longer than 4
 seconds between two attempts, whatever the policy says.
+
+For the lobby of ``run_external_bot`` the number of attempts is a limit only
+until the lobby has let the process in once; after that it keeps trying at
+longer waits (:mod:`chipzen.lobby_retry`).
 """
 
 from __future__ import annotations

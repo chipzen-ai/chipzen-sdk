@@ -948,6 +948,9 @@ class SdkLogTap(logging.Handler):
     # Emitted by SDKs newer than the published 0.3.0 wheel (mid-match
     # gateway reconnect); absent templates simply never fire.
     T_MATCH_RECONNECTING = "match %s: reconnecting in %.1fs (attempt %d/%d; %s)"
+    # chipzen-bot newer than 0.8.1: a try with no limit, after a session that
+    # worked or while the platform says it is not available.
+    T_LOBBY_NOT_CONNECTED = "lobby: not connected (%s); trying again in %.1fs (attempt %d)"
     T_MATCH_ABANDONED = "match %s: reconnect budget exhausted (%s); abandoning"
 
     REQUIRED_TEMPLATES: tuple[str, ...] = (
@@ -963,6 +966,7 @@ class SdkLogTap(logging.Handler):
         T_GATEWAY_CONNECTING,
     )
     OPTIONAL_TEMPLATES: tuple[str, ...] = (
+        T_LOBBY_NOT_CONNECTED,
         T_MATCH_RECONNECTING,
         T_MATCH_ABANDONED,
     )
@@ -982,6 +986,9 @@ class SdkLogTap(logging.Handler):
                 presence.transition(LOBBY_RECONNECTING, "retrying")
             elif template == self.T_LOBBY_CONNECT_FAILED:
                 attempt = f"attempt {args[2]}/{args[3]}" if len(args) >= 4 else "retrying"
+                presence.transition(LOBBY_RECONNECTING, attempt)
+            elif template == self.T_LOBBY_NOT_CONNECTED:
+                attempt = f"attempt {args[2]}" if len(args) >= 3 else "retrying"
                 presence.transition(LOBBY_RECONNECTING, attempt)
             elif template == self.T_LOBBY_EVICTED:
                 presence.transition(LOBBY_EVICTED, "replaced by a newer connection")

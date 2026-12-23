@@ -1258,6 +1258,28 @@ def test_a_refused_token_is_explained_at_the_first_refusal(run_against):
     assert len(failed) == 2 and hints == [failed[0] + 1]
 
 
+def test_a_token_refused_after_a_session_may_be_our_fault(run_against, monkeypatch):
+    monkeypatch.setattr("chipzen.lobby_retry.SLOW_BACKOFF_MS", 1)
+    sessions = []
+
+    def lobby(ws):
+        ws.recv()
+        sessions.append(1)
+        if len(sessions) in (2, 3):
+            ws.close(4001, "auth failed")
+            return
+        ws.send(json.dumps({"type": "hello", "endpoint": "lobby"}))
+        if len(sessions) == 4:
+            ws.send(json.dumps({"type": "evict"}))
+            ws.recv()
+
+    lines = run_against(lobby)
+    failed = [i for i, line in enumerate(lines) if line.startswith("lobby: not connected")]
+    hints = [i for i, line in enumerate(lines) if "no longer accepts this token" in line]
+    assert len(failed) == 2 and hints == [failed[0] + 1]
+    assert not any("did not accept this token" in line for line in lines)
+
+
 def test_a_403_says_the_token_is_not_the_problem(run_against):
     def refuse(connection, _request):
         return connection.respond(403, "Forbidden")
@@ -1270,5 +1292,5 @@ def test_a_403_says_the_token_is_not_the_problem(run_against):
 
 def test_the_hints_know_the_sdk_lines_by_their_current_text():
     source = inspect.getsource(sys.modules[run_external_bot.__module__])
-    for template in (_NextSteps.CONNECTED, _NextSteps.CONNECT_FAILED):
+    for template in (_NextSteps.CONNECTED, _NextSteps.CONNECT_FAILED, _NextSteps.NOT_CONNECTED):
         assert f'"{template}"' in source

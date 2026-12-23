@@ -596,6 +596,13 @@ class TestSdkLogTap:
         assert snap["lobby_state"] == LOBBY_RECONNECTING
         assert snap["lobby_detail"] == "attempt 2/5"
 
+    def test_a_try_without_a_limit_reports_reconnecting(self) -> None:
+        tap, _, presence = self._tap()
+        _emit(tap, SdkLogTap.T_LOBBY_NOT_CONNECTED, "boom", 60.0, 12)
+        snap = presence.snapshot()
+        assert snap["lobby_state"] == LOBBY_RECONNECTING
+        assert snap["lobby_detail"] == "attempt 12"
+
     def test_lobby_evicted_is_terminal(self) -> None:
         tap, _, presence = self._tap()
         _emit(tap, SdkLogTap.T_LOBBY_EVICTED)
