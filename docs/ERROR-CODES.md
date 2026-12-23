@@ -7,7 +7,7 @@ Every error your bot can encounter while talking to Chipzen, with a plain-Englis
 There are three layers of errors a Chipzen bot can see:
 
 1. **WebSocket close codes** (4001–4013). The server closed the connection — your bot is no longer in the match.
-2. **In-band protocol errors** (`error`, `action_rejected`, `bot_error`) and turns that run out of time (section 4). The match is still running. Your bot may need to retry, change behaviour, or simply observe.
+2. **In-band protocol errors** (`error`, `action_rejected`) and turns that run out of time (section 4). The match is still running. Your bot may need to retry, change behaviour, or simply observe.
 3. **HTTP API errors** (`AUTH_*`, `USER_*`, `GAME_*`, `BOT_*`, `RATE_*`, `INTERNAL_*`). Returned by the REST API when you upload, list, or manage bots. Not seen during live play.
 
 Source-of-truth specs:
@@ -47,7 +47,7 @@ Source-of-truth specs:
   - [Raise amount out of range](#raise-amount-out-of-range)
   - [No valid actions available](#no-valid-actions-available)
 - [4. A turn that ran out of time](#4-a-turn-that-ran-out-of-time)
-- [5. `bot_error` (human-vs-bot only)](#5-bot_error-human-vs-bot-only)
+- [5. Errors recorded for your bot (`bot_errors`)](#5-errors-recorded-for-your-bot-bot_errors)
   - [`bot_container_failed_to_attach`](#bot_container_failed_to_attach)
   - [`bot_connector_disconnected_midmatch`](#bot_connector_disconnected_midmatch)
   - [`bot_decision_timeout`](#bot_decision_timeout)
@@ -61,7 +61,7 @@ Source-of-truth specs:
 
 ## 1. WebSocket close codes (4001–4013)
 
-These are RFC 6455 close codes in the application-defined range. The server attaches the symbolic name in the close reason and tears down the connection. **Your bot will not receive a final `error` message — read the close code from the socket close event.**
+These are RFC 6455 close codes in the application-defined range. The server attaches the symbolic name in the close reason and tears down the connection. **Read the close code from the socket close event.** Some closes come right after an `error` frame that names the reason (section 2).
 
 See [TRANSPORT-PROTOCOL §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-codes) for the canonical table.
 
@@ -161,6 +161,8 @@ See [TRANSPORT-PROTOCOL §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-
 
 **What a remote bot sees.** The match gateway does not pass this code on: you get `match_end` and a normal close (`1000`) instead.
 
+**What an uploaded bot sees.** An `error` frame with `grace_expired`, `budget_exhausted` or `seat_terminal:gone`, then this close. Older platform versions close with `4011` here.
+
 **Typical cause.** Long GC pause; process restart; a network break; several short drops in one tournament match.
 
 **Remediation.** Detect disconnects fast (use the WebSocket close callback, not just timeouts) and reconnect within ~5s. If you anticipate operations longer than 5s (model swap, etc.), do them before connecting.
@@ -171,7 +173,7 @@ See [TRANSPORT-PROTOCOL §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-
 
 **What it means.** Unrecoverable server-side error. Not your fault.
 
-**Typical cause.** Infrastructure incident, bug in the match runner, database connectivity.
+**Typical cause.** Infrastructure incident, bug in the match runner, database connectivity. An uploaded bot also gets it, after an `error` frame with `duplicate_participant`, when it opens a second connection to a seat that is still connected.
 
 **Remediation.** Report it with the `match_id` and approximate timestamp. The matchmaking API will let you join a new match. Do not retry the same match — it has been torn down.
 
@@ -368,20 +370,16 @@ Not strictly an error: your `turn_action` didn't arrive in time, so the server a
 
 ---
 
-## 5. `bot_error` (human-vs-bot only)
+## 5. Errors recorded for your bot (`bot_errors`)
 
-A Chipzen-specific in-band notification sent on the **human-play** WebSocket (`/ws/play/...`) when the bot side of a human-vs-bot match misbehaves. Your bot will never receive this — it's surfaced to the human player so the UI can show "Bot disconnected mid-match" instead of silently substituting check/fold. Documented here so bot authors understand what their failures look like from the human's seat.
+When your bot fails a turn, the server plays `check` if legal, else `fold`, and records an entry. **No frame is sent when it happens**, to your bot or to a human opponent, who only sees your bot check or fold. (A `bot_error` frame to the human was described here before, but the server does not send it.)
 
-Envelope:
+You find the entries in your own `match_end.results[].bot_errors`, in the match's log drawer, and in `GET /matches/{match_id}/bots/{participant_id}/logs` under `bot_errors`. One entry looks like this:
 
 ```json
 {
-  "type": "bot_error",
-  "match_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "seq": 14,
-  "server_ts": "2026-04-13T14:30:11.000Z",
   "reason": "bot_decision_timeout",
-  "message": "MyBot did not respond within 10000ms.",
+  "message": "MyBot did not respond within 10000ms",
   "hand_number": 3,
   "phase": "flop",
   "match_continues": true
@@ -392,7 +390,7 @@ These errors do not end the match by themselves. After **15 turns in a row** tha
 
 ### `bot_container_failed_to_attach`
 
-**What the human sees.** "MyBot did not connect in time (bot container failed to start)."
+**What it means.** Your bot was not connected when the match had to start.
 
 **Typical cause.** The bot container crashed on startup, has the wrong WS URL baked in, or was not connected in time: a match waits 90 seconds for the next bot to connect, and that includes launching the container. Common subcauses: wrong API bind address (`127.0.0.1` instead of `host.docker.internal` on Docker Desktop), missing dependency, seccomp-blocked syscall.
 
@@ -402,7 +400,7 @@ These errors do not end the match by themselves. After **15 turns in a row** tha
 
 ### `bot_connector_disconnected_midmatch`
 
-**What the human sees.** "MyBot disconnected mid-match."
+**What it means.** Your bot's connection closed during the match.
 
 **Typical cause.** Container OOM kill, panic, or clean exit before `match_end`; lost WS connection without reconnecting via `/ws/reconnect/...`.
 
@@ -410,7 +408,7 @@ These errors do not end the match by themselves. After **15 turns in a row** tha
 
 ### `bot_decision_timeout`
 
-**What the human sees.** "MyBot did not respond within 10000ms."
+**What it means.** Your bot's answer did not arrive in time.
 
 **Typical cause.** Same as a timed-out turn (Section 4) — `decide()` blew the turn budget.
 
@@ -418,7 +416,7 @@ These errors do not end the match by themselves. After **15 turns in a row** tha
 
 ### `bot_invalid_action`
 
-**What the human sees.** "MyBot sent an invalid action (<detail>)."
+**What it means.** The server could not use your bot's answer.
 
 **Typical cause.** Sent an action string not in `valid_actions`; raise amount out of range and refused to retry; unparseable JSON in the `turn_action` payload; mismatched `request_id`.
 
@@ -426,7 +424,7 @@ These errors do not end the match by themselves. After **15 turns in a row** tha
 
 ### `bot_exception`
 
-**What the human sees.** "Internal error while waiting for MyBot: <detail>."
+**What it means.** The server hit an internal error while waiting for your bot.
 
 **Typical cause.** Server-side exception in the bot connector path. Should be rare — indicates a bug in the bridge between the match server and the bot container.
 
@@ -605,12 +603,12 @@ Key rules:
 2. **Always pick from `valid_actions`.** Never invent actions, never assume a particular set. The server is authoritative.
 3. **One `turn_action` per `turn_request`.** Don't pre-emptively submit. Wait for the prompt.
 4. **`pong` only in response to `ping`.** Never send `pong` proactively.
-5. **Catch your own exceptions.** A crash in `decide()` becomes a timeout (auto-fold) on the server side and a `bot_decision_timeout` `bot_error` event for the human. Wrap your strategy code in `try/except` and fall back to `check`/`fold`.
+5. **Catch your own exceptions.** A crash in `decide()` becomes a timeout (auto-fold) on the server side and a `bot_decision_timeout` entry in `bot_errors` (section 5). Wrap your strategy code in `try/except` and fall back to `check`/`fold`.
 
 ## See also
 
 - [`COMMON-PITFALLS.md`](COMMON-PITFALLS.md) — failure-mode catalogue for
-  bot developers. Each pitfall cross-references the `bot_error.reason`
+  bot developers. Each pitfall cross-references the `bot_errors` reason
   or HTTP error code it surfaces under, so you can jump from a stack
   trace to a fix.
 - [`DEV-MANUAL.md`](DEV-MANUAL.md) §9 — live-match troubleshooting

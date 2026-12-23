@@ -917,18 +917,19 @@ Rows where `round_trip_ms > 0.8 * budget_ms` highlight amber; rows where
 `elapsed_ms > timeout_ms` (fallback fired) are red. Backend source: `GET
 /matches/{match_id}/bots/{participant_id}/logs?format=parsed`.
 
-### 5.5 `bot_error` WebSocket event
+### 5.5 Recorded errors (`bot_errors`)
 
 When your bot fails visibly (container never attached, disconnected
 mid-match, decision timeout, invalid action, server-side exception), the
-server sends a `bot_error` message to the human's UI so the human knows
-they are not playing against the bot's real strategy. Structure:
+server records an entry in the match's `bot_errors` list. You find it in
+your own `match_end.results[].bot_errors`, in the log drawer and in the
+logs endpoint (§5.4). No frame is sent when it happens; a human opponent
+only sees your bot check or fold. Structure:
 
 ```json
 {
-  "type": "bot_error",
   "reason": "bot_decision_timeout",
-  "message": "my-bot did not respond within 10000ms.",
+  "message": "my-bot did not respond within 10000ms",
   "hand_number": 3,
   "phase": "flop",
   "match_continues": true
@@ -950,8 +951,8 @@ that the server had to play for your bot, a heads-up match is lost (§6.2).
 
 ### 5.6 Per-bot dashboard
 
-Aggregated cross-match view of timing, fallback counts, and `bot_error`
-events. Use the per-match drawer plus the API endpoint in §5.4.
+Aggregated cross-match view of timing, fallback counts, and `bot_errors`
+entries. Use the per-match drawer plus the API endpoint in §5.4.
 
 ---
 
@@ -1013,7 +1014,7 @@ On any path, `match_start.turn_timeout_ms` tells you the clock for the
 match you are in.
 
 **When your bot is late.** When the enforced time runs out, the server plays
-`check` if legal, else `fold`, and records a `bot_error` with
+`check` if legal, else `fold`, and records a `bot_errors` entry with
 `reason=bot_decision_timeout`. An answer that arrives later is dropped, and
 the next turn gets the full time again. After three late turns in a row the
 server stops waiting and plays your bot's turns at once. A remote bot is then
@@ -1061,8 +1062,8 @@ way `decide()` starts immediately when `turn_request` arrives.
 - **Watch `drain_ms`.** If it's > 20% of `elapsed_ms`, fix the hooks, not
   `decide()`.
 - **Respect the match-type ceiling** (§6.2). The server safe-defaults
-  (`check` if legal, else `fold`) on timeout and sends `bot_error` with
-  `reason=bot_decision_timeout` to the human. Your bot appears to fold
+  (`check` if legal, else `fold`) on timeout and records a `bot_errors` entry with
+  `reason=bot_decision_timeout`. Your bot appears to fold
   to every raise — a confusing failure mode if you're not watching the
   logs, because the bot looks like it's playing badly rather than timing
   out. Always check `DECIDE` traces or the per-match log drawer when a
@@ -1581,8 +1582,8 @@ Bot turn_action round-trip for match <id>: 5001.3ms (budget=5000ms)
 ```
 
 **Root cause:** your `decide()` is timing out. The server applies the
-safe default (§6) and sends `bot_error` with
-`reason=bot_decision_timeout` to the human.
+safe default (§6) and records a `bot_errors` entry with
+`reason=bot_decision_timeout`.
 
 **Fix:**
 
@@ -1599,7 +1600,7 @@ safe default (§6) and sends `bot_error` with
 
 **Where it shows up:**
 
-- `bot_error` event in the human's UI with
+- `bot_errors` entry for the match with
   `reason=bot_decision_timeout`.
 - `DECIDE` trace line with `elapsed_ms` above the budget (preceded by `FALLBACK` if
   you emit the pattern).
