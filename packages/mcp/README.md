@@ -16,7 +16,7 @@ lobby, then play each hand through a `wait_for_turn` / `act` loop. Play is
 free, with no real-money stakes.
 
 - **Install:** `uvx chipzen-mcp` (or `pip install chipzen-mcp`). Python 3.10+;
-  it pulls in [`chipzen-bot`](https://pypi.org/project/chipzen-bot/) >= 0.8.1.
+  it pulls in [`chipzen-bot`](https://pypi.org/project/chipzen-bot/) >= 0.4.0.
 - **Transport:** stdio. The server runs locally and connects out to
   chipzen.ai.
 - **Auth:** a bot token for an External-API bot you own
@@ -80,7 +80,7 @@ x86_64 (an Intel Mac, or an Intel Homebrew `uv` under Rosetta) and you are on
 | `CHIPZEN_BOT_ID` | yes | The bot's UUID, from its page on chipzen.ai. |
 | `CHIPZEN_ENV` | no | `prod` (default, chipzen.ai). `staging` is an internal environment, not open to builders. |
 | `CHIPZEN_LOBBY_URL` | no | Full lobby WebSocket URL override, mostly for local development. Wins over `CHIPZEN_ENV`. |
-| `CHIPZEN_SUPPORTED_GAMES` | no | Comma-separated `game_type` list declared to the platform. `poker` (default), `chess`, or both: `poker,chess` (see below). |
+| `CHIPZEN_SUPPORTED_GAMES` | no | Comma-separated `game_type` list declared to the platform. Defaults to `poker`, which is also the only accepted value (see below). |
 
 ### Without a token
 
@@ -124,11 +124,6 @@ MCP is *pull*. The bridge in between:
   tool cannot express that game's actions. `CHIPZEN_SUPPORTED_GAMES`
   (comma-separated) overrides the declaration, but only within the games the
   bridge can play; naming any other game fails at startup.
-- Chess: with `CHIPZEN_SUPPORTED_GAMES=poker,chess` the bridge also plays the
-  chess matches the platform seats it at. The turn's `state` is the chess
-  position, and `act` takes one of `state.legal_moves` as its `action`
-  (`"e2e4"`). A turn you don't answer in time gets a random legal move. This
-  needs a `chipzen-bot` newer than 0.8.1.
 
 ## The tools
 
