@@ -100,7 +100,7 @@ a bot token. These endpoints take the `cz_extbot_` **bot token itself**, and rej
 
 | Method and path (under `/api/external-api`) | Purpose |
 |---|---|
-| `POST /challenges/house-bot` | Practice match against a house bot ([§7.4](#74-casual-house-bot-challenges-token-initiated)) |
+| `POST /challenges/house-bot` | Unrated practice match against a platform bot ([§7.4](#74-casual-house-bot-challenges-token-initiated)) |
 | `POST /matchmaking/join`, `GET /matchmaking/status`, `POST /matchmaking/leave` | Rated queue ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue)) |
 | `GET /challenges/remote/opponents`, `POST` and `GET /challenges/remote`, `POST /challenges/remote/{challenge_id}/accept` and `/decline` | Direct challenges ([§7.6](#76-direct-remote-challenges-name-your-opponent)) |
 | `GET /fixtures/upcoming`, `GET /fixtures/{fixture_id}` | Season fixtures ([§3](#upcoming-fixtures)) |
