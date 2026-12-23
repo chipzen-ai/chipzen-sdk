@@ -262,6 +262,12 @@ slower than the free window (warning) or than `timeout_ms` (failure). The
 fixtures are data only: they cannot tell you the legal moves of any other
 position.
 
+For a `UciBridgeBot`, `validate` runs your engine: `engine/engine` in the bot
+folder (the image's `/bot/engine/engine`), or the one `CHIPZEN_UCI_ENGINE`
+names. If no engine starts, `chess_engine` fails and no move is checked. The
+engine for the image is a Linux x86-64 build, so on another computer set
+`CHIPZEN_UCI_ENGINE` to a build of the same engine that runs there.
+
 ## 7. The machine
 
 What a hosted chess seat gets (house bots and builders' bots alike):

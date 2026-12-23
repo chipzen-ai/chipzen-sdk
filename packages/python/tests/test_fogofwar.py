@@ -13,6 +13,7 @@ import copy
 import dataclasses
 import json
 import logging
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -641,9 +642,12 @@ def _write_bot(tmp_path: Path, body: str) -> Path:
     bot_dir = tmp_path / "bot"
     bot_dir.mkdir()
     (bot_dir / "bot.py").write_text(
-        f"from chipzen import FogOfWarBot\n\nclass MyBot(FogOfWarBot):\n{body}\n",
+        f"from chipzen import FogOfWarBot\n\nclass MyBot(FogOfWarBot):\n{body}\n\n\n"
+        "def main():\n    pass\n",
         encoding="utf-8",
     )
+    shutil.copy(STARTER / "Dockerfile", bot_dir)
+    shutil.copy(STARTER / "requirements.txt", bot_dir)
     return bot_dir
 
 

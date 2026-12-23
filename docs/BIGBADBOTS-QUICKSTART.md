@@ -149,11 +149,15 @@ Chipzen Bot Validation
   [PASS] size: Size OK (0.0MB uncompressed / 250MB limit)
   [PASS] file_structure: Entry point found: bot.py
   [PASS] syntax: Valid Python syntax
-  [WARN] imports: Potentially restricted imports: os. Some functionality may be blocked in the sandbox.
+  [PASS] imports: No blocked imports detected
   [PASS] bot_class: Found bot class: Rusher
   [PASS] act_method: Rusher.act() implemented
-  [PASS] requirements: All requirements are in the allowed package list
+  [PASS] requirements: Your docker build installs: chipzen-bot~=0.5
+  [PASS] dockerfile: Dockerfile starts the bot with: python -I -S -u /opt/chipzen/log_cap.py -- python -u -c from bot import main; main()
+  [PASS] entry_main: bot.py defines main()
   [PASS] bigbadbots_dockerfile: Dockerfile starts the bot through the log-cap wrapper
+  [PASS] image_files: Every local file the bot imports is copied into the image
+  [PASS] image_packages: The Dockerfile installs every package the bot imports
   [PASS] smoke_test: Rusher instantiated
   [PASS] bigbadbots_choose_body: choose_body() answered all 10 requests legally
   [PASS] bigbadbots_bid: bid() answered all 63 requests legally
@@ -162,7 +166,7 @@ Chipzen Bot Validation
   [PASS] bigbadbots_state_mutation: no handler changed its state
   [PASS] bigbadbots_timing: every call answered in time (slowest 0.1ms)
 
-All checks passed (1 warning)
+All checks passed! Your bot is ready to upload.
 ```
 
 `validate` sees `BigBadBotsBot` and runs the Big Bad Bots checks: it hands

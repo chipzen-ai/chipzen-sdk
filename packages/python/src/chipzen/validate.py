@@ -7,6 +7,7 @@ so you can catch problems before submitting.
 from __future__ import annotations
 
 import ast
+import contextlib
 import functools
 import importlib
 import json
@@ -14,15 +15,17 @@ import os
 import sys
 import time
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Callable, Literal
 
 from chipzen.dockerfile import (
-    check_poker_image,
+    check_image_start,
     copy_operands,
     dockerfile_instructions,
     final_stage,
 )
+from chipzen.image_contents import check_image_contents, check_image_data, record_opened_files
 
 # Severity levels for validation results
 Severity = Literal["pass", "warn", "fail"]
@@ -85,25 +88,8 @@ BLOCKED_MODULES = frozenset(
 # Modules that trigger a warning rather than a hard fail
 WARN_MODULES = frozenset(
     {
-        "os",
         "socket",
         "threading",
-    }
-)
-
-# Allowed pip packages (subset -- the platform Docker image has these).
-# Note: the SDK's published PyPI distribution is `chipzen-bot`; the
-# `chipzen-sdk` name is the CLI command (the entry point in pyproject's
-# `[project.scripts]`), not a package on PyPI. Earlier versions of this
-# allowlist had `chipzen-sdk` instead of `chipzen-bot`, which silently
-# rejected the canonical `chipzen-bot` dep until the severity was
-# bumped from `warn` to `fail` and the test caught it.
-ALLOWED_PACKAGES = frozenset(
-    {
-        "websockets",
-        "numpy",
-        "scipy",
-        "chipzen-bot",
     }
 )
 
@@ -253,7 +239,21 @@ def _check_directory(
     check_connectivity: bool = False,
     game: str | None = None,
 ) -> list[tuple[Severity, str, str]]:
-    """Run all directory-level checks."""
+    """Run all directory-level checks, and check the files the bot opened meanwhile."""
+    with record_opened_files() as opened:
+        results = _run_directory_checks(
+            bot_dir, entry_point, timeout_warn_ms, check_connectivity, game
+        )
+    return results + check_image_data(bot_dir, opened)
+
+
+def _run_directory_checks(
+    bot_dir: Path,
+    entry_point: str | None,
+    timeout_warn_ms: int,
+    check_connectivity: bool,
+    game: str | None,
+) -> list[tuple[Severity, str, str]]:
     results: list[tuple[Severity, str, str]] = []
 
     # 1. File structure -- find entry point
@@ -319,20 +319,17 @@ def _check_directory(
     results.append(("pass", "decide_method", f"{bot_class_name}.decide() implemented"))
 
     # 6. Requirements check
-    req_file = bot_dir / "requirements.txt"
-    if req_file.exists():
-        results.extend(_check_requirements(req_file))
-    else:
-        results.append(
-            ("pass", "requirements", "No requirements.txt (only stdlib + SDK will be available)")
-        )
+    results.extend(_check_requirements(bot_dir / "requirements.txt"))
 
-    # 7. The image can start the bot: a Dockerfile, and the main() (or
-    # __main__ block) its ENTRYPOINT runs (issue #260).
-    results.extend(check_poker_image(bot_dir, ep, tree))
+    # 7. The image can start the bot: a Dockerfile, the main() (or __main__
+    # block) its ENTRYPOINT runs (issue #260), and every file and package the
+    # bot imports.
+    results.extend(check_image_start(bot_dir, ep, tree))
+    results.extend(check_image_contents(bot_dir, ep, tree))
 
     # 8. Smoke test + timeout check
-    results.extend(_smoke_test(bot_dir, ep, bot_class_name, timeout_warn_ms))
+    with _bot_folder_importable(bot_dir, ep):
+        results.extend(_smoke_test(ep, bot_class_name, timeout_warn_ms))
 
     # 9. (Optional) Protocol-conformance check.
     # Only run if the smoke test passed — if the bot can't even be
@@ -372,15 +369,11 @@ def _check_bigbadbots(
         return results
     results.append(("pass", f"{method}_method", f"{class_name}.{method}() implemented"))
 
-    req_file = bot_dir / "requirements.txt"
-    if req_file.exists():
-        results.extend(_check_requirements(req_file))
-    else:
-        results.append(
-            ("pass", "requirements", "No requirements.txt (only stdlib + SDK will be available)")
-        )
+    results.extend(_check_requirements(bot_dir / "requirements.txt"))
 
+    results.extend(check_image_start(bot_dir, entry_point, tree, "bigbadbots"))
     results.extend(check_bigbadbots_dockerfile(bot_dir))
+    results.extend(check_image_contents(bot_dir, entry_point, tree))
     results.extend(_with_bot(bot_dir, entry_point, class_name, _run_bigbadbots))
     if check_connectivity:
         results.append(
@@ -415,17 +408,12 @@ def _check_chess(
             return results
         results.append(("pass", f"{method}_method", f"{class_name}.{method}() implemented"))
 
-    req_file = bot_dir / "requirements.txt"
-    if req_file.exists():
-        results.extend(_check_requirements(req_file))
-    else:
-        results.append(
-            ("pass", "requirements", "No requirements.txt (only stdlib + SDK will be available)")
-        )
+    results.extend(_check_requirements(bot_dir / "requirements.txt"))
 
-    results.extend(
-        _with_bot(bot_dir, entry_point, class_name, functools.partial(_run_chess, game=game))
-    )
+    results.extend(check_image_start(bot_dir, entry_point, tree, game))
+    results.extend(check_image_contents(bot_dir, entry_point, tree))
+    run = functools.partial(_run_chess, game=game, bot_dir=bot_dir)
+    results.extend(_with_bot(bot_dir, entry_point, class_name, run))
     if check_connectivity:
         results.append(
             (
@@ -438,17 +426,26 @@ def _check_chess(
     return results
 
 
-def _run_chess(bot: object, game: str = "chess") -> list[tuple[Severity, str, str]]:
-    """Instantiate-check ``bot`` and run the chess (or Fog of War) fixture checks on it."""
+def _run_chess(
+    bot: object, game: str = "chess", bot_dir: Path | None = None
+) -> list[tuple[Severity, str, str]]:
+    """Instantiate-check ``bot`` and run the chess (or Fog of War) fixture checks on it.
+
+    A :class:`chipzen.UciBridgeBot` first has to start its engine: without one it
+    answers with the SDK's fallback moves, which says nothing about the bot.
+    """
     from chipzen.bot import ChipzenBot
-    from chipzen.chess_validate import run_chess_checks
+    from chipzen.chess_uci import UciBridgeBot
+    from chipzen.chess_validate import run_chess_checks, run_uci_engine_checks
 
     if not isinstance(bot, ChipzenBot):
         return [("fail", "smoke_test", f"{type(bot).__name__} is not a chipzen Bot")]
-    return [
-        ("pass", "smoke_test", f"{type(bot).__name__} instantiated"),
-        *run_chess_checks(bot, game=game),
+    results: list[tuple[Severity, str, str]] = [
+        ("pass", "smoke_test", f"{type(bot).__name__} instantiated")
     ]
+    if isinstance(bot, UciBridgeBot):
+        return results + run_uci_engine_checks(bot, bot_dir, game=game)
+    return results + run_chess_checks(bot, game=game)
 
 
 # ---------------------------------------------------------------------------
@@ -570,30 +567,44 @@ def _with_bot(
     run: Callable[[object], list[tuple[Severity, str, str]]],
 ) -> list[tuple[Severity, str, str]]:
     """Import the entry point fresh, instantiate ``class_name`` and ``run`` it."""
-    bot_dir_str = str(bot_dir)
-    added_to_path = False
-    if bot_dir_str not in sys.path:
-        sys.path.insert(0, bot_dir_str)
-        added_to_path = True
-
-    module_name = entry_point.stem
-    if module_name in sys.modules:
-        del sys.modules[module_name]
-
-    try:
+    with _bot_folder_importable(bot_dir, entry_point):
         try:
-            module = importlib.import_module(module_name)
+            module = importlib.import_module(entry_point.stem)
             bot = getattr(module, class_name)()
         except KeyboardInterrupt:
             raise
         except BaseException as exc:  # noqa: BLE001 - SystemExit at import included
             return [("fail", "smoke_test", f"Failed to run bot: {type(exc).__name__}: {exc}")]
         return run(bot)
+
+
+@contextlib.contextmanager
+def _bot_folder_importable(bot_dir: Path, entry_point: Path) -> Iterator[None]:
+    """Put the bot folder first on ``sys.path``; afterwards forget what it imported.
+
+    The entry point and the bot's own helper modules are dropped from
+    ``sys.modules`` again, so the next check, or the next bot, imports its own.
+    """
+    bot_dir_str = str(bot_dir)
+    added_to_path = bot_dir_str not in sys.path
+    if added_to_path:
+        sys.path.insert(0, bot_dir_str)
+    sys.modules.pop(entry_point.stem, None)
+    before = set(sys.modules)
+    try:
+        yield
     finally:
         if added_to_path and bot_dir_str in sys.path:
             sys.path.remove(bot_dir_str)
-        if module_name in sys.modules:
-            del sys.modules[module_name]
+        root = bot_dir.resolve()
+        for name in set(sys.modules) - before:
+            file = getattr(sys.modules[name], "__file__", None)
+            # Not packages in a virtualenv inside the folder: some, like numpy,
+            # cannot be imported twice.
+            if file and file.endswith(".py") and "site-packages" not in file:
+                if Path(file).resolve().is_relative_to(root):
+                    del sys.modules[name]
+        sys.modules.pop(entry_point.stem, None)
 
 
 def _connectivity_check(
@@ -609,35 +620,20 @@ def _connectivity_check(
     """
     from chipzen.conformance import run_conformance_checks
 
-    bot_dir_str = str(bot_dir)
-    added_to_path = False
-    if bot_dir_str not in sys.path:
-        sys.path.insert(0, bot_dir_str)
-        added_to_path = True
-
-    module_name = entry_point.stem
-    if module_name in sys.modules:
-        del sys.modules[module_name]
-
-    try:
-        module = importlib.import_module(module_name)
-        cls = getattr(module, class_name)
-        bot = cls()
-        checks = run_conformance_checks(bot)
-        return [(c.severity, c.name, c.message) for c in checks]
-    except Exception as exc:  # noqa: BLE001 — surface anything that goes wrong
-        return [
-            (
-                "fail",
-                "connectivity",
-                f"failed to load bot for connectivity check: {type(exc).__name__}: {exc}",
-            )
-        ]
-    finally:
-        if added_to_path and bot_dir_str in sys.path:
-            sys.path.remove(bot_dir_str)
-        if module_name in sys.modules:
-            del sys.modules[module_name]
+    with _bot_folder_importable(bot_dir, entry_point):
+        try:
+            module = importlib.import_module(entry_point.stem)
+            bot = getattr(module, class_name)()
+            checks = run_conformance_checks(bot)
+            return [(c.severity, c.name, c.message) for c in checks]
+        except Exception as exc:  # noqa: BLE001 — surface anything that goes wrong
+            return [
+                (
+                    "fail",
+                    "connectivity",
+                    f"failed to load bot for connectivity check: {type(exc).__name__}: {exc}",
+                )
+            ]
 
 
 def _find_entry_point(bot_dir: Path, override: str | None) -> Path | None:
@@ -753,53 +749,22 @@ def _has_decide_method(tree: ast.Module, class_name: str) -> bool:
     return _has_method(tree, class_name, "decide")
 
 
-def _check_requirements(
-    req_file: Path,
-) -> list[tuple[Severity, str, str]]:
-    """Check that all requirements are in the allowed package list."""
-    results: list[tuple[Severity, str, str]] = []
-    disallowed: list[str] = []
+def _check_requirements(req_file: Path) -> list[tuple[Severity, str, str]]:
+    """Say which packages the image build installs.
 
-    for line in req_file.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or line.startswith("-"):
-            continue
-        # Extract package name (strip environment markers, a PEP 508
-        # direct reference ``name @ url``, and version specifiers)
-        pkg = (
-            line.split(";")[0]
-            .split("@")[0]
-            .split(">=")[0]
-            .split("<=")[0]
-            .split("==")[0]
-            .split("~=")[0]
-            .split("!=")[0]
-            .split(">")[0]
-            .split("<")[0]
-            .split("[")[0]
-            .strip()
-        )
-        if pkg.lower() not in {p.lower() for p in ALLOWED_PACKAGES}:
-            disallowed.append(pkg)
-
-    if disallowed:
-        results.append(
-            (
-                "fail",
-                "requirements",
-                f"Packages not in the platform allow-list: {', '.join(disallowed)}. "
-                f"Allowed: {', '.join(sorted(ALLOWED_PACKAGES))}. "
-                "The platform sandbox will reject the bot at install time.",
-            )
-        )
-    else:
-        results.append(("pass", "requirements", "All requirements are in the allowed package list"))
-
-    return results
+    Any package will do: the platform runs the image as uploaded and installs
+    nothing itself. ``image_packages`` checks that the list is complete.
+    """
+    if not req_file.exists():
+        return [("pass", "requirements", "No requirements.txt (nothing extra to install)")]
+    lines = (line.strip() for line in req_file.read_text(encoding="utf-8").splitlines())
+    listed = [line for line in lines if line and not line.startswith(("#", "-"))]
+    return [
+        ("pass", "requirements", f"Your docker build installs: {', '.join(listed) or 'nothing'}")
+    ]
 
 
 def _smoke_test(
-    bot_dir: Path,
     entry_point: Path,
     class_name: str,
     timeout_warn_ms: int,
@@ -807,22 +772,9 @@ def _smoke_test(
     """Try to instantiate the bot, call decide() with a mock state."""
     results: list[tuple[Severity, str, str]] = []
 
-    # Temporarily add bot dir to sys.path
-    bot_dir_str = str(bot_dir)
-    added_to_path = False
-    if bot_dir_str not in sys.path:
-        sys.path.insert(0, bot_dir_str)
-        added_to_path = True
-
-    module_name = entry_point.stem
-    # Remove from sys.modules to force fresh import
-    if module_name in sys.modules:
-        del sys.modules[module_name]
-
     try:
-        module = importlib.import_module(module_name)
-        cls = getattr(module, class_name)
-        bot = cls()
+        module = importlib.import_module(entry_point.stem)
+        bot = getattr(module, class_name)()
 
         # Build a mock GameState
         from chipzen.models import Action, Card, GameState
@@ -910,12 +862,6 @@ def _smoke_test(
                 f"Failed to run bot: {type(e).__name__}: {e}",
             )
         )
-    finally:
-        if added_to_path and bot_dir_str in sys.path:
-            sys.path.remove(bot_dir_str)
-        # Clean up imported module
-        if module_name in sys.modules:
-            del sys.modules[module_name]
 
     return results
 
@@ -934,11 +880,17 @@ def validate_cli(args: list[str] | None = None) -> None:
             "  imports                Scan for blocked/restricted imports\n"
             "  bot_class              Class inheriting from ChipzenBot/Bot exists\n"
             "  decide_method          Bot class implements decide()\n"
-            "  requirements           Packages are in the platform allow-list\n"
+            "  requirements           Lists the packages your docker build installs\n"
             "  dockerfile             A Dockerfile whose ENTRYPOINT/CMD starts the\n"
             "                         entry point\n"
             "  entry_main             The entry point has the main() (or __main__\n"
             "                         block) the image runs\n"
+            "  image_files            The Dockerfile copies every local file the bot\n"
+            "                         imports\n"
+            "  image_packages         The Dockerfile installs every package the bot\n"
+            "                         imports\n"
+            "  image_data             The Dockerfile copies every file the bot opened\n"
+            "                         during the checks (shown only on a problem)\n"
             "  smoke_test             Bot can be instantiated and returns an Action\n"
             "  timeout                decide() completes within time limits\n"
             "  size                   Artifact size within upload limits\n"
@@ -968,8 +920,7 @@ def validate_cli(args: list[str] | None = None) -> None:
             "  bigbadbots_exit            No handler raises SystemExit or another\n"
             "                             BaseException\n"
             "  bigbadbots_crash_every_tick  act() does not crash on every tick\n"
-            "  bigbadbots_dockerfile      With a Dockerfile in the folder: the image\n"
-            "                             starts through the log-cap wrapper\n"
+            "  bigbadbots_dockerfile      The image starts through the log-cap wrapper\n"
             "\n"
             "A chess bot (a ChessBot or UciBridgeBot subclass, or --game chess)\n"
             "gets these in place of decide_method, smoke_test and timeout:\n"
@@ -979,6 +930,9 @@ def validate_cli(args: list[str] | None = None) -> None:
             "  chess_state_mutation       choose_move() does not change its state\n"
             "  chess_timing               Answers inside timeout_ms (warns past the\n"
             "                             free window)\n"
+            "  chess_engine               UciBridgeBot subclass: the engine starts and\n"
+            "                             plays (engine/engine in the bot folder, or\n"
+            "                             CHIPZEN_UCI_ENGINE)\n"
             "\n"
             "A Fog of War bot (a FogOfWarBot subclass, or --game fogofwar) gets\n"
             "the same checks, named fogofwar_move,\n"

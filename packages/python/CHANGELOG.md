@@ -23,6 +23,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hook gets has `connection_lost: True`. A `match_end` without results from the
   relay is no longer taken for a played match at these games.
 
+### Fixed
+
+- **`validate` no longer rejects packages.** It failed any `requirements.txt`
+  entry other than numpy, scipy, websockets and chipzen-bot, saying the platform
+  would refuse it. The platform runs the image you upload and installs nothing,
+  so any package will do. It also no longer warns about `import os`.
+- **`validate` catches four more images that build and then die at the start:**
+  - no `main()`, or no `Dockerfile`, in a chess, Fog of War or Big Bad Bots
+    folder (`dockerfile`, `entry_main`; poker had these already);
+  - a second Python file the `Dockerfile` does not copy, or copies but does not
+    compile (`image_files`);
+  - a package that is installed on your computer but not by the `Dockerfile`
+    (`image_packages`);
+  - a data file the bot opens that the `Dockerfile` does not copy
+    (`image_data`).
+- **`validate` runs a `UciBridgeBot`'s engine.** It takes `engine/engine` in the
+  bot folder for the image's `/bot/engine/engine`, and fails (`chess_engine`)
+  when no engine starts or it gives no usable move. It used to check the SDK's
+  fallback moves instead and pass.
+
 ### Changed
 
 - **A match refused with `EXTAPI_CLIENT_GAME_UNSUPPORTED` ends at once.** The
