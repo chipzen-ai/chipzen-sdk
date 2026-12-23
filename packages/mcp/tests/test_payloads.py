@@ -82,6 +82,8 @@ TOOL_OUTPUT: dict[str, set[str]] = {
         "error",
         "note",
         "action",  # the agent's own move
+        "sent",
+        "sent_move",  # the agent's own move, or the bridge's
         "request_id",
         "pending_request_id",
     },

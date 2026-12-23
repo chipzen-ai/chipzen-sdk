@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   legal move, with a warning in the log. The default is still poker only, and
   poker matches are played exactly as before. This needs a `chipzen-bot` newer
   than 0.8.1.
+- **At a chess match, `act` never plays a late move and says what was sent.**
+  It needs the turn's `request_id`. Its reply has `sent`: `your_move`, or
+  `fallback` with the random move (`sent_move`) that was played because the
+  answer came too late. A move `act` accepted is always the one that is sent.
 - **`challenge_house_bot` takes a `game_type`.** Without one it starts a poker
   match, as before. A refusal passes on the platform's sentence, and
   `retry_after_s` when it says how long to wait.
