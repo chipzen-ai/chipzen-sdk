@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It needs the turn's `request_id`. Its reply has `sent`: `your_move`, or
   `fallback` with the random move (`sent_move`) that was played because the
   answer came too late. A move `act` accepted is always the one that is sent.
+- **`challenge_house_bot` takes a `game_type`.** Without one it starts a poker
+  match, as before. A refusal passes on the platform's sentence, and
+  `retry_after_s` when it says how long to wait.
+- **One chess match at a time.** While one is being played, a second challenge
+  is refused (`error: "match_running"`), and a chess match that starts any other
+  way is not taken: the seat stays empty, with a warning in the log. Poker
+  matches are not limited by this.
 - **A list, per game, of what the tools may show of a chess match**
   (`payloads.py`). A turn shows `side`, `ply`, `fen`, `last_move`,
   `legal_moves` and `clock`; `get_match_state` adds `start_fen` and `moves`. A

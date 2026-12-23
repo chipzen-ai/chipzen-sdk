@@ -12,9 +12,10 @@ whole contract stays isolated in this module:
 * ``POST /api/external-api/challenges/house-bot`` with
   ``Authorization: Bearer cz_extbot_<token>``. The token IS the bot
   identity; the body's optional ``bot_id`` is a pure cross-check (sent only
-  when configured; a mismatch comes back as the opaque 401) and optional
+  when configured; a mismatch comes back as the opaque 401), optional
   ``opponent`` names a house bot by UUID or exact name (omitted -> the
-  server's default first opponent). The request model forbids extra fields.
+  server's default first opponent) and optional ``game_type`` the game
+  (omitted -> poker; see :data:`GAME_REFUSALS`). The request model forbids extra fields.
 * ``200``: ``{match_id, participant_id, status: "dispatching",
   gateway_ws_url: null, opponent, opponent_bot_id, rated: false,
   decision_timeout_ms: 30000}``. The ``200`` means "validated, committed and
@@ -88,6 +89,17 @@ CODE_CONCURRENT_CAP = "TOKEN_AT_CONCURRENT_MATCH_CAP"
 CODE_FREE_TIER = "FREE_TIER_LIMIT_EXCEEDED"
 CODE_DISPATCH_FAILED = "EXTAPI_DISPATCH_FAILED"
 CODE_QUOTA_EXCEEDED = "CHALLENGE_QUOTA_EXCEEDED"
+
+#: The refusals a challenge that names a game can get besides those above, and
+#: the tool's ``error`` for each. The server's message says it in one sentence.
+GAME_REFUSALS: dict[str, str] = {
+    "CONCURRENT_MATCH_CAP": "match_running",
+    "GAME_AT_CAPACITY": "game_at_capacity",
+    "EXTAPI_GAME_NOT_REMOTE": "game_not_open",
+    "INVALID_GAME_TYPE": "game_not_available",
+    "BOT_GAME_NOT_SUPPORTED": "bot_does_not_play_game",
+    "BOT_PAUSED": "bot_paused",
+}
 
 #: Whole seconds until a refused daily-quota request can next succeed, >= 1
 #: (chipzen-ai/Chipzen#6385). Lower-cased: :class:`HttpResult` headers always are.
@@ -206,7 +218,7 @@ def response_request_id(result: HttpResult) -> str | None:
 
 
 def _build_request(
-    config: McpConfig, bot_name: str | None
+    config: McpConfig, bot_name: str | None, game_type: str | None
 ) -> tuple[str, dict[str, str], dict[str, Any]]:
     """Assemble (url, headers, body) -- the request half of the contract."""
     from chipzen_mcp import __version__
@@ -222,6 +234,8 @@ def _build_request(
         body["bot_id"] = config.bot_id
     if bot_name:
         body["opponent"] = bot_name
+    if game_type:
+        body["game_type"] = game_type
     return url, headers, body
 
 
@@ -391,10 +405,33 @@ def _map_response(result: HttpResult, bot_name: str | None) -> dict[str, Any]:
     )
 
 
+def _map_game_response(result: HttpResult, bot_name: str | None, game_type: str) -> dict[str, Any]:
+    """:func:`_map_response` for a challenge that names a game."""
+    if result.status in (200, 201):
+        mapped = {**_map_response(result, bot_name), "game_type": game_type}
+        mapped["note"] += (
+            " This game has its own clock: each turn's remaining_ms is the time you "
+            "have for that move."
+        )
+        return mapped
+    message = _server_message(result.body)
+    error = GAME_REFUSALS.get(str(result.body.get("error_code")))
+    if error is None or not message:
+        mapped = _map_response(result, bot_name)
+    else:
+        mapped = _error(error, result, message)
+    seconds = result.body.get("retry_after_s")
+    if isinstance(seconds, int) and not isinstance(seconds, bool) and seconds > 0:
+        mapped["retry_after_s"] = seconds
+        mapped["note"] += f" You can try again in {seconds} seconds (retry_after_s), not earlier."
+    return mapped
+
+
 def request_house_bot_challenge(
     config: McpConfig,
     bot_name: str | None = None,
     *,
+    game_type: str | None = None,
     post: HttpPost | None = None,
 ) -> dict[str, Any]:
     """Ask the platform to start an unrated house-bot challenge.
@@ -403,6 +440,7 @@ def request_house_bot_challenge(
         config: Resolved server configuration (token, bot id, env).
         bot_name: Optional named house bot to face; ``None`` lets the server
             pick its default first opponent.
+        game_type: The game to play; ``None`` is poker, and is not sent.
         post: Transport override for tests; ``None`` uses stdlib urllib.
 
     Returns:
@@ -415,7 +453,7 @@ def request_house_bot_challenge(
         (chipzen-ai/Chipzen#3901).
     """
     transport = post if post is not None else _urllib_post
-    url, headers, body = _build_request(config, bot_name)
+    url, headers, body = _build_request(config, bot_name, game_type)
     try:
         result = transport(url, headers, body)
     except (OSError, urllib.error.URLError) as exc:
@@ -426,4 +464,6 @@ def request_house_bot_challenge(
             "detail": reason,
             "note": f"Could not reach {url}: {reason}",
         }
+    if game_type:
+        return _map_game_response(result, bot_name, game_type)
     return _map_response(result, bot_name)
