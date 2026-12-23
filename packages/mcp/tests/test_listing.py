@@ -11,6 +11,10 @@ import json
 import re
 from pathlib import Path
 
+from chipzen_mcp.bridge import TurnRegistry
+from chipzen_mcp.config import McpConfig
+from chipzen_mcp.server import build_server
+
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = PACKAGE_DIR.parents[1]
 
@@ -62,3 +66,44 @@ def test_glama_json_names_the_maintainers() -> None:
     glama = json.loads((REPO_ROOT / "glama.json").read_text(encoding="utf-8"))
     assert glama["$schema"] == "https://glama.ai/mcp/schemas/server.json"
     assert glama["maintainers"] == ["Dave-London"]
+
+
+def _prose(name: str) -> str:
+    """A document without its line breaks and emphasis."""
+    text = (PACKAGE_DIR / name).read_text(encoding="utf-8")
+    return " ".join(text.replace("**", "").split())
+
+
+def _server(*games: str) -> str:
+    config = McpConfig(token="cz_extbot_x", bot_id="b1", supported_games=games)
+    return build_server(TurnRegistry(), None, config).instructions or ""
+
+
+#: What the owner of an agent has to know before a chess game.
+CHESS_CLOCK = "The clock is about 1 second a move, plus 60 seconds in reserve for the whole game."
+
+
+def test_the_chess_clock_is_one_sentence_wherever_chess_is_explained() -> None:
+    for text in (_prose("README.md"), _prose("QUICKSTART.md"), _server("poker", "chess")):
+        assert CHESS_CLOCK in " ".join(text.split())
+        for told in ("fallback_moves", "no resign", "about 2 seconds", "play_move"):
+            assert told in text
+
+
+def test_a_poker_agents_instructions_do_not_mention_chess() -> None:
+    assert "chess" not in _server("poker").lower()
+    assert _server("poker", "chess").startswith(_server("poker"))
+
+
+async def test_the_readme_lists_every_tool() -> None:
+    names = {tool.name for tool in await build_server(TurnRegistry()).list_tools()}
+    readme = (PACKAGE_DIR / "README.md").read_text(encoding="utf-8")
+    assert set(re.findall(r"^\| `(\w+)` \| (?:read|write) \|", readme, flags=re.MULTILINE)) == names
+    assert len(names) == 16 and _prose("README.md").count("sixteen") == 2
+
+
+def test_the_readme_names_the_sdk_version_that_is_installed() -> None:
+    pyproject = (PACKAGE_DIR / "pyproject.toml").read_text(encoding="utf-8")
+    floor = re.search(r'^    "chipzen-bot>=([\d.]+)"', pyproject, flags=re.MULTILINE)
+    assert floor
+    assert f"(https://pypi.org/project/chipzen-bot/) >= {floor.group(1)}." in _prose("README.md")

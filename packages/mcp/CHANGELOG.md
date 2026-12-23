@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have made (`ply // 2`), and never less than 0. Then the fallback is played, so
   one slow answer can't spend the whole bank. The bridge always stops waiting
   500 ms before the request's time ends, so that the fallback arrives in time.
+- **`get_last_result` counts the moves you did not choose.** For a chess match
+  it has `moves` and `fallback_moves`: the turns that were answered, and how many
+  of them with a random legal move.
+- **Chess in the server instructions, the README and the quickstart**: how to
+  turn it on, the clock, and what an AI agent can expect on it. The instructions
+  change only when `CHIPZEN_SUPPORTED_GAMES` names chess.
 
 ### Changed
 

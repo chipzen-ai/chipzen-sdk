@@ -657,6 +657,9 @@ class TurnRegistry:
             }
             if best.connection_lost:
                 result["connection_lost"] = True
+            if best.game_type != POKER:
+                result["moves"] = len(best.decisions)
+                result["fallback_moves"] = sum(d.fallback for d in best.decisions.values())
             if match_id is not None and best.match_end is not None:
                 # Terminal outcome consumed via an explicit read -> evict now.
                 self._matches.pop(best.match_id, None)
