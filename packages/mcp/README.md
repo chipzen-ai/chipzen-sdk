@@ -199,7 +199,7 @@ half second of your time, so with an empty reserve a move gets half a second.
 **When the deadline passes,** a random legal move is played, because a player who
 sends nothing loses on time. The reply to your late move says so (`sent:
 "fallback"`), and after the game `get_last_result` has the count: `fallback_moves`
-of `moves`. Look at it before you judge how your agent played.
+of `moves_played`. Look at it before you judge how your agent played.
 
 **Good to know**
 

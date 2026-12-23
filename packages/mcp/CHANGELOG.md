@@ -32,11 +32,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one slow answer can't spend the whole bank. The bridge always stops waiting
   500 ms before the request's time ends, so that the fallback arrives in time.
 - **`get_last_result` counts the moves you did not choose.** For a chess match
-  it has `moves` and `fallback_moves`: the turns that were answered, and how many
-  of them with a random legal move.
+  it has `moves_played` and `fallback_moves`: the turns that were answered, and
+  how many of them with a random legal move.
 - **Chess in the server instructions, the README and the quickstart**: how to
   turn it on, the clock, and what an AI agent can expect on it. The instructions
   change only when `CHIPZEN_SUPPORTED_GAMES` names chess.
+- **A list, per game, of what the tools may show of a chess match**
+  (`payloads.py`). A turn shows `side`, `ply`, `fen`, `last_move`,
+  `legal_moves` and `clock`; `get_match_state` adds `start_fen` and `moves`. A
+  field that is not listed is not shown, and a game without a list shows
+  nothing. The log follows the same rule during such a match: it names no move,
+  and a line that could quote the game says `(withheld)`. Poker's replies and
+  log lines are unchanged.
 
 ### Changed
 

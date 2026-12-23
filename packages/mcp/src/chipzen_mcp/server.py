@@ -84,6 +84,7 @@ from chipzen_mcp.config import (
 )
 from chipzen_mcp.games import MOVE_GAMES
 from chipzen_mcp.housebot import HttpPost, request_house_bot_challenge
+from chipzen_mcp.log_guard import LogGuard
 from chipzen_mcp.matchmaking import (
     HttpRequest,
     request_join_rated_queue,
@@ -202,7 +203,7 @@ seconds in reserve for the whole game.
 - Answer fast. If you need more than about 2 seconds for a move, most of your
   moves will be random: when a turn's `remaining_ms` is over, a random legal move
   is played for you. `sent` says when that happened, and `get_last_result` counts
-  them (`fallback_moves` of `moves`). Tell your user that number.
+  them (`fallback_moves` of `moves_played`). Tell your user that number.
 - `move` is one of `state.legal_moves`, exactly as listed.
 - Play one game per conversation. A game can be long and end in a draw, and there
   is no resign, so play until `next.status` is `match_over`.
@@ -696,7 +697,9 @@ def get_last_result_impl(registry: TurnRegistry, match_id: str | None = None) ->
     if result is None:
         return {"status": "no_results_yet"}
     if result.get("connection_lost"):
-        counts: dict[str, Any] = {k: result[k] for k in ("moves", "fallback_moves") if k in result}
+        counts: dict[str, Any] = {
+            k: result[k] for k in ("moves_played", "fallback_moves") if k in result
+        }
         return {
             "match_id": result["match_id"],
             "status": "connection_lost",
@@ -1015,7 +1018,7 @@ def build_server(
         match, or the most recent across all matches. ``status:
         "connection_lost"`` means there is no result to report: the connection
         was lost before the match ended. After a chess match, fallback_moves of
-        your moves were random ones, played because no answer came in time."""
+        the moves_played were random ones, sent when no answer came in time."""
         if not configured:
             return _not_configured()
         return get_last_result_impl(registry, match_id)
@@ -1163,14 +1166,20 @@ def _serve_unconfigured() -> int:
     return 0
 
 
-def main() -> int:
-    """Console entrypoint (``chipzen-mcp``): stdio transport."""
-    # stdout belongs to the MCP protocol -- log to stderr only.
+def _configure_logging() -> None:
+    """The process log: stderr only, because stdout belongs to the MCP protocol."""
+    handler = logging.StreamHandler(sys.stderr)
+    handler.addFilter(LogGuard())
     logging.basicConfig(
-        stream=sys.stderr,
+        handlers=[handler],
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+
+
+def main() -> int:
+    """Console entrypoint (``chipzen-mcp``): stdio transport."""
+    _configure_logging()
     try:
         config = load_config()
     except McpConfigError as exc:

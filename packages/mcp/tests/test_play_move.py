@@ -118,7 +118,7 @@ async def test_a_seat_that_is_not_given_back_ends_the_wait() -> None:
         first = await _first_turn(agent)
         [reply] = await agent.peek("play_move", **_ids(first), move=CHESS_MOVES[0])
         [result] = await agent.peek("get_last_result", match_id="m1")
-    assert (result["moves"], result["fallback_moves"]) == (1, 0)
+    assert (result["moves_played"], result["fallback_moves"]) == (1, 0)
     assert reply["accepted"] is True
     assert reply["next"]["status"] == "match_over"
     assert result["status"] == "connection_lost"
@@ -206,7 +206,7 @@ async def test_the_fallback_count_is_the_harness_own_count(delay_s: float) -> No
         [result] = await agent.peek("get_last_result", match_id="m1")
     answered = {a["request_id"]: a["params"]["move"] for a in match.answers}
     assert all(answered[request_id] == move for request_id, move in chosen.items())
-    assert result["moves"] == len(answered) == len(CHESS_MOVES[0::2])
+    assert result["moves_played"] == len(answered) == len(CHESS_MOVES[0::2])
     assert result["fallback_moves"] == len(answered) - len(chosen)
     assert result["fallback_moves"] >= (3 if delay_s == 0 else 17)
 
@@ -221,4 +221,4 @@ async def test_a_fallback_the_sdk_asked_for_is_counted_once() -> None:
             [reply] = await agent.peek("play_move", **_ids(turn), move=move)
             turn = reply["next"]
         [result] = await agent.peek("get_last_result", match_id="m1")
-    assert (result["moves"], result["fallback_moves"]) == (len(CHESS_MOVES[0::2]), 2)
+    assert (result["moves_played"], result["fallback_moves"]) == (len(CHESS_MOVES[0::2]), 2)
