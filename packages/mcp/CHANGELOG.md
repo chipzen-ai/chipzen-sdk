@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It needs the turn's `request_id`. Its reply has `sent`: `your_move`, or
   `fallback` with the random move (`sent_move`) that was played because the
   answer came too late. A move `act` accepted is always the one that is sent.
+- **A list, per game, of what the tools may show of a chess match**
+  (`payloads.py`). A turn shows `side`, `ply`, `fen`, `last_move`,
+  `legal_moves` and `clock`; `get_match_state` adds `start_fen` and `moves`. A
+  field that is not listed is not shown, and a game without a list shows
+  nothing. The log follows the same rule during such a match: it names no move,
+  and a line that could quote the game says `(withheld)`. Poker's replies and
+  log lines are unchanged.
 
 ### Changed
 

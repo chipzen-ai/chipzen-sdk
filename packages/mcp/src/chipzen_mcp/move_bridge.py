@@ -7,7 +7,8 @@ differs from the poker bridge in three ways:
   plus the bank left), because ``match_start`` only announces the window;
 * the fallback is a random legal move, because a player who sends nothing loses
   on time;
-* the state it publishes is the game's own, and the answer is one of
+* the state it publishes is the game's own, cut to what
+  :mod:`chipzen_mcp.payloads` lists, and the answer is one of
   ``state["legal_moves"]``.
 """
 
@@ -16,13 +17,14 @@ from __future__ import annotations
 import logging
 import random
 import time
-from typing import Any
+from typing import Any, ClassVar
 
 from chipzen import Action
 from chipzen.chess_bot import MoveListBot
 
 from chipzen_mcp.bridge import TurnRegistry, TurnSnapshot
 from chipzen_mcp.games import MOVE_GAMES
+from chipzen_mcp.payloads import fields_of, show
 
 logger = logging.getLogger("chipzen_mcp.move_bridge")
 
@@ -38,6 +40,11 @@ class MoveBridgeBot(MoveListBot):
     One per match. :func:`make_move_bridge` combines it with the SDK's bot class
     of the match's game, which supplies ``game_type`` and the state model.
     """
+
+    #: The match's game, as in ``MOVE_GAMES``. It picks what the tools may show
+    #: (:mod:`chipzen_mcp.payloads`); ``game_type`` is the SDK bot class's, which
+    #: two games can share.
+    match_game_type: ClassVar[str] = ""
 
     #: The SDK's own deadline, behind the bridge's. It only matters when the
     #: bridge's fallback is late itself.
@@ -73,30 +80,30 @@ class MoveBridgeBot(MoveListBot):
     def _learn_match(self, message: dict) -> None:
         self._match_id = str(message.get("match_id") or self._match_id)
         if self._match_id:
-            self._registry.match_started(self._match_id, game_type=self.game_type)
+            self._registry.match_started(self._match_id, game_type=self.match_game_type)
 
     def on_round_result(self, message: dict) -> None:
-        self._registry.record_round_result(self._match_id, dict(message.get("result") or {}))
+        shown = show(message.get("result"), fields_of(self.match_game_type).round_result)
+        self._registry.record_round_result(self._match_id, shown)
 
     def on_match_end(self, results: dict) -> None:
         # A move still being waited for has no use any more. Without this its
         # thread would sit out the rest of the clock, a minute or more.
         self._registry.cancel_turn(self._match_id)
-        self._registry.record_match_end(self._match_id, results)
+        shown = show(results, fields_of(self.match_game_type).match_end)
+        if results.get("connection_lost") is True:
+            shown["connection_lost"] = True  # the SDK's own mark, not the platform's
+        self._registry.record_match_end(self._match_id, shown)
 
     # -- the decision itself ------------------------------------------------
-
-    def turn_payload(self, state: Any) -> dict[str, Any]:
-        """The ``state`` the tools show for this turn: the request's, as sent."""
-        payload: dict[str, Any] = state.to_state()
-        return payload
 
     def choose_move(self, state: Any) -> str | Action:
         """Publish the turn, then block until ``act`` answers or time runs out."""
         budget_s = max(0, state.timeout_ms - self._safety_margin_ms) / 1000.0
         self._registry.match_started(
-            self._match_id, game_type=self.game_type, turn_timeout_ms=state.timeout_ms
+            self._match_id, game_type=self.match_game_type, turn_timeout_ms=state.timeout_ms
         )
+        fields, sent = fields_of(self.match_game_type), state.to_state()
         now = time.time()
         pending = self._registry.publish_turn(
             TurnSnapshot(
@@ -104,7 +111,8 @@ class MoveBridgeBot(MoveListBot):
                 request_id=state.request_id,
                 published_at=now,
                 deadline_at=now + budget_s,
-                state=self.turn_payload(state),
+                state=fields.turn_state(sent),
+                detail=fields.match_state_extra(sent),
             )
         )
         if not pending.event.wait(timeout=budget_s):
@@ -129,7 +137,7 @@ class MoveBridgeBot(MoveListBot):
         self._registry.answer_sent(self._match_id)
 
     def _play_fallback(self, state: Any, why: str, *, sdk_asks: bool = False) -> str:
-        """Every move played for the agent is picked, and logged, here.
+        """Every move played for the agent is picked here. The log never names it.
 
         Unless the turn is decided already: the registry's lock settles whether
         ``act`` or the fallback answers it, and that move is the one returned.
@@ -144,11 +152,10 @@ class MoveBridgeBot(MoveListBot):
         )
         if is_new:
             logger.warning(
-                "match %s: %s for turn %s; falling back to a random legal move, %s",
+                "match %s: %s for turn %s; falling back to a random legal move",
                 self._match_id,
                 why,
                 state.request_id,
-                move,
             )
         return move
 
@@ -156,6 +163,8 @@ class MoveBridgeBot(MoveListBot):
 def make_move_bridge(game_type: str, registry: TurnRegistry, *, match_id: str = "") -> MoveListBot:
     """A :class:`MoveBridgeBot` for one match of ``game_type`` (see ``MOVE_GAMES``)."""
     game_bot = MOVE_GAMES[game_type]
-    bridge = type(f"{game_bot.__name__}Bridge", (MoveBridgeBot, game_bot), {})
+    bridge = type(
+        f"{game_bot.__name__}Bridge", (MoveBridgeBot, game_bot), {"match_game_type": game_type}
+    )
     bot: MoveListBot = bridge(registry, match_id=match_id)
     return bot
