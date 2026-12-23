@@ -407,6 +407,10 @@ bot_id = "<bot-uuid>"
 chipzen run-external my_bot.py   # targets prod (chipzen.ai) by default
 ```
 
+The CLI also reads `CHIPZEN_BOT_ID` and `CHIPZEN_EXTBOT_TOKEN`, the names the
+MCP server and the reference client use. A flag wins over `chipzen.toml`, and
+`chipzen.toml` wins over the variables.
+
 Knobs: `connect_to_chipzen(bot_id, env)` (env → lobby URL), `RetryPolicy`
 (reconnect/backoff pacing), `safe_mode=False` (crash on a `decide()` bug instead
 of folding — for dev/eval), and `max_matches` (stop after N). The full wire

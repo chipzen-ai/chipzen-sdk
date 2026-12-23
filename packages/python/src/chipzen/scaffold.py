@@ -218,6 +218,18 @@ def init_cli(args: list[str] | None = None) -> None:
     hint = TEMPLATES[parsed.template].edit_hint
     print(f"  # Edit {hint} in bot.py. Keep main() at the bottom: the image calls it.")
     print("  chipzen-sdk validate .")
+    print()
+    print("Then upload it, and the platform runs it:")
     print("  docker build --platform linux/amd64 -t my-bot:v1 .")
     print("  docker save my-bot:v1 | gzip > my-bot.tar.gz")
     print("  # Upload my-bot.tar.gz through the Chipzen web UI. See README.md.")
+    print()
+    print("Or run it on this computer as a remote bot, without Docker:")
+    print("  # Create a remote bot and its token in the Chipzen web UI, and put both in a")
+    print("  # chipzen.toml file here:")
+    print("  #   [external_api]")
+    print('  #   bot_id = "<bot-uuid>"')
+    print('  #   token = "cz_extbot_..."')
+    if parsed.template == "chess-uci":
+        print("  # Set CHIPZEN_UCI_ENGINE to the path of your engine on this computer.")
+    print("  chipzen-sdk run-external bot.py")

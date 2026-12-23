@@ -144,6 +144,14 @@ class TestInitCli:
         assert (tmp_path / "cli_bot" / "Dockerfile").is_file()
         assert "chipzen-sdk validate ." in out
         assert "docker build --platform linux/amd64 -t my-bot:v1 ." in out
+        # The remote route, with where the token goes.
+        assert "chipzen-sdk run-external bot.py" in out
+        assert "chipzen.toml" in out and "[external_api]" in out
+        assert "CHIPZEN_UCI_ENGINE" not in out
+
+    def test_the_uci_starter_says_where_a_remote_bot_finds_its_engine(self, tmp_path, capsys):
+        init_cli(["uci_bot", "--dir", str(tmp_path), "--template", "chess-uci"])
+        assert "CHIPZEN_UCI_ENGINE" in capsys.readouterr().out
 
     def test_existing_directory_exits_1(self, tmp_path, capsys):
         (tmp_path / "taken").mkdir()

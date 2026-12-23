@@ -3,7 +3,10 @@
 use crate::scaffold::{scaffold_bot, ScaffoldOptions};
 use crate::validate::{validate_bot, Severity, ValidateOptions, DEFAULT_MAX_UPLOAD_BYTES};
 use anyhow::{bail, Context, Result};
-use chipzen_bot::{connect_to_chipzen, load_chipzen_config, resolve_token, ChipzenConfig, EnvName};
+use chipzen_bot::{
+    _flag_file_or_env, connect_to_chipzen, load_chipzen_config, ChipzenConfig, EnvName,
+    BOT_ID_ENV_VAR, TOKEN_ENV_VAR,
+};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -114,14 +117,17 @@ fn run_external(
         (url, None)
     } else {
         // Branch 2: env-derived url. Need a bot_id.
-        let bot_id = explicit_bot_id
-            .map(str::to_string)
-            .or_else(|| config.as_ref().and_then(|c| c.bot_id.clone()));
+        let bot_id = _flag_file_or_env(
+            explicit_bot_id.map(str::to_string),
+            config.as_ref().and_then(|c| c.bot_id.as_ref()),
+            std::env::var(BOT_ID_ENV_VAR).ok(),
+        );
         let Some(bot_id) = bot_id.filter(|s| !s.is_empty()) else {
             bail!(
                 "No lobby URL is configured. Either:\n  \
                  - Pass --bot-id <id>, or\n  \
                  - Set [external_api].bot_id in chipzen.toml, or\n  \
+                 - Set the CHIPZEN_BOT_ID environment variable, or\n  \
                  - Set [external_api].url in chipzen.toml for a verbatim URL."
             );
         };
@@ -133,7 +139,11 @@ fn run_external(
         (conn.url, conn.env.map(|e| e.as_str().to_string()))
     };
 
-    let token = resolve_token(explicit_token, config.as_ref());
+    let token = _flag_file_or_env(
+        explicit_token.map(str::to_string),
+        config.as_ref().and_then(|c| c.token.as_ref()),
+        std::env::var(TOKEN_ENV_VAR).ok(),
+    );
 
     println!("Chipzen external-API connection");
     println!("{}", "=".repeat(50));
@@ -146,7 +156,7 @@ fn run_external(
         if token.is_some() {
             "present (cz_extbot_…)"
         } else {
-            "MISSING — pass --token or set [external_api].token in chipzen.toml"
+            "MISSING — pass --token, set [external_api].token in chipzen.toml, or set CHIPZEN_EXTBOT_TOKEN"
         }
     );
     if let Some(cfg) = config.as_ref().and_then(|c| c.path.as_ref()) {
@@ -176,6 +186,19 @@ fn run_init(name: &str, parent_dir: Option<PathBuf>) -> Result<()> {
     println!("  cargo build");
     println!("  # Edit src/main.rs to implement your strategy");
     println!("  chipzen-sdk validate .");
+    println!();
+    println!("Then upload it, and the platform runs it:");
+    println!("  docker build --platform linux/amd64 -t {name}:v1 .");
+    println!("  docker save {name}:v1 | gzip > {name}.tar.gz");
+    println!("  # Upload {name}.tar.gz through the Chipzen web UI. See README.md.");
+    println!();
+    println!("Or run it on this computer as a remote bot, without Docker:");
+    println!("  # Create a remote bot and its token in the Chipzen web UI, and put both in a");
+    println!("  # chipzen.toml file here:");
+    println!("  #   [external_api]");
+    println!("  #   bot_id = \"<bot-uuid>\"");
+    println!("  #   token = \"cz_extbot_...\"");
+    println!("  cargo run --release -- run-external");
     Ok(())
 }
 

@@ -26,12 +26,15 @@ beforeEach(() => {
   tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "chipzen-runext-"));
   savedEnv = process.env.CHIPZEN_ENV;
   delete process.env.CHIPZEN_ENV;
+  vi.stubEnv("CHIPZEN_BOT_ID", "");
+  vi.stubEnv("CHIPZEN_EXTBOT_TOKEN", "");
 });
 afterEach(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
   if (savedEnv === undefined) delete process.env.CHIPZEN_ENV;
   else process.env.CHIPZEN_ENV = savedEnv;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 function writeFile(name: string, body: string): string {
@@ -234,6 +237,24 @@ describe("resolveConnection", () => {
     expect(() => resolveConnection({ config: null, env: "prod", token: null, botId: null })).toThrow(
       /No lobby URL is configured/,
     );
+  });
+
+  it("reads CHIPZEN_BOT_ID and CHIPZEN_EXTBOT_TOKEN; the file, then flags, win", () => {
+    vi.stubEnv("CHIPZEN_BOT_ID", "env-bot");
+    vi.stubEnv("CHIPZEN_EXTBOT_TOKEN", "cz_extbot_env");
+    const resolve = (config: ChipzenConfig | null, token: string | null, botId: string | null) => {
+      const r = resolveConnection({ config, env: "prod", token, botId });
+      return [r.url.split("/").pop(), r.token];
+    };
+    expect(resolve(null, null, null)).toEqual(["env-bot", "cz_extbot_env"]);
+    const file = cfg({ token: "cz_extbot_file", botId: "file-bot" });
+    expect(resolve(file, null, null)).toEqual(["file-bot", "cz_extbot_file"]);
+    expect(resolve(file, "cz_extbot_flag", "flag-bot")).toEqual(["flag-bot", "cz_extbot_flag"]);
+    expect(resolve(cfg({ botId: "file-bot" }), null, null)).toEqual(["file-bot", "cz_extbot_env"]);
+    expect(resolve(cfg({ url: "wss://x.example/b/url-bot" }), null, null)).toEqual([
+      "url-bot",
+      "cz_extbot_env",
+    ]);
   });
 
   it("no config + explicit bot-id works", () => {

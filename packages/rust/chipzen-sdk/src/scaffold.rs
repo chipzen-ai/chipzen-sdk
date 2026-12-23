@@ -186,7 +186,8 @@ async fn run_external_mode(flags: &[String]) -> Result<(), chipzen_bot::Error> {
 }
 "#;
 
-const GITIGNORE_TEMPLATE: &str = "target/\nCargo.lock\n.env\n.env.*\n.DS_Store\n";
+const GITIGNORE_TEMPLATE: &str =
+    "target/\nCargo.lock\n.env\n.env.*\n.DS_Store\n# Never commit your external-API token.\nchipzen.toml\n";
 
 const DOCKERIGNORE_TEMPLATE: &str =
     "target/\n.git/\n.gitignore\n.env\n.env.*\n*.md\nREADME*\nLICENSE*\n.DS_Store\n";

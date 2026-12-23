@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`run-external` reads `CHIPZEN_BOT_ID` and `CHIPZEN_EXTBOT_TOKEN`**, the names
+  the MCP server and the reference client use. Flags and `chipzen.toml` win.
+- `init` also prints how to run the bot remotely, without Docker, and the new
+  project's `.gitignore` lists `chipzen.toml`, which holds the token.
+
 ### Fixed
 
 - **`validate` shows a poker bot the flop, turn and river.** `smoke_test` called

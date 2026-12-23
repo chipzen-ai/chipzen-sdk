@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   STARTER_FILES,
@@ -12,6 +12,7 @@ import {
   starterDir,
   withProjectName,
 } from "../src/scaffold.js";
+import { main } from "../src/cli.js";
 import { validateBot } from "../src/validate.js";
 
 const PKG = path.resolve(__dirname, "..");
@@ -155,5 +156,26 @@ describe("scaffoldBot", () => {
       '{\n  "name": "my-bot",\n  "version": "0.2.0"\n}\n',
     );
     expect(() => withProjectName("{}", "x")).toThrow(/no "name"/);
+  });
+});
+
+describe("chipzen-sdk init", () => {
+  it("prints both ways to play", async () => {
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: string) => {
+      lines.push(line);
+    });
+    const parent = mkdtempSync(path.join(tmpdir(), "chipzen-init-"));
+    try {
+      await main(["init", "next_steps_bot", "--dir", parent]);
+    } finally {
+      log.mockRestore();
+      rmSync(parent, { recursive: true, force: true });
+    }
+    const out = lines.join("\n");
+    expect(out).toContain("docker build --platform linux/amd64 -t my-bot:v1 .");
+    expect(out).toContain("npx chipzen-sdk run-external bot.js");
+    expect(out).toContain("chipzen.toml");
+    expect(out).toContain("[external_api]");
   });
 });

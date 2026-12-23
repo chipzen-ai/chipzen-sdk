@@ -68,6 +68,9 @@ from chipzen.config import ChipzenConfig, load_chipzen_config, resolve_token
 from chipzen.connect import EnvName, connect_to_chipzen
 from chipzen.retry import DEFAULT_RETRY_POLICY, RetryPolicy
 
+#: Why a lobby attempt failed when the server closed it before its ``hello``.
+LOBBY_REFUSED = "the server closed it before its hello: invalid or revoked token?"
+
 logger = logging.getLogger("chipzen.external")
 
 #: Sentinel subprotocol that marks the ``cz_extbot_`` token in the
@@ -998,7 +1001,7 @@ async def run_external_bot(
             # on it (``T_LOBBY_CONNECT_FAILED``), and this is a failed connect.
             logger.warning(
                 "lobby: connect failed (%s); retrying in %.1fs (attempt %d/%d)",
-                "the server closed it before its hello: invalid or revoked token?",
+                LOBBY_REFUSED,
                 delay,
                 consecutive_failures,
                 policy.max_reconnect_attempts,
