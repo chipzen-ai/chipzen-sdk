@@ -44,6 +44,7 @@ export {
   ruleSetFromGameConfig,
   ruleSetToWire,
   toWireState,
+  verifySeed,
   withRules,
   type ArenaRules,
   type AuctionState,

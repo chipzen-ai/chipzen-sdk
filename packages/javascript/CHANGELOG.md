@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the MCP server and the reference client use. Flags and `chipzen.toml` win.
 - `init` also prints how to run the bot remotely, without Docker, and the new
   project's `.gitignore` lists `chipzen.toml`, which holds the token.
+- **Big Bad Bots: check that a match was played from the seed the server
+  committed to** (#191). The game config has `engineVersion` and
+  `seedCommitment` (`null` from a server that does not send them), and
+  `verifySeed(commitment, seed, nonce)` checks the seed and nonce revealed after
+  the match. Pass a large seed as a string or a `bigint`: `JSON.parse` changes
+  its last digits.
 
 ### Fixed
 
