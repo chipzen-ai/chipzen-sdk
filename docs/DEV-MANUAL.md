@@ -365,7 +365,7 @@ The CLI is installed under two interchangeable names (`chipzen-sdk` and
 | Command | Purpose |
 |---|---|
 | `chipzen-sdk init <name>` | Scaffold a new bot project from a starter template. |
-| `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs: size, entry point, imports, decide() timeout sniff (for a Big Bad Bots bot, the four calls against conformance fixtures, §10.8). The supported go/no-go before docker packaging. |
+| `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs: size, entry point, imports, decide() timeout sniff (for a Big Bad Bots bot, the four calls against conformance fixtures, §10.8). At the end it offers to build and test the finished package too (§4.3). |
 | `chipzen run-external <bot.py>` | Run a bot on the external-API remote-play path (lobby → matched → play). See §2.7. |
 
 Each command is documented in `chipzen-sdk <command> --help`.
@@ -778,6 +778,55 @@ not mean "your bot is good".
 
 This is the supported test surface. Run it as the final step before
 `docker build`.
+
+### 4.3 The package check
+
+The checks above read your folder. The last step of `validate` tests the
+finished package, the Docker image you upload. (Python SDK; the JavaScript and
+Rust command lines do not have this step yet.) When the other checks pass, it asks:
+
+```
+Also test the finished package? It builds your Docker image and starts your bot, about 1 minute the first time, less after that. [Y/n]
+```
+
+Yes is the default. It needs Docker, running.
+
+**What it does.** It builds the image, starts it the way upload review does, and
+plays one recorded hand to it. The bot starts with its own `ENTRYPOINT`, the same
+environment variables, a read-only root with a writable `/tmp`, the memory and
+processor of a seat in its game (§7.2), and no network except the local message
+server. The check fails, with the reason and the bot's last output, when:
+
+- the image does not build, or runs as root;
+- the bot stops, for example on a file or a package that is not in the image;
+- it does not connect within 60 seconds;
+- an answer comes later than the recorded message allows (5 seconds in poker);
+- an answer is not one of the actions, moves or amounts that message offered.
+
+It works for poker, chess, Fog of War and Big Bad Bots. In Big Bad Bots a
+fitting is only checked for its shape; the folder checks look at which part goes
+in which slot.
+
+**What it does not do.** It plays back recorded messages, the same ones whatever
+your bot answers. There are no rules, no opponent and no score, so it says nothing
+about how well your bot plays. A bot that crashes inside `decide()` is caught by
+the SDK, which sends a safe answer, so the check may still pass; the folder checks
+report such a crash.
+
+**When it is skipped.** A skip is not a failure: the exit code stays 0, and the
+last line says that the package was not checked, and why.
+
+| Situation | What happens |
+|---|---|
+| Someone at a terminal | It asks |
+| No terminal, or `CI` is set | Skipped |
+| No Docker, or Docker is not running | Skipped |
+| `--package-check` | It runs without asking (it still needs Docker) |
+| `--no-package-check` | Skipped without asking |
+| Another check failed, or the path is a `.zip` | Skipped |
+
+"Ready to upload" appears only after the package check passed. A package that
+fails gives exit code 1.
 
 ---
 

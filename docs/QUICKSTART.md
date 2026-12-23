@@ -154,8 +154,10 @@ upload anything:
 chipzen-sdk validate .
 ```
 
-Expected: `All checks passed (1 warning)`, exit 0. The warning about `os` is
-expected: `main()` reads `CHIPZEN_WS_URL` through it. The validator covers size budget,
+When its checks pass, it asks whether to test the finished package too: it builds
+your image, starts it the way the platform does and plays one recorded hand to it.
+Say yes (it needs Docker). Expected: `All checks passed, on your folder and on the
+finished package. Your bot is ready to upload.`, exit 0. The validator covers size budget,
 imports, sandbox-blocked modules, and a `decide()` timeout sniff. See
 [`DEV-MANUAL.md` §4](DEV-MANUAL.md#4-testing-your-bot) for the full
 list of checks.

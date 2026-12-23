@@ -57,7 +57,10 @@ imports against the platform's sandbox-blocked module list, presence
 of a `Bot` subclass with a `decide()` method, a Dockerfile whose
 ENTRYPOINT starts the bot, the `main()` that ENTRYPOINT calls, a
 `decide()` timeout sniff, and a smoke instantiation. Exits non-zero on
-any failure.
+any failure. At the end it offers to
+test the finished package: it builds the image, starts it the way the platform
+does and plays one recorded hand to it. Say yes, or pass `--package-check`; it
+needs Docker.
 
 This is the **supported go/no-go** before you build a container image.
 A clean validate means "the upload pipeline will accept this on

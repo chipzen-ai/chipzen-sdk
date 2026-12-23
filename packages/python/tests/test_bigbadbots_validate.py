@@ -472,8 +472,8 @@ def test_starter_passes_validate(name):
 
 
 def test_starter_passes_the_cli(capsys):
-    validate_cli([str(STARTERS_DIR / "rusher"), "--no-color"])
-    assert "All checks passed" in capsys.readouterr().out
+    validate_cli([str(STARTERS_DIR / "rusher"), "--no-color", "--no-package-check"])
+    assert "The checks on your folder passed" in capsys.readouterr().out
 
 
 def test_check_connectivity_is_skipped_for_big_bad_bots():

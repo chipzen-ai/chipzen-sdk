@@ -263,7 +263,8 @@ and en passant on offer. It judges each answer as the platform does (section
 4), and reports a crash, a change to the state it was handed, and an answer
 slower than the free window (warning) or than `timeout_ms` (failure). The
 fixtures are data only: they cannot tell you the legal moves of any other
-position.
+position. At the end it offers to test the finished package too
+([`DEV-MANUAL.md` section 4.3](DEV-MANUAL.md#43-the-package-check)).
 
 For a `UciBridgeBot`, `validate` runs your engine: `engine/engine` in the bot
 folder (the image's `/bot/engine/engine`), or the one `CHIPZEN_UCI_ENGINE`
