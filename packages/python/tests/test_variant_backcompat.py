@@ -464,6 +464,13 @@ class TestVariantActionFactories:
             "params": {"discard": [0, 3]},
         }
 
+    def test_draw_accepts_the_cards_the_state_holds(self):
+        """``state.hole_cards`` holds Card objects, which JSON cannot carry."""
+        state = GameState.from_turn_request(_draw27_turn_request())
+        wire = Action.discard(state.hole_cards[:2]).to_wire()
+        assert wire["params"] == {"discard": [str(c) for c in state.hole_cards[:2]]}
+        assert json.loads(json.dumps(wire)) == wire
+
     @pytest.mark.parametrize("factory", [lambda: Action.discard([]), Action.stand_pat])
     def test_stand_pat_is_an_empty_discard(self, factory):
         assert factory().to_wire() == {"action": "draw", "params": {"discard": []}}
