@@ -32,6 +32,9 @@ const FAKE = [
   path.join(PYTHON, "tests", "fake_docker.py"),
 ];
 
+// Each check starts about eight processes, which a busy machine does slowly.
+vi.setConfig({ testTimeout: 30_000 });
+
 let logDir: string;
 
 beforeEach(async () => {
@@ -127,7 +130,7 @@ describe("what it finds", () => {
     const outcome = await check({ wanted: true });
     expect(outcome.status).toBe("fail");
     expect(outcome.message).toContain(reason);
-  }, 20_000);
+  });
 
   it.each([{ FAKE_DOCKER: "no-server" }, { FAKE_BOT: "docker-error" }])(
     "%o is not the bot's fault",
