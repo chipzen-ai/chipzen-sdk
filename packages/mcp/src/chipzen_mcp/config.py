@@ -23,10 +23,10 @@ Optional:
   ``CHIPZEN_ENV`` derivation. Mostly for local development.
 * ``CHIPZEN_SUPPORTED_GAMES`` -- comma-separated ``game_type`` list declared
   to the platform as ``supported_games`` in every per-match ``hello``
-  (chipzen-ai/Chipzen#4754). Defaults to :data:`BRIDGE_PLAYABLE_GAMES`, which
-  is everything this bridge can actually play; a value naming a game outside
-  that set is rejected at startup, because declaring a game the bridge cannot
-  play would seat the agent at a table it can only fold its way out of.
+  (chipzen-ai/Chipzen#4754). Defaults to :data:`BRIDGE_PLAYABLE_GAMES`. It may
+  also name the games of :data:`chipzen_mcp.games.MOVE_GAMES`; a value naming
+  any other game is rejected at startup, because declaring a game the bridge
+  cannot play would seat the agent at a table where it cannot answer.
 """
 
 from __future__ import annotations
@@ -35,18 +35,19 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from chipzen_mcp.games import MOVE_GAMES
+
 ENV_TOKEN = "CHIPZEN_EXTBOT_TOKEN"
 ENV_BOT_ID = "CHIPZEN_BOT_ID"
 ENV_ENV = "CHIPZEN_ENV"
 ENV_LOBBY_URL = "CHIPZEN_LOBBY_URL"
 ENV_SUPPORTED_GAMES = "CHIPZEN_SUPPORTED_GAMES"
 
-#: The games this bridge can actually play, as platform ``game_type`` ids.
-#: The bridge's state payload is the NLHE turn shape and its ``act`` tool
-#: speaks only the NLHE action vocabulary (fold/check/call/raise/all_in), so
-#: this is No-Limit Hold'em -- ``"poker"`` -- and nothing else. Widen it only
-#: together with the state serialization and action surface for the new game;
-#: it is also the ceiling for the ``CHIPZEN_SUPPORTED_GAMES`` override.
+#: The games declared by default, as platform ``game_type`` ids: No-Limit
+#: Hold'em -- ``"poker"``. The poker bridge plays no other card game: its state
+#: payload is the NLHE turn shape, and ``act`` speaks the NLHE actions there.
+#: The move-list games the bridge can play too (``MOVE_GAMES``) are declared
+#: only when ``CHIPZEN_SUPPORTED_GAMES`` names them.
 BRIDGE_PLAYABLE_GAMES: tuple[str, ...] = ("poker",)
 
 _VALID_ENVS = ("prod", "staging", "local")
@@ -78,7 +79,7 @@ def _parse_supported_games(raw: str) -> tuple[str, ...]:
 
     Blank means "not set" (the default applies). Entries are trimmed and
     de-duplicated in order; every entry must be in
-    :data:`BRIDGE_PLAYABLE_GAMES`.
+    :data:`BRIDGE_PLAYABLE_GAMES` or a move-list game (``MOVE_GAMES``).
     """
     games: list[str] = []
     for part in raw.split(","):
@@ -87,14 +88,14 @@ def _parse_supported_games(raw: str) -> tuple[str, ...]:
             games.append(game)
     if not games:
         return BRIDGE_PLAYABLE_GAMES
-    unplayable = [game for game in games if game not in BRIDGE_PLAYABLE_GAMES]
+    playable = (*BRIDGE_PLAYABLE_GAMES, *MOVE_GAMES)
+    unplayable = [game for game in games if game not in playable]
     if unplayable:
         raise McpConfigError(
             f"{ENV_SUPPORTED_GAMES} names {', '.join(unplayable)}, which this "
-            "MCP bridge cannot play (it speaks only the No-Limit Hold'em state "
-            "and action vocabulary). Declaring it would seat your agent at "
-            "tables it can only fold at. Supported: "
-            f"{', '.join(BRIDGE_PLAYABLE_GAMES)}. Unset the variable to use the default."
+            "MCP bridge cannot play. Declaring it would seat your agent at "
+            "tables where it cannot answer. Supported: "
+            f"{', '.join(playable)}. Unset the variable to use the default."
         )
     return tuple(games)
 
