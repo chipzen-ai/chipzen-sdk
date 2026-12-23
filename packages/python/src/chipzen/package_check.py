@@ -33,7 +33,7 @@ QUESTION = (
 ON_FLAG, OFF_FLAG = "--package-check", "--no-package-check"
 
 #: How much of the bot's own output a failure shows.
-LOG_LINES = 15
+LOG_LINES, LOG_WIDTH = 15, 200
 
 
 @dataclass(frozen=True)
@@ -152,7 +152,7 @@ def _run(bot_dir: Path, game: str, docker: list[str], arch: str) -> Outcome:
     if arch != "amd64":
         message += ". This computer emulates the platform's processor, which is slower"
     if output:
-        tail = "\n".join(f"      {line}" for line in output.splitlines()[-LOG_LINES:])
+        tail = "\n".join(f"      {line[:LOG_WIDTH]}" for line in output.splitlines()[-LOG_LINES:])
         message += f". The bot's last output:\n{tail}"
     return Outcome("fail", message)
 
