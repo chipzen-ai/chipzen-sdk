@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The UCI starter stores the engine once (`COPY --chmod`), not twice.
 - `init` and the docs build with `--platform linux/amd64`, so an Apple Silicon
   Mac builds the image the platform can run.
+- **2-7 Triple Draw: `Action.discard(state.hole_cards[:2])` works.** The `Card`
+  objects were not turned into text, so the action could not be sent and the
+  connection dropped at every attempt.
 
 ### Changed
 
