@@ -10,7 +10,7 @@
 #
 # See ../../../IP-PROTECTION.md for what this protects (and what it doesn't).
 #
-# Build:   docker build -t my-bigbadbots-bot:test .
+# Build:   docker build --platform linux/amd64 -t my-bigbadbots-bot:test .
 # Export:  docker save my-bigbadbots-bot:test | gzip > my-bigbadbots-bot.tar.gz
 #
 # Build context for this directory should be small (bot.js + package.json +
@@ -73,9 +73,10 @@ RUN apt-get update \
 
 WORKDIR /bot
 
-# Copy ONLY the compiled binary from the builder stage.
-COPY --from=builder /build/bot /bot/bot
-RUN chmod +x /bot/bot
+# Copy ONLY the compiled binary from the builder stage. The mode is set while
+# copying, and the file stays root's: a chmod or chown afterwards would store
+# the whole binary (about 100 MB) in the image a second time.
+COPY --from=builder --chmod=755 /build/bot /bot/bot
 
 # The platform's per-match log cap. It lives outside /bot, owned by root and
 # read-only, so nothing the bot does can replace it.
@@ -89,7 +90,7 @@ COPY log_cap.py /opt/chipzen/log_cap.py
 # after anything that installs packages, just before USER.
 RUN groupadd --system --gid 10001 bot \
     && useradd --system --uid 10001 --gid bot --home-dir /bot --shell /usr/sbin/nologin bot \
-    && chown -R bot:bot /bot \
+    && chown bot:bot /bot \
     && chmod 0444 /opt/chipzen/log_cap.py \
     && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 USER 10001

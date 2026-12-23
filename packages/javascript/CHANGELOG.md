@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`validate` fails a Big Bad Bots folder with no `Dockerfile`, or whose
   `bot.js` never starts the bot** (`dockerfile`, `entry_main`), as it already
   did for poker. Such an image builds and then dies at the start.
+- **Starter images store the compiled bot once.** `chmod` and `chown` after the
+  `COPY` stored the binary again, so the image was about 80 MB larger to upload.
+- `init` and the docs build with `--platform linux/amd64`, so an Apple Silicon
+  Mac builds the image the platform can run.
 
 ## [0.7.0] — 2026-12-07
 

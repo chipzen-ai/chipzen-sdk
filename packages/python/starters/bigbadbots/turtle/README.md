@@ -104,7 +104,7 @@ wins over both.
 
 ```bash
 # 1. Build the image (compiles bot.py; the image holds only the .so).
-docker build -t my-turtle:v1 .
+docker build --platform linux/amd64 -t my-turtle:v1 .
 
 # 2. Export the upload tarball.
 docker save my-turtle:v1 | gzip > my-turtle.tar.gz

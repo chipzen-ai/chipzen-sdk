@@ -49,7 +49,7 @@ with another listed move, at most 3 answers per move. The game is drawn after
 
 ```
 chipzen-sdk validate .
-docker build -t my-chess-bot:v1 .
+docker build --platform linux/amd64 -t my-chess-bot:v1 .
 docker save my-chess-bot:v1 | gzip > my-chess-bot.tar.gz
 ```
 

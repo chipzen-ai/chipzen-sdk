@@ -1965,7 +1965,7 @@ The game engine runs on the platform only; there is no local simulator. The
 loop is:
 
 1. **Check:** `chipzen validate .`
-2. **Build and export:** `docker build -t my-bot:vN .` then
+2. **Build and export:** `docker build --platform linux/amd64 -t my-bot:vN .` then
    `docker save my-bot:vN | gzip > my-bot.tar.gz` (§7). Big Bad Bots bots
    run through the platform's log-cap wrapper (`log_cap.py` in each starter
    folder), which caps how much a bot can log in one match. The starters'

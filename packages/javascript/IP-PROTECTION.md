@@ -81,7 +81,7 @@ Stage 1 (builder):
 Stage 2 (runtime):
   - debian:12-slim
   - apt-get install ca-certificates dumb-init
-  - COPY --from=builder /build/bot /bot/bot
+  - COPY --from=builder --chmod=755 /build/bot /bot/bot
   - non-root user (uid 10001)
   - ENTRYPOINT ["dumb-init", "/bot/bot"]
 ```
@@ -89,8 +89,8 @@ Stage 2 (runtime):
 Bun's `--compile` flag bundles every module the entry point reaches
 (via static analysis of `import` statements) into a single zlib blob,
 prepends the Bun runtime, and emits a statically-linked ELF. The
-runtime image needs glibc + ca-certs + nothing else — that's why it's
-~50 MB compressed instead of ~150 MB.
+runtime image needs glibc + ca-certs + nothing else. It is ~115 MB
+compressed, most of it the Bun runtime inside the binary.
 
 ## Build-time / runtime ABI compatibility
 

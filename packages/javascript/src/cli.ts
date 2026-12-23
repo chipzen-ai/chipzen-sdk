@@ -98,7 +98,7 @@ async function initCli(args: string[]): Promise<void> {
     console.log("  npm install");
     console.log("  # Edit decide() in bot.js. Keep main() and the entry block at the bottom.");
     console.log("  npx chipzen-sdk validate .");
-    console.log("  docker build -t my-bot:v1 .");
+    console.log("  docker build --platform linux/amd64 -t my-bot:v1 .");
     console.log("  docker save my-bot:v1 | gzip > my-bot.tar.gz");
     console.log("  # Upload my-bot.tar.gz through the Chipzen web UI. See README.md.");
   } catch (err) {

@@ -34,8 +34,8 @@ $EDITOR bot.js
 # 3. Validate before packaging.
 npx chipzen-sdk validate .
 
-# 4. Build the image (on an Apple Silicon Mac, add --platform linux/amd64).
-docker build -t my-bot:v1 .
+# 4. Build the image (the platform runs linux/amd64).
+docker build --platform linux/amd64 -t my-bot:v1 .
 
 # 5. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
 docker save my-bot:v1 | gzip > my-bot.tar.gz
@@ -53,7 +53,7 @@ scripted hand against an in-process mock server.
 Hard upload cap: **250 MB compressed** (the built image is separately
 capped at **200 MB**); the upload endpoint rejects anything larger.
 Smaller images cold-start faster. The starter image (no extra deps beyond
-the SDK) typically lands at ~50 MB compressed, most of it the Bun runtime
+the SDK) typically lands at ~115 MB compressed, most of it the Bun runtime
 statically linked into the binary.
 
 **Decision time:** an uploaded bot has **5 seconds** per decision, end to

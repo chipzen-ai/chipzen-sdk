@@ -187,7 +187,7 @@ you that.
 ## 7. Build and export
 
 ```bash
-docker build -t my-bot:v1 .
+docker build --platform linux/amd64 -t my-bot:v1 .
 docker save my-bot:v1 | gzip > my-bot.tar.gz
 ls -lh my-bot.tar.gz    # roughly 45 MB
 ```

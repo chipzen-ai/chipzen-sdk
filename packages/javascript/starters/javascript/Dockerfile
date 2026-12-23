@@ -10,7 +10,7 @@
 # See https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/javascript/IP-PROTECTION.md
 # for what this protects (and what it doesn't).
 #
-# Build:   docker build -t my-bot:test .
+# Build:   docker build --platform linux/amd64 -t my-bot:test .
 # Export:  docker save my-bot:test | gzip > my-bot.tar.gz
 #
 # Build context for this directory should be small (bot.js +
@@ -63,9 +63,10 @@ RUN apt-get update \
 
 WORKDIR /bot
 
-# Copy ONLY the compiled binary from the builder stage.
-COPY --from=builder /build/bot /bot/bot
-RUN chmod +x /bot/bot
+# Copy ONLY the compiled binary from the builder stage. The mode is set while
+# copying, and the file stays root's: a chmod or chown afterwards would store
+# the whole binary (about 100 MB) in the image a second time.
+COPY --from=builder --chmod=755 /build/bot /bot/bot
 
 # Run as non-root (defense in depth — the platform also applies seccomp
 # and cap-drop on top of this).
@@ -75,7 +76,7 @@ RUN chmod +x /bot/bot
 # after anything that installs packages, just before USER.
 RUN groupadd --system --gid 10001 bot \
     && useradd --system --uid 10001 --gid bot --home-dir /bot --shell /usr/sbin/nologin bot \
-    && chown -R bot:bot /bot \
+    && chown bot:bot /bot \
     && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 USER 10001
 

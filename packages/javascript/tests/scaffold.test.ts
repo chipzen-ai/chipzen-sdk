@@ -101,7 +101,9 @@ describe("scaffoldBot", () => {
     expect(dockerfile).toMatch(/bun build --compile --minify --sourcemap=none/);
     expect(dockerfile).toMatch(/rm bot\.js/);
     expect(dockerfile).toMatch(/FROM debian:12-slim/);
-    expect(dockerfile).toMatch(/COPY --from=builder \/build\/bot \/bot\/bot/);
+    expect(dockerfile).toMatch(/COPY --from=builder --chmod=755 \/build\/bot \/bot\/bot/);
+    // A chmod or chown of the binary in a later step stores it a second time.
+    expect(dockerfile).not.toMatch(/chown -R|chmod \+x/);
   });
 
   it("the README has the current upload flow and decision clock", async () => {

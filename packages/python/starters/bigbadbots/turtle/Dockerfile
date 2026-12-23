@@ -9,7 +9,7 @@
 #
 # See ../../../IP-PROTECTION.md for what this protects (and what it doesn't).
 #
-# Build:   docker build -t my-bigbadbots-bot:test .
+# Build:   docker build --platform linux/amd64 -t my-bigbadbots-bot:test .
 # Export:  docker save my-bigbadbots-bot:test | gzip > my-bigbadbots-bot.tar.gz
 #
 # Build context for this directory should be small (bot.py +
@@ -50,15 +50,17 @@ RUN apt-get update \
 # backend cythonize -i invokes under the hood.
 RUN pip install --no-cache-dir "cython==3.0.*" "setuptools>=68"
 
-# Bring in the bot source. Only bot.py is copied: keep the build
-# context narrow so the .dockerignore is the only allowlist.
-COPY bot.py .
+# Bring in the bot source: bot.py and any module of yours next to it. The
+# .dockerignore keeps test files out; add any other .py the bot does not use.
+COPY *.py ./
+# log_cap.py is not part of the bot: stage 2 copies it to its own place.
+RUN rm -f log_cap.py
 
-# Compile bot.py -> bot.cpython-<abi>-<arch>-linux-gnu.so via Cython.
+# Compile each file, bot.py -> bot.cpython-<abi>-<arch>-linux-gnu.so, via Cython.
 # The -i flag does an in-place build, leaving the .so next to the .py.
 # After compilation, drop the .py so it cannot be copied into stage 2
 # even by accident.
-RUN cythonize -i bot.py && rm bot.py
+RUN cythonize -i *.py && rm *.py
 
 # -----------------------------------------------------------------------------
 # Stage 2: Runtime. Only the compiled .so + runtime deps + the log-cap
@@ -80,9 +82,11 @@ WORKDIR /bot
 # pulls in `websockets`; nothing else is required at runtime. Add your own
 # dependencies to requirements.txt if your bot uses them (numpy, etc.).
 COPY requirements.txt .
+# A failed install stops the build; only the clean-up after it may fail.
 RUN pip install -r requirements.txt \
-    && find /usr/local/lib/python3.12 -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true \
-    && find /usr/local/lib/python3.12 -type d -name tests -exec rm -rf {} + 2>/dev/null || true
+    && { find /usr/local/lib/python3.12 -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null; \
+         find /usr/local/lib/python3.12 -type d -name tests -exec rm -rf {} + 2>/dev/null; \
+         true; }
 
 # Copy ONLY the compiled .so module from the builder stage. Wildcard
 # avoids pinning the Cython output filename to a specific Python ABI /
