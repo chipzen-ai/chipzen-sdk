@@ -64,7 +64,7 @@ now that the JS SDK ships on npm. Use it via:
 
 ```bash
 npm install @chipzen-ai/bot
-chipzen-sdk init my-bot   # scaffold a project that uses the SDK
+npx chipzen-sdk init my-bot   # scaffold a project that uses the SDK
 ```
 
 ### Rust
@@ -74,7 +74,7 @@ The Rust starter has moved to
 now that the Rust SDK ships on crates.io. Use it via:
 
 ```bash
-cargo add chipzen-bot
+cargo install chipzen-sdk
 chipzen-sdk init my-bot   # scaffold a project that uses the SDK
 ```
 

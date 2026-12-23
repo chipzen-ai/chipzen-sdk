@@ -65,11 +65,12 @@ or "silently folds every hand in production". The prompts carry them as
 acceptance criteria; they are collected here so you can sanity-check the
 agent's work.
 
-- **Image size:** hard cap **250 MB compressed** (`docker save | gzip`); the
-  built image is separately capped at **200 MB**
+- **Image size:** hard cap **250 MB compressed** (`docker save | gzip`) and
+  **1500 MB unpacked**
   ([`DEV-MANUAL.md` §7.2](DEV-MANUAL.md#72-resource-limits)). Both caps are
-  **platform-wide — there are no per-tier upload limits.** The Python/Rust
-  starters land ~25–45 MB, the JS starter ~115 MB, with no extra deps.
+  **platform-wide — there are no per-tier upload limits.** With no
+  extra deps the Rust starter lands at ~30 MB compressed, the Python one at
+  ~45 MB and the JS one at ~115 MB.
 - **Seccomp-safe dependencies:** the sandbox allowlists a minimal syscall set.
   **Prefer pure-Python (or pure-language) deps.** A native/C extension that
   needs an unlisted syscall can crash the container **silently on startup**,
@@ -157,8 +158,8 @@ STEPS
    - Cold start < 15 s. If my bot loads a model or a big table, LAZY-LOAD it
      inside on_match_start (or first use), NOT at module import — otherwise the
      container misses the ~15 s attach budget.
-   - Final compressed image: hard cap 250 MB compressed (built image capped at
-     200 MB) — these are platform-wide, with NO per-tier upload limit (see
+   - Final compressed image: hard cap 250 MB compressed (1500 MB
+     unpacked) — these are platform-wide, with NO per-tier upload limit (see
      DEV-MANUAL.md §7.2). If we're over, tell me and try the size levers the
      docs list (alpine base for pure-Python, strip pycache/tests, multi-stage).
 5. Run the conformance test if the starter ships one (rust: `cargo test` for
@@ -259,7 +260,7 @@ STEPS
      FIRST-30-MINUTES show. Put the token + bot_id in a chipzen.toml
      ([external_api] token = "cz_extbot_...", bot_id = "...").
 2. Tell me to create the credentials in the Chipzen dashboard at chipzen.ai (I do this part;
-   you can't): on the bot dashboard pick "Create bot" -> "External API", copy
+   you can't): on My Bots click "Add bot" -> "Create bot for API use", copy
    the bot_id from the detail page, then issue a token in the "API tokens"
    section. The plaintext token (format cz_extbot_<suffix>) is shown ONCE —
    I copy it immediately. Do NOT hardcode the token in source; read it from

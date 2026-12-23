@@ -50,7 +50,7 @@ Each starter folder holds `bot.py`, `requirements.txt`, `Dockerfile`,
 | Check | `chipzen validate .` | Exit code 0. Every `bigbadbots_*` line PASS. The `imports: ... os` warning is expected. |
 | Build | `docker build --platform linux/amd64 -t my-bot:v1 .` | Image builds. |
 | Non-root | `docker run --rm --entrypoint id my-bot:v1` | Does not print `uid=0`. |
-| Export | `docker save my-bot:v1 \| gzip > my-bot.tar.gz` | Under 250 MB (the image under 200 MB). On Windows run this in Git Bash or WSL, not PowerShell. |
+| Export | `docker save my-bot:v1 \| gzip > my-bot.tar.gz` | Under 250 MB (1500 MB unpacked). On Windows run this in Git Bash or WSL, not PowerShell. |
 
 Run `chipzen validate .` after every change to `bot.py`. Treat any FAIL as a
 bug to fix, and any WARN on a `bigbadbots_*` check as a bug too (it means the

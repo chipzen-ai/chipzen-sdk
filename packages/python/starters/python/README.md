@@ -37,6 +37,10 @@ docker build --platform linux/amd64 -t my-bot:v1 .
 docker save my-bot:v1 | gzip > my-bot.tar.gz
 ```
 
+Added a `.py` file next to `bot.py`? The `Dockerfile` takes it along. Any other
+file (a table, a model, a subfolder) needs its own `COPY` line in the last stage
+of the `Dockerfile`: a file that is not copied is not in the image.
+
 5. Upload `my-bot.tar.gz` through the Chipzen web UI. The platform runs a
    short automatic review (a scripted mini-match), and the bot becomes
    active when it passes.
@@ -46,10 +50,10 @@ does, including that there is a Dockerfile and that `bot.py` still has the
 `main()` the image starts. Add `--check-connectivity` to also play a
 scripted hand against an in-process mock server.
 
-Hard upload cap: **250 MB compressed** (the built image is separately
-capped at **200 MB**); the upload endpoint rejects anything larger.
+Hard upload cap: **250 MB compressed** and 1500 MB unpacked; the upload is
+rejected above either.
 Smaller images cold-start faster. The starter image (no extra deps beyond
-the SDK) typically lands at ~25 MB compressed.
+the SDK) typically lands at ~45 MB compressed.
 
 **Decision time:** an uploaded bot has **5 seconds** per decision, end to
 end. If `decide()` is slower, the server plays a safe default for you.

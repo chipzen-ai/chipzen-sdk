@@ -84,8 +84,8 @@ const BOT_BASE_PATTERN = Object.keys(BOT_BASES).join("|");
 
 // Compressed-archive hard cap enforced by the platform
 // (bot_archive_max_compressed_mb = 250). Single, non-tiered cap; the
-// upload endpoint rejects anything larger. The built image is separately
-// capped at 200 MB.
+// upload endpoint rejects anything larger. The unpacked image is separately
+// capped at 1500 MB.
 export const DEFAULT_MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 export const DEFAULT_TIMEOUT_WARN_MS = 100;
 /** The platform's decision timeout at a poker table (`match_start.turn_timeout_ms`). */

@@ -225,6 +225,35 @@ Built from the `turn_request` message. The full definition is in
 | `round_id` | `str` | Layer 1 round UUID. Empty in the local test harness. |
 | `request_id` | `str` | Layer 1 turn request ID. Empty in the local test harness. |
 
+The other games add their own fields. They keep their defaults in a hold'em
+match. Full definitions: [`DRAW27-GAME-STATE-PROTOCOL.md`](protocol/DRAW27-GAME-STATE-PROTOCOL.md)
+and [`OFC-GAME-STATE-PROTOCOL.md`](protocol/OFC-GAME-STATE-PROTOCOL.md).
+
+| 2-7 Triple Draw field | Type | Description |
+|---|---|---|
+| `is_draw_phase` | `bool` | `True` when this turn is a draw, not a bet. |
+| `draw_number` | `int` | 1 to 3 in a draw round, else 0. |
+| `draws_remaining` | `int` | Draw rounds still to come, the current one included. |
+| `max_discard` | `int` | Most cards you may discard now (5 in a draw phase, else 0). |
+| `your_draw_counts` | `list[int]` | Cards you drew in each round so far. |
+| `opponent_draw_counts` | `dict[str, list[int]]` | The same per opponent, by seat number as a string. |
+
+| Pineapple OFC field | Type | Description |
+|---|---|---|
+| `your_rows` | `dict[str, list[str]]` | Your cards in `top`, `middle` and `bottom`. |
+| `opponent_rows` | `dict[str, dict[str, list[str]]]` | The same per opponent, by seat number as a string. |
+| `cards_to_place` | `list[str]` | The cards you got this turn. |
+| `place` | `int` | How many of them you must place. |
+| `must_discard` | `int` | How many of them you must discard. |
+| `row_capacity` | `dict[str, int]` | Free slots per row. |
+| `royalties`, `opponent_royalties` | `dict` | Royalties so far, per row. |
+| `point_value` | `int` | Chips one point is worth this hand. |
+| `in_fantasy_land` | `bool` | Whether you play this hand in Fantasy Land. |
+| `phase_sequence` | `list[str]` | The phases your seat goes through this hand. |
+
+Chess, Fog of War and Big Bad Bots have their own state classes: see
+[`CHESS-BOTS.md`](CHESS-BOTS.md) and §10.
+
 `Card` is a `(rank, suit)` frozen dataclass; `Card.from_str("Ah")` parses
 the wire format; `str(card)` renders it back.
 
@@ -264,6 +293,10 @@ Action.check()
 Action.call()
 Action.raise_to(amount)   # amount is total bet, not increment
 Action.all_in()          # sent as raise_to(max_raise), else call, else check
+
+Action.discard(["Ah", "Kd"])     # 2-7 Triple Draw: draw two; Action.stand_pat() keeps all five
+Action.place([("Ah", "top"), ("Kd", "bottom")], discard="2c")   # Pineapple OFC
+Action.move("e2e4")      # chess and Fog of War: one of state.legal_moves
 ```
 
 The SDK serializes these into the two-layer wire format. `Action.all_in()`
@@ -506,6 +539,8 @@ declares otherwise.
 | No-Limit Hold'em (heads-up and multi-way) | `poker` | Live | [`POKER-GAME-STATE-PROTOCOL.md`](protocol/POKER-GAME-STATE-PROTOCOL.md) |
 | 2-7 Triple Draw | `draw27` | Live | [`DRAW27-GAME-STATE-PROTOCOL.md`](protocol/DRAW27-GAME-STATE-PROTOCOL.md) |
 | Pineapple OFC | `ofc` | Live | [`OFC-GAME-STATE-PROTOCOL.md`](protocol/OFC-GAME-STATE-PROTOCOL.md) |
+| Chess | `chess` | Beta. Python, build guide in [`CHESS-BOTS.md`](CHESS-BOTS.md) | [`CHESS-BOTS.md`](CHESS-BOTS.md) section 2 |
+| Fog of War | `fogofwar` | Beta. Python, build guide in [`CHESS-BOTS.md`](CHESS-BOTS.md) section 8 | [`CHESS-BOTS.md`](CHESS-BOTS.md) section 8 |
 | Big Bad Bots (robot fighting) | `bigbadbots` | Beta. Launch rule set `bigbadbots-1.3` ([`RULESETS.md`](RULESETS.md)); build guide in §10 | [`BIGBADBOTS-GAME-STATE-PROTOCOL.md`](protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md) |
 
 [`LAYER2-COMMON.md`](protocol/LAYER2-COMMON.md) covers what every game
@@ -551,6 +586,9 @@ class MyBot(Bot):
         return self.decide_betting(state)    # your betting logic (any game)
 ```
 
+This shows the class only. In a real `bot.py`, keep the starter's `main()` below
+it: the image starts the bot by calling it.
+
 The variant fields on `GameState` (`max_discard`, `your_rows`,
 `cards_to_place` and the rest) are optional with defaults, so a hold'em-only
 bot never sees them.
@@ -572,6 +610,7 @@ can still play a game by speaking its Layer 2 spec directly.
 | `supported_games` declaration | Yes (0.4.0) | Yes (`supportedGames`, 0.4.0) | Yes (`supported_games`, 0.4.0) |
 | 2-7 Triple Draw | Yes (0.4.0) | Yes (`decideDraw`, 0.5.0) | Yes (`decide_draw`, 0.4.0) |
 | Pineapple OFC | Yes (0.4.0) | Yes (`decidePlacement`, 0.5.0) | Yes (`decide_placement`, 0.4.0) |
+| Chess, Fog of War | Yes (0.8.0, `ChessBot`, `FogOfWarBot`) | Later | Later |
 | Big Bad Bots | Yes (0.5.0, `BigBadBotsBot`, §10) | Yes (0.4.0, `BigBadBotsBot`) | Coming after Python |
 
 ---
@@ -638,7 +677,7 @@ The full error-code taxonomy is sourced from the TRANSPORT spec at
 
 ### 3.4 Action vocabulary (Layer 2)
 
-`turn_action.action` must be one of:
+At a hold'em table, `turn_action.action` must be one of:
 
 | String | `params` |
 |---|---|
@@ -650,6 +689,14 @@ The full error-code taxonomy is sourced from the TRANSPORT spec at
 There is no `all_in` string: a shove is `raise` with `amount = max_raise`,
 and `{"action": "all_in"}` is rejected (POKER-GAME-STATE-PROTOCOL section 2).
 The SDKs' all-in helpers send the `raise` for you.
+
+The other games add these:
+
+| Game | String | `params` |
+|---|---|---|
+| 2-7 Triple Draw, draw turn | `draw` | `{"discard": [<cards>]}`; an empty list keeps your hand |
+| Pineapple OFC | `place` | `{"placements": [{"card": <card>, "row": <row>}, ...], "discard": <card, or a list of cards; [] for none>}` |
+| Chess, Fog of War | `move` | `{"move": <UCI move>}` |
 
 **Raise amounts are total bet sizes, not increments.** `raise` with
 `amount: 60` means "make the total bet 60", regardless of what you had
@@ -890,7 +937,7 @@ hosted and how the match was started**, never by user tier:
 |---|---|---|
 | Hosted (uploaded container) bots, including ranked and tournament bot-vs-bot | `bot_decision_timeout_ms` | **5000 ms** |
 | Remote (External API) bots on the token-initiated paths | `extapi_casual_decision_timeout_ms` | **30000 ms** |
-| Remote bots in tournaments | `bot_decision_timeout_ms` + `tournament_remote_relay_grace_seconds` | **5000 ms** advertised (`turn_timeout_ms`), **20000 ms** enforced (5 s + 15 s relay grace) |
+| Remote bots in tournaments | `bot_decision_timeout_ms` | **5000 ms** (`turn_timeout_ms`), plus an extra wait: 15 s heads-up, 3 s at a table of more than two seats (15 s there too on older platform versions) |
 | Remote bots on dashboard-dispatched challenges | `bot_decision_timeout_ms` | **5000 ms** |
 | Season fixtures | `decision_clock_seconds`, frozen on the fixture | **5000 ms** if both bots are sandboxed, otherwise **30000 ms** |
 
@@ -902,8 +949,8 @@ see [`EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md)).
 
 Remote bots can only enter external-API and wildcard tournaments. Those
 matches carry no per-match clock: `turn_timeout_ms` says 5000 ms, and the
-server waits a further 15 s before it plays check or fold for you. The
-grace is there to absorb network round-trip time, so budget for 5 s.
+server waits a little longer before it plays check or fold for you. That
+extra wait is there to absorb network round-trip time, so budget for 5 s.
 
 Season fixtures freeze their clock when they are drawn and publish it as
 `decision_clock_seconds` on `GET /api/external-api/fixtures/upcoming`.
@@ -971,7 +1018,8 @@ way `decide()` starts immediately when `turn_request` arrives.
 ## 7. Containerization
 
 Chipzen accepts pre-built container images (`docker save | gzip >
-bot.tar.gz`), not source code. The upload pipeline retags, stores the image
+bot.tar.gz`), not source code. On Windows, run that pipe in Git Bash or WSL:
+PowerShell corrupts the archive. The upload pipeline retags, stores the image
 in private container storage, and runs a smoke test before approval.
 
 ### 7.1 Required contract
@@ -1049,8 +1097,7 @@ gets the same two limits:
 - **Compressed upload archive** (`docker save | gzip > bot.tar.gz`): hard
   cap **250 MB** (`bot_archive_max_compressed_mb`). This is the value the
   upload endpoint actually rejects on.
-- **Built image**: separately capped at **200 MB** (`bot_max_image_size_mb`),
-  independent of the compressed-archive cap.
+- **Unpacked image**: hard cap **1500 MB** (`bot_max_decompressed_mb`).
 
 Per-bot runtime resources are also **not tiered**. Every hosted bot runs in
 its own container, sized by game, the same on every tier:
@@ -1068,7 +1115,7 @@ The memory figure is a hard limit: past it the container is killed
 | Decompressed image | 1500 MB |
 | Decision timeout (hosted bot) | 5000 ms (`bot_decision_timeout_ms`) |
 | Decision timeout (remote, token-initiated paths) | 30000 ms (`extapi_casual_decision_timeout_ms`) |
-| Decision timeout (remote, tournaments) | 5000 ms advertised, 20000 ms enforced |
+| Decision timeout (remote, tournaments) | 5000 ms, plus a short extra wait for network time (§6.2) |
 
 The decision clock depends on how the bot is hosted and how the match was
 started, not on tier; see §6.2.
@@ -1119,14 +1166,14 @@ During beta everyone is on the free tier. Paid plans with higher limits are plan
 > path and a 500 MB direct-to-S3 path, and a per-tier CPU / memory / tmpfs /
 > decision-timeout table. Those were all unified: per-bot resources and the
 > upload/image caps are now single platform-wide values (**250 MB compressed
-> / 200 MB image**, the per-game CPU / memory above, 1500 MB decompressed) and
+> / 1500 MB unpacked**, the per-game CPU / memory above) and
 > the decision clock resolves by hosting (§6.2). Tier now affects only the
 > bot-slot count and the daily volume quotas above (free tier: 3 bot slots),
 > never in-match resources.
 
 ### 7.3 Size budget
 
-The reference bot (Alpine + SDK + 60-line `bot.py`) is ~20 MB compressed.
+The reference bot (Alpine + SDK + `bot.py`) is ~20 MB compressed.
 A non-trivial bot with numpy/scipy + a small model checkpoint typically
 runs 100–150 MB compressed, well under the 250 MB cap — but a bundled
 large model checkpoint can push you over. If you are hitting the size
@@ -1648,6 +1695,9 @@ class MyBot(BigBadBotsBot):
         return Action.act("punch_high")
 ```
 
+This shows the class only. In a real `bot.py`, keep the starter's `main()` below
+it: the image starts the bot by calling it.
+
 (That `fit()` is a sketch: a real one checks that each part's `slot` matches
 the slot type in `state.slots`.)
 
@@ -2005,7 +2055,8 @@ loop is:
 
 1. **Check:** `chipzen validate .`
 2. **Build and export:** `docker build --platform linux/amd64 -t my-bot:vN .` then
-   `docker save my-bot:vN | gzip > my-bot.tar.gz` (§7). Big Bad Bots bots
+   `docker save my-bot:vN | gzip > my-bot.tar.gz` (§7; on Windows in Git Bash or
+   WSL). Big Bad Bots bots
    run through the platform's log-cap wrapper (`log_cap.py` in each starter
    folder), which caps how much a bot can log in one match. The starters'
    Dockerfiles make it the ENTRYPOINT, so keep that ENTRYPOINT and

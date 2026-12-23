@@ -197,8 +197,7 @@ your folder), which caps how much your bot can log in one match and drops the
 rest. The starter's Dockerfile already makes it the image's ENTRYPOINT, so do
 not change the ENTRYPOINT or `log_cap.py`; put your own bot command in `CMD`.
 
-The upload cap is **250 MB compressed** (the built image is separately capped
-at **200 MB**). The image must run as a non-root user; the starter's
+The upload cap is **250 MB compressed** and 1500 MB unpacked. The image must run as a non-root user; the starter's
 Dockerfile already sets one. To check:
 
 ```bash

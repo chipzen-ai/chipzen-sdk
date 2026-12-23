@@ -492,7 +492,7 @@ class TestBridgeBot:
         assert last is not None and last["match_end"] is not None
 
     def test_announced_clock_surfaces_on_the_match_record(self) -> None:
-        """The match_start clock (30s casual / 2s rated, chipzen-ai/Chipzen#3750
+        """The match_start clock (30s casual / 5s tournament, chipzen-ai/Chipzen#3750
         advertises it end-to-end) must be visible in match summaries."""
         registry = TurnRegistry()
         self._started_bot(registry, timeout_ms=30000, margin_ms=0)

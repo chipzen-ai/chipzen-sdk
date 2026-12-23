@@ -78,6 +78,8 @@ docker build --platform linux/amd64 -t my-uci-bot:v1 .
 docker save my-uci-bot:v1 | gzip > my-uci-bot.tar.gz
 ```
 
+On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
+
 Check your engine's licence before you ship it in an image. See
 [`docs/CHESS-BOTS.md`](../../../../../docs/CHESS-BOTS.md) for the whole
 protocol.

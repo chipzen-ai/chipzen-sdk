@@ -102,7 +102,7 @@ wins over both.
 # 1. Build the image (compiles bot.py; the image holds only the .so).
 docker build --platform linux/amd64 -t my-zoner:v1 .
 
-# 2. Export the upload tarball.
+# 2. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
 docker save my-zoner:v1 | gzip > my-zoner.tar.gz
 
 # 3. Upload it through the developer UI, on chipzen.ai.
@@ -123,8 +123,7 @@ upload. After that, challenge the platform bots and read the replays (see
 [`BIGBADBOTS-QUICKSTART.md`](../../../../../docs/BIGBADBOTS-QUICKSTART.md)
 section 9).
 
-Hard upload cap: **250 MB compressed** (the built image is separately capped
-at **200 MB**). This image exports at roughly 45 MB compressed.
+Hard upload cap: **250 MB compressed** and 1500 MB unpacked. This image exports at roughly 45 MB compressed.
 
 To confirm the source is not in the image:
 

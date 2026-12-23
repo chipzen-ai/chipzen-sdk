@@ -41,6 +41,9 @@ docker build --platform linux/amd64 -t my-bot:v1 .
 docker save my-bot:v1 | gzip > my-bot.tar.gz
 ```
 
+Added a file? Add it to the `COPY package.json bot.js ./` line in the
+`Dockerfile`: a file that is not copied is not in the image.
+
 6. Upload `my-bot.tar.gz` through the Chipzen web UI. The platform runs a
    short automatic review (a scripted mini-match), and the bot becomes
    active when it passes.
@@ -50,8 +53,8 @@ does, including that there is a Dockerfile and that `bot.js` still calls
 the `main()` the image runs. Add `--check-connectivity` to also play a
 scripted hand against an in-process mock server.
 
-Hard upload cap: **250 MB compressed** (the built image is separately
-capped at **200 MB**); the upload endpoint rejects anything larger.
+Hard upload cap: **250 MB compressed** and 1500 MB unpacked; the upload is
+rejected above either.
 Smaller images cold-start faster. The starter image (no extra deps beyond
 the SDK) typically lands at ~115 MB compressed, most of it the Bun runtime
 statically linked into the binary.

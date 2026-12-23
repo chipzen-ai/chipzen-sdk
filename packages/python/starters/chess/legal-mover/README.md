@@ -53,5 +53,7 @@ docker build --platform linux/amd64 -t my-chess-bot:v1 .
 docker save my-chess-bot:v1 | gzip > my-chess-bot.tar.gz
 ```
 
+On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
+
 See [`docs/CHESS-BOTS.md`](../../../../../docs/CHESS-BOTS.md) for the whole
 protocol.

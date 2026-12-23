@@ -33,8 +33,8 @@ Severity = Literal["pass", "warn", "fail"]
 # Default upload size limit in bytes — the compressed-archive hard cap
 # enforced by the platform (bot_archive_max_compressed_mb = 250). The
 # platform rejects uploads larger than this at the upload endpoint. This
-# is a single, non-tiered cap. (The built image is separately capped at
-# 200 MB; smaller images also cold-start faster.)
+# is a single, non-tiered cap. (The unpacked image is separately capped at
+# 1500 MB; smaller images also cold-start faster.)
 DEFAULT_MAX_UPLOAD_BYTES = 250 * 1024 * 1024
 
 # Default decide() timeout warning threshold in milliseconds

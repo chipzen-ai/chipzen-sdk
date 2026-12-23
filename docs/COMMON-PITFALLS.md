@@ -532,10 +532,15 @@ via `RetryPolicy`), with the `reconnected` message carrying a
 the budget. If you're using a starter SDK (JS, Rust) or a hand-rolled
 client, you own the reconnect logic.
 
-The server's reconnect grace is generous —
-`ws_reconnect_grace_seconds=300` (5 minutes) in `config.py`. So a
-healthy reconnect loop with exponential backoff almost always succeeds
-inside one match.
+The server holds your seat for a while, so reconnect at once:
+
+- **Remote bot in a heads-up tournament match:** 30 seconds in total for the
+  whole match, all drops added up.
+- **Any other remote match:** 120 seconds per drop.
+- In both, at most 3 returns per match. Turns that come up while you are away
+  are played for you.
+
+Details: `docs/EXTERNAL-API-BOT-PROTOCOL.md` §8.6.
 
 **How to detect.**
 
@@ -587,7 +592,7 @@ async def main(url, token):
 
 Key points:
 
-- Cap retries (3-5 is reasonable; the server's reconnect grace is 300 s).
+- Cap retries (3-5 is reasonable; the server accepts 3 returns per match).
 - Exponential backoff with a cap (don't hammer the server on
   back-to-back failures).
 - Reset the counter after a clean connect, otherwise the second drop in
@@ -1005,7 +1010,7 @@ enforced by the platform's container runner.
 
 **Why it happens.**
 
-Upload caps (platform-wide, — platform-wide, NOT tier-keyed):
+Upload caps (platform-wide, NOT tier-keyed):
 
 | Cap | Value | Knob |
 |---|---|---|
@@ -1018,7 +1023,7 @@ above 1500 MB fails the second check.
 
 The house solver bot (Debian slim + numpy + scipy + 900k CFR checkpoint)
 is ~136 MB compressed: comfortably under the 250 MB cap. The reference
-bot (Alpine + SDK + 60-line `bot.py`) is ~20 MB compressed.
+bot (Alpine + SDK + `bot.py`) is ~20 MB compressed.
 
 **How to detect.**
 

@@ -756,7 +756,7 @@ class BridgeBot(Bot):
             self._turn_timeout_ms = int(announced)
         # Surface the announced clock on the match record too, so
         # list_matches / get_match_state show what clock each match runs
-        # under (~30s for the casual agent division, 2s rated).
+        # under (~30s for house-bot practice and the rated queue, 5s in a tournament).
         self._registry.match_started(self._match_id, turn_timeout_ms=self._turn_timeout_ms)
 
     def on_reconnected(self, message: dict) -> None:
