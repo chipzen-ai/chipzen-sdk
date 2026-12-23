@@ -222,3 +222,13 @@ async def test_a_fallback_the_sdk_asked_for_is_counted_once() -> None:
             turn = reply["next"]
         [result] = await agent.peek("get_last_result", match_id="m1")
     assert (result["moves_played"], result["fallback_moves"]) == (len(CHESS_MOVES[0::2]), 2)
+
+
+async def test_a_seat_closed_without_a_result_ends_the_wait() -> None:
+    registry = TurnRegistry()
+    assert registry.take_step_match("m1", "chess") is None
+    waiting = asyncio.create_task(asyncio.to_thread(registry.wait_for_match_turn, "m1", 10.0))
+    await asyncio.sleep(0.1)
+    assert not waiting.done()
+    registry.close_seat("m1")
+    assert await asyncio.wait_for(waiting, 2) == (None, True)

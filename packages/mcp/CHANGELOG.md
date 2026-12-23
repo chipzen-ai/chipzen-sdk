@@ -37,6 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Chess in the server instructions, the README and the quickstart**: how to
   turn it on, the clock, and what an AI agent can expect on it. The instructions
   change only when `CHIPZEN_SUPPORTED_GAMES` names chess.
+- **`challenge_house_bot` takes a `game_type`.** Without one it starts a poker
+  match, as before. A refusal passes on the platform's sentence, and
+  `retry_after_s` when it says how long to wait.
+- **One chess match at a time.** While one is being played, a second challenge
+  is refused (`error: "match_running"`), and a chess match that starts any other
+  way is not taken: the seat stays empty, with a warning in the log. Poker
+  matches are not limited by this.
 - **A list, per game, of what the tools may show of a chess match**
   (`payloads.py`). A turn shows `side`, `ply`, `fen`, `last_move`,
   `legal_moves` and `clock`; `get_match_state` adds `start_fen` and `moves`. A
