@@ -162,6 +162,11 @@ shows `clock.window_ms`, your bank (`my_bank_ms`) and your opponent's
   later requests get the fallback directly.
 - Your process keeps running between requests, so thinking on the opponent's
   time is allowed.
+- **Asking an AI model for every move is usually too slow for this clock.** An
+  answer that takes 3 s uses 2 s of your bank, so the bank is empty after about
+  30 moves. From then on every move that takes longer than the free second is the
+  fallback move, not the model's. Let the model write the bot's code, or make sure
+  it answers within the free second.
 
 ## 4. Rejected answers and retries
 
