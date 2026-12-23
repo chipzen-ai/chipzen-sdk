@@ -782,8 +782,8 @@ This is the supported test surface. Run it as the final step before
 ### 4.3 The package check
 
 The checks above read your folder. The last step of `validate` tests the
-finished package, the Docker image you upload. (Python SDK; the JavaScript and
-Rust command lines do not have this step yet.) When the other checks pass, it asks:
+finished package, the Docker image you upload. (Python and JavaScript SDKs; the Rust
+command line does not have this step yet.) When the other checks pass, it asks:
 
 ```
 Also test the finished package? It builds your Docker image and starts your bot, about 1 minute the first time, less after that. [Y/n]
