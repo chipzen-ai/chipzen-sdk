@@ -530,7 +530,7 @@ def test_poker_lines_are_untouched() -> None:
     assert line.startswith(f"Action rejected ({SECRET})\nTraceback")
 
 
-def test_each_matchs_bot_says_which_game_its_lines_are_about() -> None:
+async def test_each_matchs_bot_says_which_game_its_lines_are_about() -> None:
     config = McpConfig(token=TOKEN, bot_id="b1", supported_games=(POKER, "chess"))
     bots = ExternalSession(config, TurnRegistry())._bots()
 
