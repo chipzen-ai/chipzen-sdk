@@ -70,6 +70,12 @@ pub enum Error {
         reason_or_default(.reason)
     )]
     ProtocolClose { code: u16, reason: String },
+
+    /// The external-API lobby connection is over for good: the server ended it
+    /// with a final close, such as 4002 (token revoked), or it was lost and
+    /// `max_reconnect_attempts` is 0. The text says which.
+    #[error("{0}")]
+    LobbyClosed(String),
 }
 
 impl From<tokio_tungstenite::tungstenite::Error> for Error {

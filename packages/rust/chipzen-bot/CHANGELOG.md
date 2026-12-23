@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Error::LobbyClosed`, for a lobby connection that is over for good.
+
+### Fixed
+
+- **A remote bot comes back after an outage of the platform.** Once connected,
+  `run_external_bot` gave up after 5 failed tries, about 16 seconds, and returned
+  `Ok`. It now keeps trying, with waits that grow to 60 seconds, and prints why
+  each try failed. See DEV-MANUAL section 2.7.
+- **A token refused from the start ends with an error**
+  (`Error::RetriesExhausted`) after `max_reconnect_attempts` tries. It was tried
+  again every half second, for ever.
+- **When it does give up, it returns an error**, also after a session that
+  worked: when the token was revoked while connected (close code 4002), or with
+  `max_reconnect_attempts` 0. A bot that was replaced by a newer connection still
+  returns `Ok`, now also when only the close says so.
+
 ## [0.6.0] — 2026-12-07
 
 Minor release (pre-1.0). `GameState` gains a public method,
