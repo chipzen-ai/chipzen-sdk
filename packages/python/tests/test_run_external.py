@@ -23,9 +23,12 @@ standalone (the SDK doesn't ship a test-helpers fixture module).
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
+import logging
 import os
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -35,10 +38,15 @@ import pytest
 from chipzen.bot import ChipzenBot
 from chipzen.config import CONFIG_FILENAME, ChipzenConfig, ChipzenConfigError
 from chipzen.connect import ENV_VAR_NAME
+from chipzen.external import run_external_bot
+from chipzen.retry import RetryPolicy
 from chipzen.run_external import (
+    BOT_ID_ENV_VAR,
+    TOKEN_ENV_VAR,
     _build_parser,
     _find_bot_subclasses,
     _load_bot_module,
+    _NextSteps,
     _per_match_factory,
     _resolve_connection,
     _select_bot_class,
@@ -69,7 +77,8 @@ def _bypass_config_discovery(monkeypatch, tmp_path) -> None:
 
 
 def _clear_chipzen_env(monkeypatch) -> None:
-    monkeypatch.delenv(ENV_VAR_NAME, raising=False)
+    for name in (ENV_VAR_NAME, BOT_ID_ENV_VAR, TOKEN_ENV_VAR):
+        monkeypatch.delenv(name, raising=False)
 
 
 class _CapturingWS:
@@ -1111,3 +1120,155 @@ class TestBigBadBotsBaseUrl:
         run_external_cli(args)
 
         assert stub.urls == [f"wss://{expected_host}/ws/external/bot/bbb-bot"]
+
+
+# ---------------------------------------------------------------------------
+# $CHIPZEN_BOT_ID and $CHIPZEN_EXTBOT_TOKEN
+# ---------------------------------------------------------------------------
+
+
+class TestEnvironmentVariables:
+    @pytest.fixture(autouse=True)
+    def _variables(self, monkeypatch):
+        _clear_chipzen_env(monkeypatch)
+        monkeypatch.setenv(BOT_ID_ENV_VAR, "env-bot")
+        monkeypatch.setenv(TOKEN_ENV_VAR, "cz_extbot_env")
+
+    @staticmethod
+    def _resolve(config=None, token=None, bot_id=None):
+        url, token, _policy, _config = _resolve_connection(
+            config=config, explicit_env="prod", explicit_token=token, explicit_bot_id=bot_id
+        )
+        return url.rsplit("/", 1)[-1], token
+
+    def test_used_when_nothing_else_is_set(self, monkeypatch, tmp_path):
+        _bypass_config_discovery(monkeypatch, tmp_path)
+        assert self._resolve() == ("env-bot", "cz_extbot_env")
+
+    def test_the_file_wins(self):
+        config = ChipzenConfig(path=Path("/x"), token="cz_extbot_file", bot_id="file-bot")
+        assert self._resolve(config) == ("file-bot", "cz_extbot_file")
+
+    def test_flags_win(self):
+        config = ChipzenConfig(path=Path("/x"), token="cz_extbot_file", bot_id="file-bot")
+        assert self._resolve(config, "cz_extbot_flag", "flag-bot") == (
+            "flag-bot",
+            "cz_extbot_flag",
+        )
+
+    def test_each_fills_only_what_the_file_lacks(self):
+        assert self._resolve(ChipzenConfig(path=Path("/x"), bot_id="file-bot")) == (
+            "file-bot",
+            "cz_extbot_env",
+        )
+        with_url = ChipzenConfig(path=Path("/x"), url="wss://x.example/ws/external/bot/url-bot")
+        assert self._resolve(with_url) == ("url-bot", "cz_extbot_env")
+
+    def test_empty_counts_as_not_set(self, monkeypatch, tmp_path):
+        _bypass_config_discovery(monkeypatch, tmp_path)
+        monkeypatch.setenv(TOKEN_ENV_VAR, "")
+        assert self._resolve() == ("env-bot", None)
+        monkeypatch.setenv(BOT_ID_ENV_VAR, "")
+        with pytest.raises(RuntimeError, match=BOT_ID_ENV_VAR):
+            self._resolve()
+
+
+# ---------------------------------------------------------------------------
+# What the command says next, against a real local lobby
+# ---------------------------------------------------------------------------
+
+SECRET = "cz_extbot_never_print_me"
+
+
+@pytest.fixture
+def run_against(monkeypatch, tmp_path, caplog):
+    """Run the command against a local lobby; returns its log lines."""
+    from websockets.sync.server import serve
+
+    _clear_chipzen_env(monkeypatch)
+    _bypass_config_discovery(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        "chipzen.run_external.DEFAULT_RETRY_POLICY",
+        RetryPolicy(max_reconnect_attempts=2, initial_backoff_ms=1, max_backoff_ms=2),
+    )
+    bot_file = tmp_path / "bot.py"
+    bot_file.write_text(_SINGLE_BOT_FILE)
+    caplog.set_level("DEBUG", logger="chipzen")
+
+    def run(lobby, *, process_request=None, exit_code=None) -> list[str]:
+        with serve(lobby, "127.0.0.1", 0, process_request=process_request) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            port = server.socket.getsockname()[1]
+            _write_toml(
+                Path.cwd() / CONFIG_FILENAME,
+                f'[external_api]\nurl = "ws://127.0.0.1:{port}/ws/external/bot/b"\n'
+                f'token = "{SECRET}"\n',
+            )
+            before = list(logging.getLogger().handlers)
+            if exit_code is None:
+                run_external_cli([str(bot_file)])
+            else:
+                with pytest.raises(SystemExit) as exit_info:
+                    run_external_cli([str(bot_file)])
+                assert exit_info.value.code == exit_code
+            assert logging.getLogger().handlers == before, "the hints outlived the command"
+            server.shutdown()
+            thread.join(5)
+        lines = [r.getMessage() for r in caplog.records]
+        assert SECRET not in "\n".join(lines)
+        return lines
+
+    return run
+
+
+def test_after_connecting_it_says_how_to_get_a_first_match_once(run_against):
+    sessions = []
+
+    def lobby(ws):
+        ws.recv()  # authenticate
+        ws.send(json.dumps({"type": "hello", "endpoint": "lobby"}))
+        sessions.append(1)
+        if len(sessions) == 2:
+            ws.send(json.dumps({"type": "evict"}))
+            ws.recv()
+        # The first session just ends, so the bot connects a second time.
+
+    lines = run_against(lobby)
+    connected = [i for i, line in enumerate(lines) if line.startswith("lobby: connected")]
+    waiting = [i for i, line in enumerate(lines) if "waiting for a match" in line]
+    assert len(connected) == 2 and waiting == [connected[0] + 1]
+    assert "Chipzen practice bot" in lines[waiting[0]] and "unrated" in lines[waiting[0]]
+
+
+def test_the_waiting_line_names_the_site_of_the_lobby():
+    hints = _NextSteps("wss://chipzen.ai/ws/external/bot/b")
+    assert hints._challenges == "https://chipzen.ai/challenges"
+    assert "localhost" not in _NextSteps("ws://localhost:8001/ws/external/bot/b")._challenges
+
+
+def test_a_refused_token_is_explained_at_the_first_refusal(run_against):
+    def lobby(ws):
+        ws.recv()
+        ws.close(4001, "auth failed")
+
+    lines = run_against(lobby, exit_code=1)
+    failed = [i for i, line in enumerate(lines) if line.startswith("lobby: connect failed")]
+    hints = [i for i, line in enumerate(lines) if "did not accept this token" in line]
+    assert len(failed) == 2 and hints == [failed[0] + 1]
+
+
+def test_a_403_says_the_token_is_not_the_problem(run_against):
+    def refuse(connection, _request):
+        return connection.respond(403, "Forbidden")
+
+    lines = run_against(lambda ws: None, process_request=refuse, exit_code=1)
+    failed = [i for i, line in enumerate(lines) if line.startswith("lobby: connect failed")]
+    hints = [i for i, line in enumerate(lines) if "a new token will not help" in line]
+    assert len(failed) == 2 and hints == [failed[0] + 1]
+
+
+def test_the_hints_know_the_sdk_lines_by_their_current_text():
+    source = inspect.getsource(sys.modules[run_external_bot.__module__])
+    for template in (_NextSteps.CONNECTED, _NextSteps.CONNECT_FAILED):
+        assert f'"{template}"' in source

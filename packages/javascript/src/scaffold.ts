@@ -44,6 +44,8 @@ export const STARTER_GITIGNORE = `node_modules/
 .DS_Store
 .env
 .env.*
+# Never commit your external-API token.
+chipzen.toml
 coverage/
 dist/
 # The upload tarball (docker save | gzip).

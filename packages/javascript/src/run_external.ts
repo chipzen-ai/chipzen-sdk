@@ -43,6 +43,10 @@ import { connectToChipzen, type EnvName, ENV_NAMES } from "./connect.js";
 import { DEFAULT_RETRY_POLICY, type RetryPolicy } from "./retry.js";
 import { runExternalBot, type BotFactory } from "./external.js";
 
+/** The variables the MCP server and the reference client read too. */
+const BOT_ID_ENV_VAR = "CHIPZEN_BOT_ID";
+const TOKEN_ENV_VAR = "CHIPZEN_EXTBOT_TOKEN";
+
 /** Parsed `run-external` arguments. */
 export interface RunExternalArgs {
   botFile: string;
@@ -222,9 +226,10 @@ export function selectBotClass(
  * Resolve `(url, token, retryPolicy, config)` for `runExternalBot`.
  *
  * 1. A verbatim `[external_api].url` in config wins outright; token comes
- *    from `--token` > config token.
+ *    from `--token` > config token > `$CHIPZEN_EXTBOT_TOKEN`.
  * 2. Otherwise the URL is env-derived: need a `bot_id` (`--bot-id` >
- *    config) and call `connectToChipzen` to build the lobby URL.
+ *    config > `$CHIPZEN_BOT_ID`) and call `connectToChipzen` to build the
+ *    lobby URL. The token is resolved as in 1.
  *
  * @throws Error if neither a config URL nor a bot_id is available.
  */
@@ -236,21 +241,23 @@ export function resolveConnection(opts: {
   retryPolicy?: RetryPolicy;
 }): { url: string; token: string | null; retryPolicy: RetryPolicy; config: ChipzenConfig | null } {
   const policy = opts.retryPolicy ?? DEFAULT_RETRY_POLICY;
+  // An empty variable counts as not set, as for $CHIPZEN_ENV.
+  const token = opts.token ?? opts.config?.token ?? (process.env[TOKEN_ENV_VAR] || null);
 
   // Branch 1: verbatim URL in config wins outright. No bot_id resolution
   // and no env mapping needed.
   const configUrl = opts.config ? opts.config.url : null;
   if (configUrl !== null) {
-    const token = opts.token !== null ? opts.token : opts.config ? opts.config.token : null;
     return { url: configUrl, token, retryPolicy: policy, config: opts.config };
   }
 
-  const botId = opts.botId ?? (opts.config ? opts.config.botId : null);
+  const botId = opts.botId ?? opts.config?.botId ?? process.env[BOT_ID_ENV_VAR];
   if (!botId) {
     throw new Error(
       "No lobby URL is configured. Either:\n" +
         "  - Pass --bot-id <id> on the command line, or\n" +
         "  - Set [external_api].bot_id in chipzen.toml, or\n" +
+        `  - Set the ${BOT_ID_ENV_VAR} environment variable, or\n` +
         "  - Set [external_api].url in chipzen.toml for a verbatim URL.",
     );
   }
@@ -259,7 +266,6 @@ export function resolveConnection(opts: {
     retryPolicy: policy,
     config: opts.config,
   });
-  const token = opts.token !== null ? opts.token : conn.token;
   return { url: conn.url, token, retryPolicy: conn.retryPolicy, config: conn.config };
 }
 
@@ -302,8 +308,10 @@ export function printRunExternalHelp(): void {
   console.log("");
   console.log("Options:");
   console.log("  --env <prod|staging|local>  Target environment. Defaults to $CHIPZEN_ENV, else prod.");
-  console.log("  --token <cz_extbot_...>      External-API token. Overrides [external_api].token.");
-  console.log("  --bot-id <uuid>              External-API bot UUID. Overrides [external_api].bot_id.");
+  console.log("  --token <cz_extbot_...>      External-API token. Overrides [external_api].token,");
+  console.log(`                               which overrides $${TOKEN_ENV_VAR}.`);
+  console.log("  --bot-id <uuid>              External-API bot UUID. Overrides [external_api].bot_id,");
+  console.log(`                               which overrides $${BOT_ID_ENV_VAR}.`);
   console.log("  --bot-class <name>           Bot subclass to run when the file exports more than one.");
   console.log("  --max-matches <int>          Stop after this many matches. Default: run until lobby closes.");
   console.log("  --no-safe-mode               Let a decide() error crash the process (exit non-zero).");

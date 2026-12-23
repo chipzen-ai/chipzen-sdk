@@ -44,7 +44,10 @@ use crate::client::{
     SessionContext,
 };
 use crate::close_codes::protocol_close_log;
-use crate::config::{load_chipzen_config, resolve_token, ChipzenConfig};
+use crate::config::{
+    _flag_file_or_env, load_chipzen_config, resolve_token, ChipzenConfig, BOT_ID_ENV_VAR,
+    TOKEN_ENV_VAR,
+};
 use crate::connect::{connect_to_chipzen, EnvName};
 use crate::error::Error;
 use crate::lobby_liveness::{lobby_silence_log, LobbyLiveness, LobbySilenceTimeout};
@@ -290,8 +293,9 @@ impl RunExternalArgs {
 }
 
 /// The Rust equivalent of the `chipzen run-external` CLI: resolve config +
-/// env URL + token from `args` (and a discovered `chipzen.toml`), then run
-/// `factory`'s bot via [`run_external_bot`].
+/// env URL + token from `args`, a discovered `chipzen.toml` or the
+/// `CHIPZEN_BOT_ID` and `CHIPZEN_EXTBOT_TOKEN` variables, in that order, then
+/// run `factory`'s bot via [`run_external_bot`].
 ///
 /// Wire this into your bot binary's `main` — the scaffolded starter ships a
 /// `run-external` subcommand that calls it. `factory` produces one bot per
@@ -310,7 +314,21 @@ where
     B: Bot,
     F: Fn() -> B + Send + Sync + 'static,
 {
-    run_external_bot(factory, args.into_options()).await
+    let config = load_chipzen_config(None)?;
+    let file = config.as_ref();
+    let mut options = args.into_options();
+    options.bot_id = _flag_file_or_env(
+        options.bot_id,
+        file.and_then(|c| c.bot_id.as_ref()),
+        std::env::var(BOT_ID_ENV_VAR).ok(),
+    );
+    options.token = _flag_file_or_env(
+        options.token,
+        file.and_then(|c| c.token.as_ref()),
+        std::env::var(TOKEN_ENV_VAR).ok(),
+    );
+    options.config = config;
+    run_external_bot(factory, options).await
 }
 
 // ---------------------------------------------------------------------------

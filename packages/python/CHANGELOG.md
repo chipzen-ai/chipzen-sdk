@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`run-external` says what to do next.** After connecting it says that the bot
+  is waiting and how to get a first, unrated match. When the lobby refuses the
+  token, or answers HTTP 403, it explains why at the first refusal.
+- **`run-external` reads `CHIPZEN_BOT_ID` and `CHIPZEN_EXTBOT_TOKEN`**, the names
+  the MCP server and the reference client use. Flags and `chipzen.toml` win.
+- `init` also prints how to run the bot remotely, without Docker.
 - **One connection, a bot per game.** `run_external_bot` also takes a mapping
   from `game_type` to a bot (an instance, a class or a factory), for example
   `{"poker": MyPokerBot, "draw27": MyDrawBot}`. The `game_type` of each

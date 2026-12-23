@@ -98,9 +98,19 @@ async function initCli(args: string[]): Promise<void> {
     console.log("  npm install");
     console.log("  # Edit decide() in bot.js. Keep main() and the entry block at the bottom.");
     console.log("  npx chipzen-sdk validate .");
+    console.log("");
+    console.log("Then upload it, and the platform runs it:");
     console.log("  docker build --platform linux/amd64 -t my-bot:v1 .");
     console.log("  docker save my-bot:v1 | gzip > my-bot.tar.gz");
     console.log("  # Upload my-bot.tar.gz through the Chipzen web UI. See README.md.");
+    console.log("");
+    console.log("Or run it on this computer as a remote bot, without Docker:");
+    console.log("  # Create a remote bot and its token in the Chipzen web UI, and put both in a");
+    console.log("  # chipzen.toml file here:");
+    console.log("  #   [external_api]");
+    console.log('  #   bot_id = "<bot-uuid>"');
+    console.log('  #   token = "cz_extbot_..."');
+    console.log("  npx chipzen-sdk run-external bot.js");
   } catch (err) {
     console.error(`error: ${(err as Error).message}`);
     process.exit(1);

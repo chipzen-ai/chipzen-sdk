@@ -135,3 +135,21 @@ fn scaffolded_cargo_toml_names_binary_bot_for_dockerfile_compatibility() {
         "scaffolded Cargo.toml must name its binary `bot` so the Dockerfile's `cp target/release/bot ...` works"
     );
 }
+
+#[test]
+fn init_prints_both_ways_to_play() {
+    let parent = tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chipzen-sdk"))
+        .args(["init", "next_steps_bot", "--dir"])
+        .arg(parent.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(out.contains("docker build --platform linux/amd64 -t next_steps_bot:v1 ."));
+    assert!(out.contains("run-external"));
+    assert!(out.contains("chipzen.toml") && out.contains("[external_api]"));
+    let ignored =
+        fs::read_to_string(parent.path().join("next_steps_bot").join(".gitignore")).unwrap();
+    assert!(ignored.lines().any(|l| l == "chipzen.toml"));
+}
