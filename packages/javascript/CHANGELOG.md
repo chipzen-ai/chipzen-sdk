@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`validate` shows a poker bot the flop, turn and river.** `smoke_test` called
+  `decide()` on one preflop hand, and the `--check-connectivity` scenario
+  "across preflop/flop/turn" sent that same hand three times, so a bot that
+  crashed or hung on the flop passed. Each street is now a real state of its
+  own, and each decision is timed.
+- **`validate` uses the platform's 5 second limit** (`PLATFORM_TIMEOUT_MS`). It
+  failed a bot at 500 ms.
+- **`validate` fails a Big Bad Bots folder with no `Dockerfile`, or whose
+  `bot.js` never starts the bot** (`dockerfile`, `entry_main`), as it already
+  did for poker. Such an image builds and then dies at the start.
+
 ## [0.7.0] — 2026-12-07
 
 Minor release. It adds one public function, `isAllInOnlyRaise(state)`, and

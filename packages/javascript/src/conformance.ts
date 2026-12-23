@@ -141,7 +141,70 @@ export function _turnRequest(): Record<string, unknown> {
   return turnRequest();
 }
 
-function turnRequest(): Record<string, unknown> {
+/**
+ * One heads-up hand, street by street: what changes in `turn_request` from
+ * one decision to the next. You post the small blind on the button and call;
+ * the flop is checked to you, the opponent bets the turn, the river is
+ * checked to you. The same hand as the Python SDK's `conformance.STREETS`.
+ */
+export const STREETS = {
+  preflop: {
+    validActions: ["fold", "call", "raise"],
+    state: {
+      board: [] as string[],
+      pot: 15,
+      your_stack: 995,
+      opponent_stacks: [990],
+      to_call: 5,
+      min_raise: 20,
+      max_raise: 995,
+    },
+  },
+  flop: {
+    validActions: ["check", "raise"],
+    state: {
+      board: ["2s", "7d", "Tc"],
+      pot: 20,
+      your_stack: 990,
+      opponent_stacks: [990],
+      to_call: 0,
+      min_raise: 10,
+      max_raise: 990,
+    },
+  },
+  turn: {
+    validActions: ["fold", "call", "raise"],
+    state: {
+      board: ["2s", "7d", "Tc", "Kh"],
+      pot: 30,
+      your_stack: 990,
+      opponent_stacks: [980],
+      to_call: 10,
+      min_raise: 20,
+      max_raise: 990,
+    },
+  },
+  river: {
+    validActions: ["check", "raise"],
+    state: {
+      board: ["2s", "7d", "Tc", "Kh", "3c"],
+      pot: 40,
+      your_stack: 980,
+      opponent_stacks: [980],
+      to_call: 0,
+      min_raise: 10,
+      max_raise: 980,
+    },
+  },
+};
+export type Street = keyof typeof STREETS;
+
+/** The `turn_request` for one street of {@link STREETS}. */
+export function streetTurnRequest(street: Street): Record<string, unknown> {
+  return turnRequest(street);
+}
+
+function turnRequest(street: Street = "preflop"): Record<string, unknown> {
   return {
     type: "turn_request",
     match_id: MATCH_ID,
@@ -150,19 +213,13 @@ function turnRequest(): Record<string, unknown> {
     seat: 0,
     request_id: "req_1",
     timeout_ms: 5000,
-    valid_actions: ["fold", "call", "raise"],
+    valid_actions: [...STREETS[street].validActions],
     state: {
       hand_number: 1,
-      phase: "preflop",
-      board: [],
+      phase: street,
       your_hole_cards: ["Ah", "Kd"],
-      pot: 15,
-      your_stack: 995,
-      opponent_stacks: [990],
-      to_call: 5,
-      min_raise: 20,
-      max_raise: 995,
       action_history: [],
+      ...structuredClone(STREETS[street].state),
     },
   };
 }
@@ -214,8 +271,12 @@ function matchEnd(seq = 7): Record<string, unknown> {
   };
 }
 
-function turnRequestN(seq: number, requestId: string): Record<string, unknown> {
-  return { ...turnRequest(), seq, request_id: requestId };
+function turnRequestN(
+  seq: number,
+  requestId: string,
+  street: Street = "preflop",
+): Record<string, unknown> {
+  return { ...turnRequest(street), seq, request_id: requestId };
 }
 
 function turnResultN(seq: number): Record<string, unknown> {
@@ -781,11 +842,11 @@ function multiTurnScript(): string[] {
     roundStart(),
     turnRequestN(4, "req_1"),
     turnResultN(5),
-    phaseChange(6, "flop", ["2s", "7d", "Tc"]),
-    turnRequestN(7, "req_2"),
+    phaseChange(6, "flop", STREETS.flop.state.board),
+    turnRequestN(7, "req_2", "flop"),
     turnResultN(8),
-    phaseChange(9, "turn", ["2s", "7d", "Tc", "Kh"]),
-    turnRequestN(10, "req_3"),
+    phaseChange(9, "turn", STREETS.turn.state.board),
+    turnRequestN(10, "req_3", "turn"),
     turnResultN(11),
     roundResultN(12),
     matchEnd(13),

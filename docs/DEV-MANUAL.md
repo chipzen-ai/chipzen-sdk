@@ -663,9 +663,10 @@ exits non-zero on any failure. Categories:
   runtime sandbox forbids (disk-mutating utilities, network stacks
   outside `websockets`, subprocess spawners, etc.). Failing here means
   the bot would `bot_container_failed_to_attach` in production.
-- **`decide()` timeout sniff** — invokes `decide()` once with a canned
-  state and warns if the call took longer than 100 ms (warn) or 500 ms
-  (fail) on the test machine. Real production budget is resolved per match
+- **`decide()` on every street** (poker) — invokes `decide()` on a preflop,
+  flop, turn and river state. A crash fails. The slowest call warns above
+  100 ms and fails above the platform's 5 seconds, on the test machine (the
+  platform's processor is likely slower). Real production budget is resolved per match
   type, not per tier (§6.2).
 
 ### 4.2 Connectivity smoke test
