@@ -68,7 +68,7 @@ Stage 1 (builder):
   - python:3.12-slim @ <pinned digest>
   - pip install cython==3.0.* setuptools
   - COPY *.py
-  - cythonize -i bot.py        # produces bot.cpython-312-<arch>-linux-gnu.so
+  - cythonize -i *.py          # produces bot.cpython-312-<arch>-linux-gnu.so
   - rm *.py                    # remove the source so stage 2 cannot copy it
 
 Stage 2 (runtime):
