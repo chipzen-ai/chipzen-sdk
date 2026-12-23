@@ -46,7 +46,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -70,6 +70,13 @@ from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError
 from chipzen.config import ChipzenConfig, load_chipzen_config, resolve_token
 from chipzen.connect import EnvName, connect_to_chipzen
 from chipzen.lobby_retry import Cause, LobbyClose, LobbyRetry, cause_of_error
+from chipzen.lobby_state import (
+    LOBBY_STATE,
+    REASON_CONNECTED,
+    LobbyControl,
+    LobbyStateCallback,
+    report_state,
+)
 from chipzen.retry import DEFAULT_RETRY_POLICY, RetryPolicy
 
 logger = logging.getLogger("chipzen.external")
@@ -113,18 +120,14 @@ _STEP_MAX_BACKOFF_MS = 4_000
 #: before the SDK stops. The server gives a seat back 5 times in a match.
 _STEP_MAX_STALLED_CONNECTIONS = 5
 
-#: Lobby capabilities this SDK declares in its client ``hello``. Empty until the
-#: SDK can handle an inbound challenge push (``inbound_challenges``, the
-#: ``on_challenge`` follow-up, chipzen-ai/chipzen-sdk#280). Declaring a
-#: capability tells the server it may send frames that depend on it.
-_LOBBY_CAPABILITIES: tuple[str, ...] = ()
-
 #: The game of a ``matched`` push that names none
 #: (``docs/protocol/LAYER2-COMMON.md`` section 2: absent means poker).
 _DEFAULT_GAME_TYPE = "poker"
 
 
-def _lobby_client_hello(client_name: str, client_version: str) -> dict:
+def _lobby_client_hello(
+    client_name: str, client_version: str, capabilities: Sequence[str] = ()
+) -> dict:
     """Build the optional client ``hello`` sent on the lobby socket.
 
     Sent once per lobby connection, after the server ``hello``
@@ -134,6 +137,10 @@ def _lobby_client_hello(client_name: str, client_version: str) -> dict:
     that predates it drops the frame, so it never changes how the bot is
     matched.
 
+    Declaring a capability tells the server it may send frames that depend on
+    it, so ``capabilities`` holds only what this session handles and the server
+    ``hello`` offered.
+
     It is deliberately NOT part of the ``authenticate`` frame: that frame's
     strict field check closes the socket with 4001 on a server that does not
     know a field.
@@ -142,11 +149,19 @@ def _lobby_client_hello(client_name: str, client_version: str) -> dict:
         "type": "hello",
         "client_name": client_name,
         "client_version": client_version,
-        "capabilities": list(_LOBBY_CAPABILITIES),
+        "capabilities": list(capabilities),
     }
 
 
-async def _send_lobby_client_hello(ws: Any, client_name: str, client_version: str) -> None:
+def _offers(server_hello: Mapping[str, Any], capability: str) -> bool:
+    """Whether the server's lobby ``hello`` lists ``capability``."""
+    offered = server_hello.get("capabilities")
+    return isinstance(offered, list) and capability in offered
+
+
+async def _send_lobby_client_hello(
+    ws: Any, client_name: str, client_version: str, capabilities: Sequence[str] = ()
+) -> None:
     """Send the lobby client ``hello``, best effort.
 
     The server may already have closed the socket right after its own
@@ -156,7 +171,7 @@ async def _send_lobby_client_hello(ws: Any, client_name: str, client_version: st
     (the ``evict``), or reports the close the same way it did before this
     frame existed.
     """
-    frame = json.dumps(_lobby_client_hello(client_name, client_version))
+    frame = json.dumps(_lobby_client_hello(client_name, client_version, capabilities))
     try:
         await ws.send(frame)
     except (websockets.ConnectionClosed, ConnectionError):
@@ -507,6 +522,8 @@ async def _run_lobby_once(
     refused: set[str] | None = None,
     silence_timeout: float | None = DEFAULT_LOBBY_SILENCE_TIMEOUT_S,
     close: LobbyClose | None = None,
+    lobby: LobbyControl | None = None,
+    on_lobby_state: LobbyStateCallback | None = None,
 ) -> str:
     """Hold ONE lobby connection and dispatch every ``matched`` it delivers.
 
@@ -545,6 +562,9 @@ async def _run_lobby_once(
     seat this client at: their game is one it cannot play, or its reconnect to a
     step game was refused. Such a match is recorded once as a result with no
     ``end``, and a later ``matched`` for it is ignored.
+
+    ``lobby`` (caller-owned) can send on this connection once the server's
+    ``hello`` has offered lobby states. The caller detaches it afterwards.
 
     ``factory`` is one bot factory for every match, or a ``{game_type:
     factory}`` mapping: then the ``matched`` push's ``game_type`` picks it.
@@ -617,6 +637,7 @@ async def _run_lobby_once(
         await ws.send(json.dumps({"type": "authenticate", "token": token}))
         liveness = _LobbyLiveness(silence_timeout)
         hello_sent = False  # one client hello per lobby connection
+        has_states = False  # this connection opted in to lobby states
         while not stop.is_set():
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=_LOBBY_RECV_TIMEOUT_S)
@@ -662,7 +683,14 @@ async def _run_lobby_once(
                     # Optional and additive: a server that predates it drops
                     # the frame and the session carries on unchanged.
                     hello_sent = True
-                    await _send_lobby_client_hello(ws, client_name, client_version)
+                    has_states = _offers(msg, LOBBY_STATE)
+                    await _send_lobby_client_hello(
+                        ws, client_name, client_version, [LOBBY_STATE] if has_states else []
+                    )
+                    if lobby is not None:
+                        lobby._attach(ws, offered=has_states)
+                    if has_states:
+                        report_state(on_lobby_state, "IN_LOBBY", REASON_CONNECTED)
             elif mtype == "matched":
                 try:
                     gateway_url = resolve_gateway_url(lobby_url, msg["gateway_ws_url"])
@@ -748,6 +776,8 @@ async def _run_lobby_once(
             elif mtype == "evict":
                 logger.warning("lobby: evicted (replaced by a newer connection)")
                 return "evicted"
+            elif mtype == LOBBY_STATE and has_states and isinstance(msg.get("state"), str):
+                report_state(on_lobby_state, msg["state"], str(msg.get("reason") or ""))
             else:
                 logger.debug("lobby: ignoring frame type=%s", mtype)
     return "stopped" if stop.is_set() else "closed"
@@ -847,6 +877,8 @@ async def run_external_bot(
     user_agent: str | None = None,
     supported_games: list[str] | None = None,
     lobby_silence_timeout: float | None = DEFAULT_LOBBY_SILENCE_TIMEOUT_S,
+    lobby: LobbyControl | None = None,
+    on_lobby_state: LobbyStateCallback | None = None,
 ) -> list[dict]:
     """Run a bot on the Chipzen external-API remote-play path.
 
@@ -891,8 +923,8 @@ async def run_external_bot(
             and 5 connections in a row without a new request are the limit.
         client_name / client_version: Sent in the per-match ``hello``
             handshake, and in the client ``hello`` sent once per lobby
-            connection after the server's lobby ``hello`` (with an empty
-            ``capabilities`` list). ``client_version`` defaults to the
+            connection after the server's lobby ``hello`` (with the
+            ``capabilities`` both sides have). ``client_version`` defaults to the
             installed SDK version.
         safe_mode: When ``True`` (default), an exception in ``bot.decide()`` is
             logged and folded — a transient bug won't forfeit a competitive
@@ -921,6 +953,17 @@ async def run_external_bot(
             (chipzen-ai/chipzen-sdk#136). In-flight matches are not affected:
             they play on their own sockets. ``None`` turns the check off. Sends
             nothing new on the wire.
+        lobby: A :class:`chipzen.LobbyControl`, to take the bot out of the
+            lobby and back in while it stays connected. Without one the bot is
+            in the lobby for as long as it is connected, unless an account
+            limit takes it out.
+        on_lobby_state: Called as ``on_lobby_state(state, reason)`` with
+            ``"IN_LOBBY"`` or ``"CONNECTED"`` when a connection starts (always
+            in the lobby, reason ``"connected"``), as the answer to a
+            ``LobbyControl`` request (``"requested"``), and when the server
+            changes the state itself (another reason; more may be added). Not
+            called on a server that does not offer lobby states. It runs on the
+            event loop, so keep it short.
 
     Returns:
         A list of per-match result dicts (``{"match_id", "end"}``), one per
@@ -1019,6 +1062,8 @@ async def run_external_bot(
                 refused=refused,
                 silence_timeout=lobby_silence_timeout,
                 close=close,
+                lobby=lobby,
+                on_lobby_state=on_lobby_state,
             )
         except (OSError, websockets.WebSocketException) as exc:
             # connect() itself failed, or a send did.
@@ -1026,6 +1071,9 @@ async def run_external_bot(
             if close.code is None:
                 error = exc
             status = "evicted" if close.replaced else "closed"
+        finally:
+            if lobby is not None:
+                lobby._detach()
         if status in ("stopped", "evicted") or fatal or stop.is_set():
             break
 

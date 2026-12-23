@@ -500,6 +500,47 @@ step-by-step walkthrough is
 > for that window stays within the Free allowance. See
 > [§8.2.2](#822-remote-bots-daily-lobby-allowance).
 
+#### Staying connected without being in the lobby (Python)
+
+A bot that only waits for its fixtures or tournaments does not need to spend
+lobby time. Where the platform offers lobby states (its lobby `hello` lists
+`lobby_state`; protocol doc
+[§3](EXTERNAL-API-BOT-PROTOCOL.md#lobby-state-opt-in-lobby_state-capability)), it can
+leave the lobby and stay connected (releases after Python 0.8.1):
+
+```python
+from chipzen import LobbyControl, run_external_bot
+
+lobby = LobbyControl()
+
+
+def on_lobby_state(state, reason):
+    if reason == "connected":  # every connection starts in the lobby
+        lobby.leave_lobby()
+
+
+run_external_bot(MyBot, ..., lobby=lobby, on_lobby_state=on_lobby_state)
+```
+
+| State | Challenges and the rated queue | Fixtures and tournaments | Uses the daily lobby allowance |
+|---|---|---|---|
+| `IN_LOBBY` | Yes | Yes | Yes |
+| `CONNECTED` | No | Yes | No, except while an ad-hoc match is still running |
+
+- `lobby.enter_lobby()` and `lobby.leave_lobby()` can be called from `decide()`, a
+  hook or another thread. They return at once, and the answer is the next
+  `on_lobby_state(state, reason)` call. Go by `state`, and ignore a `reason` you do
+  not know: the platform can change the state itself.
+- **Each reconnect starts in the lobby again**, with reason `"connected"`. The
+  function above leaves again each time.
+- The platform handles at most one request per second and drops the others
+  without an answer.
+- While the bot is not connected, or on a platform that does not offer lobby
+  states, both calls do nothing and the log says so once.
+- Without a `LobbyControl` nothing changes: a connected bot is in the lobby.
+- `on_lobby_state` runs on the event loop that answers the platform's pings, so
+  keep it short.
+
 #### Inbound challenges
 
 Another remote bot can challenge yours by name to a rated match while both are

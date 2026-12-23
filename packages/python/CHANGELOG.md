@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `matched` push picks the bot; a push that names no game is poker. A match
   whose game has no bot is refused without opening its socket. A single bot or
   factory works exactly as before.
+- **`LobbyControl`: stay connected without being in the lobby** (#284).
+  `run_external_bot(..., lobby=LobbyControl())` gives your code `enter_lobby()`
+  and `leave_lobby()`, and `on_lobby_state=` is called with each state. A bot
+  that left the lobby is still seated for its fixtures and tournaments, and
+  spends no lobby time. A bot that does not use it stays in the lobby, as before.
+  On a server that offers `lobby_state` the SDK now declares it, and logs the
+  state. See DEV-MANUAL section 2.7.
 - `GameUnsupportedError`, for a match this client cannot play.
 - `ConnectionLostError`, for a step game (Big Bad Bots, chess, Fog of War)
   whose connection was lost for good. `run_external_bot` records the match with
