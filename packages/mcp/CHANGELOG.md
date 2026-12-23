@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   legal move, with a warning in the log. The default is still poker only, and
   poker matches are played exactly as before. This needs a `chipzen-bot` newer
   than 0.8.1.
+- **`challenge_house_bot` takes a `game_type`.** Without one it starts a poker
+  match, as before. A refusal passes on the platform's sentence, and
+  `retry_after_s` when it says how long to wait.
+- **One chess match at a time.** While one is being played, a second challenge
+  is refused (`error: "match_running"`), and a chess match that starts any other
+  way is not taken: the seat stays empty, with a warning in the log. Poker
+  matches are not limited by this.
 
 ### Changed
 
