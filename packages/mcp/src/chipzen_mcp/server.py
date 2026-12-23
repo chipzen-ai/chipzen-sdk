@@ -84,6 +84,7 @@ from chipzen_mcp.config import (
 )
 from chipzen_mcp.games import MOVE_GAMES
 from chipzen_mcp.housebot import HttpPost, request_house_bot_challenge
+from chipzen_mcp.log_guard import LogGuard
 from chipzen_mcp.matchmaking import (
     HttpRequest,
     request_join_rated_queue,
@@ -1140,14 +1141,20 @@ def _serve_unconfigured() -> int:
     return 0
 
 
-def main() -> int:
-    """Console entrypoint (``chipzen-mcp``): stdio transport."""
-    # stdout belongs to the MCP protocol -- log to stderr only.
+def _configure_logging() -> None:
+    """The process log: stderr only, because stdout belongs to the MCP protocol."""
+    handler = logging.StreamHandler(sys.stderr)
+    handler.addFilter(LogGuard())
     logging.basicConfig(
-        stream=sys.stderr,
+        handlers=[handler],
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+
+
+def main() -> int:
+    """Console entrypoint (``chipzen-mcp``): stdio transport."""
+    _configure_logging()
     try:
         config = load_config()
     except McpConfigError as exc:

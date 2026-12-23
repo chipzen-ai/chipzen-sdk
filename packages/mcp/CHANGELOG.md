@@ -31,6 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have made (`ply // 2`), and never less than 0. Then the fallback is played, so
   one slow answer can't spend the whole bank. The bridge always stops waiting
   500 ms before the request's time ends, so that the fallback arrives in time.
+- **A list, per game, of what the tools may show of a chess match**
+  (`payloads.py`). A turn shows `side`, `ply`, `fen`, `last_move`,
+  `legal_moves` and `clock`; `get_match_state` adds `start_fen` and `moves`. A
+  field that is not listed is not shown, and a game without a list shows
+  nothing. The log follows the same rule during such a match: it names no move,
+  and a line that could quote the game says `(withheld)`. Poker's replies and
+  log lines are unchanged.
 
 ### Changed
 

@@ -35,6 +35,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Coroutine
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -68,6 +69,11 @@ MAX_FINISHED_MATCHES = 50
 
 #: The ``game_type`` of :class:`BridgeBot`'s matches.
 POKER = "poker"
+
+#: The game of the match this code runs for. Set when a match's bot is made, and
+#: inherited by the match's tasks and threads; :mod:`chipzen_mcp.log_guard` reads
+#: it for each log line.
+match_game: ContextVar[str] = ContextVar("match_game", default=POKER)
 
 #: Outcomes of :meth:`TurnRegistry.submit_action` (mapped 1:1 onto ``act``'s
 #: response by :func:`chipzen_mcp.server.act_impl`).
@@ -122,19 +128,21 @@ class TurnSnapshot:
     published_at: float
     deadline_at: float
     state: dict[str, Any]
+    #: More of the state, for ``get_match_state`` only. Poker has none.
+    detail: dict[str, Any] = field(default_factory=dict)
 
     def remaining_ms(self, now: float | None = None) -> int:
         """Milliseconds until the bridge's local fallback deadline (>= 0)."""
         now = time.time() if now is None else now
         return max(0, int((self.deadline_at - now) * 1000))
 
-    def to_payload(self) -> dict[str, Any]:
+    def to_payload(self, *, detail: bool = False) -> dict[str, Any]:
         """JSON-safe view returned by ``wait_for_turn`` / ``get_match_state``."""
         return {
             "match_id": self.match_id,
             "request_id": self.request_id,
             "remaining_ms": self.remaining_ms(),
-            "state": self.state,
+            "state": {**self.state, **self.detail} if detail else self.state,
         }
 
 
@@ -600,7 +608,7 @@ class TurnRegistry:
                 return None
             view = record.to_summary()
             view["turn"] = (
-                record.last_turn.to_payload()
+                record.last_turn.to_payload(detail=True)
                 if record.pending is not None and record.last_turn is not None
                 else None
             )
@@ -1151,12 +1159,15 @@ class ExternalSession:
         from chipzen_mcp.move_bridge import make_move_bridge
 
         def poker() -> BridgeBot:
+            match_game.set(POKER)
             return BridgeBot(self._registry)
 
         def move_game(game_type: str) -> Callable[[], ChipzenBot]:
-            return lambda: make_move_bridge(
-                game_type, self._registry, match_id=self._tap.matched_id
-            )
+            def make() -> ChipzenBot:
+                match_game.set(game_type)
+                return make_move_bridge(game_type, self._registry, match_id=self._tap.matched_id)
+
+            return make
 
         games = self._config.supported_games
         if set(games) == {POKER}:

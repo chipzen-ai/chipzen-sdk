@@ -25,6 +25,7 @@ from chipzen_mcp.bridge import ExternalSession, TurnRegistry
 from chipzen_mcp.config import ENV_BOT_ID, ENV_SUPPORTED_GAMES, ENV_TOKEN, McpConfig, load_config
 from chipzen_mcp.games import MOVE_GAMES
 from chipzen_mcp.move_bridge import MoveBridgeBot, make_move_bridge
+from chipzen_mcp.payloads import GAME_FIELDS, GameFields
 from chipzen_mcp.server import act_impl, build_server
 
 # isort: split
@@ -179,7 +180,8 @@ async def test_an_unanswered_turn_gets_a_random_legal_move(
     assert all(t["remaining_ms"] <= 500 for t in turns)
     assert late["error"] == "no_pending_turn"
     [line] = [r.getMessage() for r in caplog.records if r.name == LOGGER]
-    assert "m1" in line and "req_m1_6" in line and legal[-1] in line
+    assert "m1" in line and "req_m1_6" in line
+    assert not any(move in line for move in legal)
 
 
 class _FogMatch(Match):
@@ -200,8 +202,11 @@ class _FogMatch(Match):
         await seat.send({"type": "match_end", "reason": "complete", "results": [{"seat": 0}]})
 
 
-async def test_a_new_game_needs_only_its_id_and_bot_class(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_new_game_needs_only_its_id_bot_class_and_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setitem(MOVE_GAMES, "fogofwar", FogOfWarBot)
+    monkeypatch.setitem(GAME_FIELDS, "fogofwar", GameFields(turn=frozenset({"legal_moves"})))
     env = {ENV_TOKEN: TOKEN, ENV_BOT_ID: "b1", ENV_SUPPORTED_GAMES: "poker,fogofwar"}
     match = _FogMatch()
     async with _online([match], load_config(env).supported_games) as (platform, agent):
