@@ -92,6 +92,9 @@ impl MessageWriter for CapturingWriter {
 // Canned scripts
 // ---------------------------------------------------------------------------
 
+const FLOP: &[&str] = &["2s", "7d", "Tc"];
+const TURN: &[&str] = &["2s", "7d", "Tc", "Kh"];
+
 fn server_hello() -> Value {
     json!({
         "type": "hello",
@@ -128,20 +131,41 @@ fn round_start() -> Value {
     })
 }
 
-fn turn_request_n(seq: u64, request_id: &str) -> Value {
+/// One decision of a heads-up hand. You post the small blind on the button and
+/// call; the flop is checked to you, and the opponent bets the turn. The same
+/// hand as the Python and JavaScript harnesses play.
+fn turn_request_n(seq: u64, request_id: &str, street: &str) -> Value {
+    let (valid_actions, board, pot, your_stack, opponent_stack, to_call, min_raise) = match street {
+        "flop" => (json!(["check", "raise"]), FLOP, 20, 990, 990, 0, 10),
+        "turn" => (json!(["fold", "call", "raise"]), TURN, 30, 990, 980, 10, 20),
+        _ => (
+            json!(["fold", "call", "raise"]),
+            &[][..],
+            15,
+            995,
+            990,
+            5,
+            20,
+        ),
+    };
     json!({
         "type": "turn_request",
         "match_id": MATCH_ID,
         "seq": seq,
         "request_id": request_id,
-        "valid_actions": ["fold", "call", "raise"],
+        "valid_actions": valid_actions,
         "state": {
             "hand_number": 1,
-            "phase": "preflop",
+            "phase": street,
+            "board": board,
             "your_hole_cards": ["Ah", "Kd"],
-            "to_call": 5,
-            "min_raise": 20,
-            "max_raise": 995,
+            "pot": pot,
+            "your_stack": your_stack,
+            "opponent_stacks": [opponent_stack],
+            "to_call": to_call,
+            "min_raise": min_raise,
+            "max_raise": your_stack,
+            "action_history": [],
         },
     })
 }
@@ -204,7 +228,7 @@ fn full_match_script() -> Vec<String> {
         server_hello(),
         match_start(),
         round_start(),
-        turn_request_n(4, "req_1"),
+        turn_request_n(4, "req_1", "preflop"),
         turn_result_n(5),
         round_result_n(6),
         match_end_n(7),
@@ -223,13 +247,13 @@ fn multi_turn_script() -> Vec<String> {
         server_hello(),
         match_start(),
         round_start(),
-        turn_request_n(4, "req_1"),
+        turn_request_n(4, "req_1", "preflop"),
         turn_result_n(5),
-        phase_change(6, "flop", &["2s", "7d", "Tc"]),
-        turn_request_n(7, "req_2"),
+        phase_change(6, "flop", FLOP),
+        turn_request_n(7, "req_2", "flop"),
         turn_result_n(8),
-        phase_change(9, "turn", &["2s", "7d", "Tc", "Kh"]),
-        turn_request_n(10, "req_3"),
+        phase_change(9, "turn", TURN),
+        turn_request_n(10, "req_3", "turn"),
         turn_result_n(11),
         round_result_n(12),
         match_end_n(13),
@@ -248,7 +272,7 @@ fn action_rejected_script() -> Vec<String> {
         server_hello(),
         match_start(),
         round_start(),
-        turn_request_n(4, "req_1"),
+        turn_request_n(4, "req_1", "preflop"),
         action_rejected(5, "req_1"),
         turn_result_n(6),
         round_result_n(7),
@@ -270,7 +294,7 @@ fn retry_storm_script() -> Vec<String> {
         server_hello(),
         match_start(),
         round_start(),
-        turn_request_n(4, "req_1"),
+        turn_request_n(4, "req_1", "preflop"),
         action_rejected(5, "req_1"),
         action_rejected(6, "req_1"),
         action_rejected(7, "req_1"),

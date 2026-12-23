@@ -172,3 +172,31 @@ async fn retry_storm_scenario_confirms_four_turn_actions_total() {
         storm.message
     );
 }
+
+/// Records what `decide` is shown.
+struct StreetLog(std::sync::Arc<std::sync::Mutex<Vec<(String, usize)>>>);
+impl Bot for StreetLog {
+    fn decide(&mut self, state: &GameState) -> Action {
+        assert_eq!(
+            state.valid_actions.iter().any(|a| a == "check"),
+            state.to_call == 0
+        );
+        assert!(state.min_raise <= state.max_raise && state.max_raise <= state.your_stack);
+        let seen = (state.phase.clone(), state.board.len());
+        self.0.lock().unwrap().push(seen);
+        if state.to_call == 0 {
+            Action::Check
+        } else {
+            Action::Call
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_multi_turn_scenario_shows_a_real_flop_and_turn() {
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    run_conformance_checks(StreetLog(log.clone()), RunConformanceOptions::default()).await;
+    let seen = log.lock().unwrap().clone();
+    let shown = |phase: &str, cards: usize| seen.contains(&(phase.to_string(), cards));
+    assert!(shown("preflop", 0) && shown("flop", 3) && shown("turn", 4));
+}
