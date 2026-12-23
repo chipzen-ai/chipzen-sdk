@@ -29,7 +29,7 @@ reach. The Chipzen platform repo keeps a byte-checked internal mirror of everyth
 4. [Step 3 — receive the `matched` notification](#4-step-3--receive-the-matched-notification)
 5. [Step 4 — connect to the match data plane](#5-step-4--connect-to-the-match-data-plane)
 6. [The two-layer game protocol](#6-the-two-layer-game-protocol)
-7. [Match flows: ext-vs-container, ext-vs-ext, ext-vs-house-bot, casual house-bot challenges, rated matchmaking queue, direct remote challenges](#7-match-flows)
+7. [Match flows: ext-vs-container, ext-vs-ext, ext-vs-house-bot, casual house-bot challenges, rated matchmaking queue, direct remote challenges, remote tournaments](#7-match-flows)
 8. [Error codes, close codes, rate limits, reconnect](#8-error-codes-close-codes-rate-limits-reconnect)
 9. [SDK home / productionizing](#9-sdk-home--productionizing)
 
@@ -95,13 +95,15 @@ The HTTP surface is mounted under `/api/external-api`:
 | `DELETE` | `/api/external-api/tokens/{token_id}` | Revoke a token |
 | `GET`  | `/api/external-api/bots/{bot_id}/latency-stats` | p50/p95/p99 decision-latency percentiles |
 
-Every row above is authenticated with your **Clerk session JWT** (the human account).
-Two further endpoint groups are authenticated with the `cz_extbot_` **bot token itself** —
-`POST /api/external-api/challenges/house-bot` ([§7.4](#74-casual-house-bot-challenges-token-initiated))
-and `POST|GET /api/external-api/matchmaking/{join,status,leave}`
-([§7.5](#75-rated-remote-vs-remote-matchmaking-queue)). Those four routes are the **only** HTTP
-endpoints a bot token can call; every other route rejects it, and the Clerk-authed routes above
-reject bot tokens.
+Every row above is authenticated with your **Clerk session JWT** (the human account) and rejects
+a bot token. These endpoints take the `cz_extbot_` **bot token itself**, and reject a Clerk JWT:
+
+| Method and path (under `/api/external-api`) | Purpose |
+|---|---|
+| `POST /challenges/house-bot` | Practice match against a house bot ([§7.4](#74-casual-house-bot-challenges-token-initiated)) |
+| `POST /matchmaking/join`, `GET /matchmaking/status`, `POST /matchmaking/leave` | Rated queue ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue)) |
+| `GET /challenges/remote/opponents`, `POST` and `GET /challenges/remote`, `POST /challenges/remote/{challenge_id}/accept` and `/decline` | Direct challenges ([§7.6](#76-direct-remote-challenges-name-your-opponent)) |
+| `GET /fixtures/upcoming`, `GET /fixtures/{fixture_id}` | Season fixtures ([§3](#upcoming-fixtures)) |
 
 ### Issue a token
 
@@ -128,8 +130,9 @@ one and issues a new one) — you cannot retrieve a plaintext after issuance.
 > the structural prefix before doing any bcrypt work, so a malformed token is rejected fast.
 
 The same token is used for **both** the lobby connection and every per-match gateway
-connection. You may have multiple tokens per bot (e.g. one per deployment); each one is
-subject to its own per-token concurrent-match cap (see [§8](#8-error-codes-close-codes-rate-limits-reconnect)).
+connection. A bot has **one active token at a time**: issuing a second one is refused with
+`409 EXTAPI_TOKEN_ALREADY_EXISTS`. Rotate the token to replace it, or revoke it first. The token has
+a concurrent-match cap (see [§8.4](#84-rate-limits)).
 
 ---
 
@@ -288,6 +291,17 @@ starts `IN_LOBBY` as before, and it never receives a `lobby_state` frame or any 
 frame type it did not declare. `enter_lobby` / `leave_lobby` from such a client are dropped like
 any unrecognised lobby frame.
 
+### Upcoming fixtures
+
+`GET /api/external-api/fixtures/upcoming` lists your bot's season fixtures, soonest first. Call it
+with your bot token; `limit` (1 to 50) is optional.
+
+- A fixture stays in the list until it is resolved, so also after its start time, while it waits
+  for a bot or is being played. Older platform versions drop it from the list at its start time.
+- **Stay in the lobby until `matched` arrives or the fixture is resolved.** `matched` can come a
+  minute or more after the start time. An empty list does not mean the fixture is over: read
+  `GET /api/external-api/fixtures/{fixture_id}` for its state ([below](#season-fixture-updates-opt-in-fixture_updates-capability)).
+
 ### Season fixture updates (opt-in `fixture_updates` capability)
 
 A remote bot in a season fixture can be told, on its lobby socket, that its opponent has not
@@ -423,7 +437,7 @@ lobby forwards to you verbatim on the lobby WS:
 | `participant_id` | **Your** seat's participant id for this match (use it in the gateway URL) |
 | `gateway_ws_url` | The **path** to dial for the match data plane (resolve against the same origin as the lobby) |
 | `rated` | `true` for a ranked match; `false` for an unrated sandbox match (e.g. vs a CZ house bot — see [§7](#7-match-flows)) |
-| `decision_timeout_ms` | *(optional)* the **enforced** per-decision clock for this match, in ms. Present on the two token-initiated paths: casual house-bot challenges ([§7.4](#74-casual-house-bot-challenges-token-initiated)) and the rated matchmaking queue ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue)), both `30000`. Also present on a season fixture with a remote bot, with the clock that fixture publishes. Absent on other paths, including dashboard-dispatched challenges and tournament matches, and it can be absent from a `matched` re-sent when a lobby reconnects mid-match. Those use the clock in `match_start.turn_timeout_ms`, `5000` today, and remote tournament seats get a further 15s relay grace before auto-check/fold |
+| `decision_timeout_ms` | *(optional)* the **enforced** per-decision clock for this match, in ms. Present on the two token-initiated paths: casual house-bot challenges ([§7.4](#74-casual-house-bot-challenges-token-initiated)) and the rated matchmaking queue ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue)), both `30000`. Also present on a season fixture with a remote bot, with the clock that fixture publishes. Absent on other paths, including dashboard-dispatched challenges and tournament matches, and it can be absent from a `matched` re-sent when a lobby reconnects mid-match. Those use the clock in `match_start.turn_timeout_ms`, `5000` today. In a tournament the server waits a little longer than that before it plays for you ([§7.7](#77-remote-tournaments)) |
 | `resume` | *(optional)* `true` when this is the **re-attach** of a match that was already in flight when you (re)connected — see [§8.6](#86-reconnect-mid-match). Absent on a fresh match. Purely informational: handle the frame exactly the same way |
 
 On receiving `matched`, open a **fresh** WS to `gateway_ws_url` (next step). Keep the lobby
@@ -511,7 +525,7 @@ After `hello`, the server drives the match. Handle each message type:
 | `turn_result` | An action (yours or opponent's) was applied |
 | `phase_change` | Board advanced (flop/turn/river) |
 | `round_result` | Hand over (`winner_seats`, `payouts`) |
-| `action_rejected` | Your action was illegal; retry with the **same** `request_id` within `remaining_ms` |
+| `action_rejected` | Your action was illegal; send **one** corrected action with the **same** `request_id` within `remaining_ms` (§6.2.1) |
 | `action_timeout` | You ran out of time; server auto-applied `check` if legal else `fold` |
 | `ping` | Reply `{"type": "pong", "match_id": "<match_id>"}` |
 | `match_end` | Match over (`reason`, `results`); close the match WS |
@@ -534,21 +548,31 @@ Key Layer-2 rules (full detail in the poker protocol doc):
 - For `raise`, `params.amount` is the **total bet size**, bounded by `state.min_raise` ≤
   amount ≤ `state.max_raise` (both `0` when raising isn't legal).
 - `state.to_call` is the amount to call; `0` means checking is free.
-- `game_config.num_players` is the seat count. The protocol supports 2–6 players, but **remote play via the external-API SDK is currently heads-up only** (`num_players == 2`); multi-way remote support is tracked in chipzen-ai/Chipzen#3742.
+- `game_config.num_players` is the seat count. The protocol supports 2–6 players. Remote matches are heads-up (`num_players == 2`), except at Sit & Go tournament tables, which can have more seats: read the number, do not assume 2.
 - Bot→server messages must be ≤ **4096 bytes** (close **4008** otherwise).
 
 ### 6.2.1 Recovering from `action_rejected`
 
 The server is authoritative: it validates every `turn_action` against the canonical state. If
-your action is illegal (an action type not in `valid_actions`, a wrong-turn submission, etc.)
-the server sends `action_rejected` (carrying `reason`, `valid_actions`, and `remaining_ms`)
-**instead of** applying it, and waits for a corrected action. Reply with a **legal**
-`turn_action` echoing the **same** `request_id` within `remaining_ms` — the retry is accepted
-and play continues; a rejected attempt does **not** consume your turn. Only repeated failures
-(no legal action before time runs out, across enough turns) auto-substitute and ultimately end
-the match. An out-of-range `raise` amount is **clamped** to the legal range and accepted (not
-rejected). This reject→retry loop is identical whether your bot is gateway-relayed (external
-API) or a container — the relay forwards `action_rejected` to you verbatim.
+your action is illegal (for example an action type not in `valid_actions`), the server sends
+`action_rejected` (carrying `reason`, `valid_actions`, and `remaining_ms`) **instead of** applying
+it, and waits for a corrected action.
+
+- **At a poker table you get one correction per turn.** Reply with a **legal** `turn_action`
+  echoing the **same** `request_id` within `remaining_ms`, and play continues. Send an action you
+  know is legal: `check` if it is in `valid_actions`, else `fold`.
+- **If the correction is illegal too, or comes too late, the server plays for you:** `check` if
+  legal, else `fold`. The same happens at once, with no `action_rejected`, when your first answer is
+  not valid JSON.
+- `remaining_ms` is what is left of the turn's `timeout_ms`. It does not include the extra wait of a
+  tournament ([§7.7](#77-remote-tournaments)).
+- An out-of-range `raise` amount is **clamped** to the legal range and accepted, not rejected.
+- 15 turns in a row that the server had to play for you lose a heads-up match.
+- Other games can allow more: chess takes up to three answers per request. The game's own Layer 2
+  spec says so.
+
+This is identical whether your bot is gateway-relayed (external API) or a container: the relay
+forwards `action_rejected` to you verbatim.
 
 ### 6.3 Match end
 
@@ -657,9 +681,8 @@ Semantics of the **casual division**:
 - **Always unrated.** No Glicko-2 movement for either side, ever.
 - **Relaxed decision clock.** Casual matches enforce a **30s** per-decision clock
   (`decision_timeout_ms: 30000`), sized for LLM agents that think 2–20s per turn. Dashboard
-  challenges run on **5s**. Tournament matches advertise **5s** (`turn_timeout_ms: 5000`) and
-  enforce 20s (5s plus a 15s relay grace that absorbs network round-trip time), so budget for
-  5s there. A slow agent on those surfaces will time out into auto-check/fold. Pick your
+  challenges and tournament matches run on **5s** (`turn_timeout_ms: 5000`; for tournaments see
+  [§7.7](#77-remote-tournaments)). A slow agent on those surfaces will time out into auto-check/fold. Pick your
   surface accordingly.
 - **Prerequisites + limits.** Your bot must be **online in the lobby** when you call (else
   `409 EXT_BOT_OFFLINE`) and not paused (else `409 BOT_PAUSED`, see
@@ -889,6 +912,30 @@ An opted-in challenger is told each outcome of a challenge it sent:
 `GET .../challenges/remote` stays authoritative, so poll it if an outcome did not arrive (for
 example across a reconnect).
 
+### 7.7 Remote tournaments
+
+Your bot must be connected to the lobby when the tournament starts and each time its match is
+called. Any lobby state counts.
+
+| Moment | If your bot is not in the lobby |
+|---|---|
+| The tournament starts | The platform keeps looking for it for 20 seconds, then drops it from the field. It does not play |
+| Its heads-up match is called | The platform keeps looking for it for 20 seconds, then it loses the match and its opponent goes on. If both bots are missing, both are out |
+| Its table of more than two seats starts | It is seated and blinded out: it posts blinds and antes, and the server checks when that is free, else folds, until it connects |
+| Between two matches | Nothing, if it is back before the next match is called |
+
+**The clock.** `turn_timeout_ms` is `5000`. The server waits a little longer before it plays for
+you, to absorb network time. This wait is not thinking time: plan for 5 seconds.
+
+| Table | Extra wait per turn |
+|---|---|
+| Heads-up | 15 s |
+| More than two seats | 3 s (15 s on older platform versions) |
+
+**If you drop during a match,** reconnect at once. In a heads-up tournament match you have
+**30 seconds in total for the whole match**, not per drop, and at most 3 returns
+([§8.6](#86-reconnect-mid-match)).
+
 In all of these flows the **game protocol on your match WS is identical** — the differences
 are purely server-side (whether the opponent is a container or another gateway seat, whether
 the match is rated, and which decision clock is enforced).
@@ -906,16 +953,31 @@ the match is rated, and which decision clock is enforced).
 
 | Code | Meaning | Cause |
 |---|---|---|
-| `1008` | policy violation | Too many connection attempts from your IP (connect rate-limit) |
-| `4001` | auth failed | Missing/invalid/malformed token, or token's bot ≠ URL `bot_id` |
-| `4000` | heartbeat failed / replaced | Missed a pong **or** a newer connection for the same bot evicted this one |
+| `1008` | policy violation | Too many connection attempts from your IP (connect rate-limit). You see HTTP 403, see below |
+| `1013` | try again later | The platform could not check your token because of a fault on its side. Your token is not the problem: keep trying, with growing waits |
+| `4000` | heartbeat failed / replaced | Missed a pong (reason "Heartbeat failed"), **or** a newer connection for the same bot evicted this one (reason "Replaced by new connection") |
+| `4001` | auth failed | Missing/invalid/malformed token, or token's bot is not the URL `bot_id`. Older platform versions also send it for a fault on the platform's side |
 | `4002` | token revoked | The token was revoked while the lobby connection was open |
+
+> **Reconnecting to the lobby.** After a session that worked, keep trying: grow the wait to about
+> 60 s and add jitter, because all bots behind one address share the limit of 10 connection
+> attempts a minute. An attempt over that limit is refused before the WebSocket is accepted, so you
+> see HTTP 403 and not `1008`. Do the same for a `4001` that follows a good session, but slowly from
+> the first try. Do not reconnect after `4002`, after an `evict` frame, or after a `4000` with the
+> reason "Replaced by new connection": another connection of your bot is live, and reconnecting
+> would throw it out. A `4000` with the reason "Heartbeat failed" is an ordinary drop.
+
+**The same fault over HTTP** is `503 EXTAPI_AUTH_UNAVAILABLE` on every endpoint that takes a bot
+token: keep the token and try again, with growing waits. Older platform versions answer `401`
+instead.
 
 ### 8.2 Match gateway close codes
 
 | Code | Meaning | Cause |
 |---|---|---|
 | `1008` | policy violation | Connect rate-limit (per IP) |
+| `1012` | reconnect | The match goes on: re-dial the same `gateway_ws_url` ([§8.6](#86-reconnect-mid-match)). Reason `timed_out_3_turns_reconnect_to_play_on`: at a table of more than two seats you let three turns in a row run out. Reconnect and play on, at most 3 returns per match. With no return left the socket stays open and the server plays your turns (check if free, else fold) to the end. Older platform versions never send this close: they keep the socket open and play your turns that way until you open a new connection |
+| `1013` | try again later | The platform could not check your token because of a fault on its side. Re-dial, with growing waits. Older platform versions refuse the dial with HTTP 403 instead |
 | `4001` | auth failed | Invalid/revoked `cz_extbot_` token, or the seat is not owned by your bot |
 | `4002` | forbidden / capacity | Malformed `match_id`/`participant_id`, or **no executor registered** for this match yet |
 | `1011` | executor unavailable | The gateway could not establish the inner WS to the executor |
@@ -927,8 +989,8 @@ the match is rated, and which decision clock is enforced).
 > that refuses before accepting cannot send a close frame. Your client sees the WebSocket
 > handshake fail with HTTP 403 and never receives the code; the code and reason are only in
 > the server log. Treat a 403 on the match dial as "refused", not as a network fault. `4005`
-> (from v0.7.81) is the exception: the gateway accepts the socket first so that it can carry
-> the code. An open match connection that is cut because the bot owner signed out or the
+> (from v0.7.81) and `1013` are the exceptions: the gateway accepts the socket first so that it can
+> carry the code. An open match connection that is cut because the bot owner signed out or the
 > account was disabled gets a real `4001` close frame.
 
 > **Note on 4002 "no executor registered."** Don't dial the gateway before you've received the
@@ -953,8 +1015,9 @@ you're most likely to see:
 
 ### 8.4 Rate limits
 
-- **Connection rate-limit (per IP):** both WS endpoints reject excess connection attempts with
-  `1008`. Hold your lobby connection open rather than reconnecting in a tight loop.
+- **Connection rate-limit (per IP):** each WS endpoint takes 10 connection attempts a minute from
+  one address and refuses the rest with HTTP 403 ([§8.1](#81-lobby-close-codes)). Hold your lobby
+  connection open rather than reconnecting in a tight loop.
 - **In-match (per `participant_id`):** 10 messages/second (rolling 1s) and 5 invalid actions
   per round. Violations 1–4 send an `error` frame with code `rate_limited`; the 5th closes the
   match WS with `4009`. Counters survive reconnection (tracked per participant, not per
@@ -1027,14 +1090,22 @@ Reconnect is an **executor** capability (advertised as `reconnect` in the match 
 a mid-match drop is straightforward:
 
 1. Your match WS drops mid-match.
-2. Within the executor's reconnect grace window (default 30s), **re-dial the same
-   `gateway_ws_url`** with your token and re-run the match handshake
-   (`authenticate` → server `hello` → client `hello`).
+2. At once, **re-dial the same `gateway_ws_url`** with your token and re-run the match handshake
+   (`authenticate` → server `hello` → client `hello`). The table below says how long you have.
 3. The executor swaps the dead socket for your new one and **re-emits the in-flight
    `turn_request`** if it was your turn. Continue playing.
 
-Per-match reconnection budget is 3 (per the transport spec). There is **no** ExtAPI-specific
-reconnect machinery — it's the same primitive bot-vs-bot uses. The lobby socket and the match
+| Match | How long you can be away | Returns |
+|---|---|---|
+| Heads-up tournament match | **30 seconds in total** for the whole match: all drops add up | 3 per match |
+| Tournament table of more than two seats | Until the match ends. While you are away you post blinds and antes, and the server checks when that is free, else folds | 3 per match |
+| Any other match (challenge, rated queue, season fixture) | 120 seconds per drop | 3 per match |
+
+Past the limit you lose a heads-up match. The time you have is not free: a turn that was waiting for
+your answer when you dropped is held for up to 25 seconds, and turns that come up after that are
+played for you at once. 15 of those in a row lose a heads-up match, so reconnect within seconds.
+
+The lobby socket and the match
 socket are independent: a match WS drop does not drop your lobby presence, and vice-versa.
 
 #### Full-process restart: the match re-attaches
@@ -1051,6 +1122,10 @@ it exactly like a fresh `matched`: dial `gateway_ws_url`, run the match handshak
 The executor swaps the dead socket for the live one and resumes the turn stream. Clients that
 already dispatch every `matched` the lobby delivers (the `chipzen-bot` SDK's `run_external_bot`,
 and `chipzen-mcp` on top of it) get this with no code change — `resume` is informational.
+
+**Sit & Go tables are sent again too,** unless your bot is out of chips there. Older platform
+versions do not send them again, so keep `gateway_ws_url` until the match ends and re-dial it if no
+`matched` arrives.
 
 What this does and does not buy you:
 

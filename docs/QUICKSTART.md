@@ -3,11 +3,10 @@
 Get from zero to a Chipzen-compatible bot image, locally validated and
 ready to upload, in ~10 minutes.
 
-This page uses the **reference check-fold bot** at
-[`examples/reference-bot/`](../examples/reference-bot/) as the worked
-example — the smallest possible Chipzen bot. You build its image, tweak
-one line of `decide()`, validate it locally, and produce the upload
-tarball. Once that loop works, swap in your own strategy.
+This page starts from the **Python poker starter**, which `chipzen-sdk init`
+writes for you. It checks when it can and folds otherwise. You change
+`decide()`, build the image, check it, and produce the upload tarball. Once
+that loop works, put in your own strategy.
 
 **Building a Big Bad Bots bot?** This page is for poker. The robot-fighting
 game has its own walkthrough:
@@ -35,8 +34,7 @@ Want more detail? Read the full developer manual at
 - **Python 3.10+** on PATH.
 - **~5 GB free disk** for image layers + base images + a buffer.
 
-Install the SDK locally so the `chipzen-sdk` CLI (used in step 7) is on
-your PATH:
+Install the SDK. It also gives you the `chipzen-sdk` command:
 
 ```bash
 pip install chipzen-bot
@@ -45,78 +43,82 @@ chipzen-sdk --help    # sanity check
 
 The package is published on PyPI at https://pypi.org/project/chipzen-bot/.
 
-## 2. Get the SDK + reference bot
+**Another language?** This page is for Python. The other SDKs have the same
+`init` and `validate` commands, and each starter has its own README:
+
+| Language | Install | Create a bot | Starter |
+|---|---|---|---|
+| JavaScript | `npm install @chipzen-ai/bot` | `npx chipzen-sdk init my_bot` | [`packages/javascript/starters/javascript/`](../packages/javascript/starters/javascript/) |
+| Rust | `cargo install chipzen-sdk` | `chipzen-sdk init my_bot` | [`packages/rust/starters/rust/`](../packages/rust/starters/rust/) |
+
+## 2. Create your bot
 
 ```bash
-git clone https://github.com/chipzen-ai/chipzen-sdk.git
-cd chipzen-sdk
-ls examples/reference-bot/ packages/python/starters/python/
+chipzen-sdk init my_bot
+cd my_bot
 ```
 
-Expected:
+You get a folder with `bot.py`, `Dockerfile`, `requirements.txt`, `README.md`,
+`.dockerignore` and `.gitignore`. Run every command below from this folder.
 
-```
-examples/reference-bot/:           Dockerfile  README.md  bot.py
-packages/python/starters/python/:  Dockerfile  README.md  bot.py  requirements.txt  .dockerignore
-```
-
-`examples/reference-bot/` is our worked example.
-`packages/python/starters/python/` is the IP-protected starter you copy
-for your own bot — its Dockerfile compiles `bot.py` to a Cython `.so`
-so the runtime image contains no readable `.py` source for your
-strategy. See [`../packages/python/IP-PROTECTION.md`](../packages/python/IP-PROTECTION.md)
+The Dockerfile compiles `bot.py` to a Cython `.so`, so the image contains no
+readable `.py` source of your strategy. See
+[`../packages/python/IP-PROTECTION.md`](../packages/python/IP-PROTECTION.md)
 for what that protects.
 
-JS and Rust starters live under `starters/javascript/` and
-`starters/rust/` for now and will move to their own packages once the
-JS and Rust adapters ship (Phase 2 / Phase 3).
+## 3. Look at the bot
 
-## 3. Inspect the reference bot
-
-Open `examples/reference-bot/bot.py`. The entire strategy is three lines:
+Open `bot.py`. Your part is `decide()` in the class `MyBot`: it gets a
+`GameState` and returns an `Action` (`Action.check()` / `.fold()` / `.call()` /
+`.raise_to(amount)`). It ends like this:
 
 ```python
-class ReferenceBot(Bot):
-    def decide(self, state: GameState) -> Action:
-        if "check" in (state.valid_actions or ()):
+        if "check" in state.valid_actions:
             return Action.check()
+        if "fold" in state.valid_actions:
+            return Action.fold()
+        if "call" in state.valid_actions:
+            return Action.call()
         return Action.fold()
 ```
 
-Subclass `chipzen.Bot`, override `decide()`, return an `Action`
-(`Action.check()` / `.fold()` / `.call()` / `.raise_to(amount)`). The SDK
-handles WebSocket, handshake, `request_id` echoing, ping/pong, and retries —
-see [`../README.md`](../README.md) for the three-layer model.
+Keep `main()` at the bottom of the file: the image starts the bot by calling
+it. The SDK handles the WebSocket, the handshake, `request_id` echoing,
+ping/pong and retries. See [`DEV-MANUAL.md` §2.1](DEV-MANUAL.md#21-the-three-layer-conceptual-model)
+for the three-layer model.
 
-## 4. Customize — call instead of fold
+For a longer example with a real strategy, read
+[`examples/reference-bot/bot.py`](../examples/reference-bot/bot.py).
 
-Make the bot a calling station. Edit `examples/reference-bot/bot.py`:
+## 4. Customize: call instead of fold
 
-```diff
-         if "check" in valid:
-             return Action.check()
-+        if "call" in valid:
-+            return Action.call()
-         return Action.fold()
+Make the bot a calling station: move the `call` lines above the `fold` lines.
+
+```python
+        if "check" in state.valid_actions:
+            return Action.check()
+        if "call" in state.valid_actions:
+            return Action.call()
+        return Action.fold()
 ```
 
 Not a *good* bot, but one that stays in hands long enough to see flops.
 
 ## 5. Build
 
-From the `examples/reference-bot/` directory:
-
 ```bash
-cd examples/reference-bot
 docker build --platform linux/amd64 -t my-first-bot:v1 .
 ```
 
-Expected tail: `naming to docker.io/library/my-first-bot:v1`. The
-Dockerfile installs `chipzen-bot` from PyPI, so no extra build context
-is required beyond this directory.
+Expected tail: `naming to docker.io/library/my-first-bot:v1`. The Dockerfile
+installs `chipzen-bot` from PyPI.
 
-The image must run as a non-root user, or review rejects it. The reference
-bot's Dockerfile already sets one. Check it:
+**Added a file?** The image holds only what the `Dockerfile` copies. If your bot
+needs another file (a second module, a table, a model), check that a `COPY` line
+covers it, or the bot fails on the platform and not on your computer.
+
+The image must run as a non-root user, or review rejects it. The starter's
+Dockerfile already sets one. Check it:
 
 ```bash
 docker run --rm --entrypoint id my-first-bot:v1   # must NOT print uid=0
@@ -124,21 +126,21 @@ docker run --rm --entrypoint id my-first-bot:v1   # must NOT print uid=0
 
 ## 6. Export the tarball
 
+On Windows, run this in Git Bash or WSL: PowerShell corrupts the archive.
+
 ```bash
 docker save my-first-bot:v1 | gzip > my-first-bot.tar.gz
 ls -lh my-first-bot.tar.gz
 ```
 
-Expected: ~**20 MB**. The platform's hard upload cap is **250 MB
-compressed** (the built image is separately capped at **200 MB**); the
-upload endpoint rejects anything larger. Smaller images also cold-start
-faster, so trim where you can. Non-trivial bots with numpy/scipy + a
-model checkpoint typically run 100–250 MB — trim caches/tests, drop
-unused deps, or use `python:3.11-alpine` if you're brushing the cap.
+Expected: about **45 MB**. The platform's hard caps are **250 MB compressed**
+and **1500 MB unpacked**; an upload above either is rejected. Smaller images
+also start faster. Bots with numpy/scipy and a model checkpoint typically run
+100 to 250 MB: trim caches and tests, and drop unused deps, if you come close
+to the cap.
 
-**Common failures:** Windows PowerShell mangles the pipe and produces a
-corrupt archive; use Git Bash or WSL. `Your bot image runs as root` at
-upload means your Dockerfile has no non-root `USER` (the reference bot
+**Common failure:** `Your bot image runs as root` at
+upload means your Dockerfile has no non-root `USER` (the starter
 already sets one, so this only happens with your own Dockerfile). Add
 `RUN useradd -u 10001 -m bot` and `USER 10001` before the `ENTRYPOINT`
 ([`DEV-MANUAL.md`](DEV-MANUAL.md) §7.1 item 4).
@@ -149,10 +151,11 @@ Run the same checks the platform's upload pipeline runs, before you
 upload anything:
 
 ```bash
-chipzen-sdk validate ./examples/reference-bot/
+chipzen-sdk validate .
 ```
 
-Expected: all checks PASS, exit 0. The validator covers size budget,
+Expected: `All checks passed (1 warning)`, exit 0. The warning about `os` is
+expected: `main()` reads `CHIPZEN_WS_URL` through it. The validator covers size budget,
 imports, sandbox-blocked modules, and a `decide()` timeout sniff. See
 [`DEV-MANUAL.md` §4](DEV-MANUAL.md#4-testing-your-bot) for the full
 list of checks.
@@ -161,7 +164,7 @@ For a stricter check that also exercises the wire protocol against an
 in-process mock server:
 
 ```bash
-chipzen-sdk validate ./examples/reference-bot/ --check-connectivity
+chipzen-sdk validate . --check-connectivity
 ```
 
 A clean pass here means "your bot will not be rejected on protocol
@@ -204,13 +207,10 @@ documented in
 
 ## Where to go next
 
-- **Your own bot:** copy `packages/python/starters/python/` (Python,
-  IP-protected via Cython) or `starters/javascript/` / `starters/rust/`
-  (raw-WebSocket pending their adapters), and replace `decide()`. To have a
-  coding agent do that part, see
+- **Your own bot:** replace `decide()` with your strategy. To have a coding
+  agent do that part, see
   [`BUILDING-WITH-AI-AGENTS.md`](BUILDING-WITH-AI-AGENTS.md).
-- **Pre-upload check:** `chipzen-sdk validate ./my_bot/
-  --check-connectivity` — see
+- **Pre-upload check:** `chipzen-sdk validate . --check-connectivity` — see
   [`DEV-MANUAL.md` §4](DEV-MANUAL.md#4-testing-your-bot).
 - **Protocol:**
   [`protocol/TRANSPORT-PROTOCOL.md`](protocol/TRANSPORT-PROTOCOL.md) (Layer 1)

@@ -65,6 +65,8 @@ docker save reference-bot:test | gzip > reference-bot.tar.gz
 ls -lh reference-bot.tar.gz   # expect < 50 MB
 ```
 
+On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
+
 ## Upload via the frontend
 
 1. Sign in to the Chipzen platform as a developer.

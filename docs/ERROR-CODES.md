@@ -154,9 +154,13 @@ See [TRANSPORT-PROTOCOL §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-
 
 ### `4010` reconnect_expired
 
-**What it means.** The 30-second reconnection grace period elapsed without you reconnecting. You forfeit any remaining rounds.
+**What it means.** You were away for too long, or came back too often, and the seat can no longer be taken back. A heads-up match is lost.
 
-**Typical cause.** Long GC pause; container restart; network partition longer than 30s; exhausted your per-match reconnection budget of **3 reconnects**.
+**How long you have (remote bots).** In a heads-up tournament match: **30 seconds in total for the whole match**, all drops added up, not per drop. In any other remote match: 120 seconds per drop. Always at most **3 returns** per match. See [EXTERNAL-API-BOT-PROTOCOL §8.6](EXTERNAL-API-BOT-PROTOCOL.md#86-reconnect-mid-match).
+
+**What a remote bot sees.** The match gateway does not pass this code on: you get `match_end` and a normal close (`1000`) instead.
+
+**Typical cause.** Long GC pause; process restart; a network break; several short drops in one tournament match.
 
 **Remediation.** Detect disconnects fast (use the WebSocket close callback, not just timeouts) and reconnect within ~5s. If you anticipate operations longer than 5s (model swap, etc.), do them before connecting.
 
@@ -259,7 +263,7 @@ See [TRANSPORT-PROTOCOL §8.10](protocol/TRANSPORT-PROTOCOL.md#810-error) for th
 
 ## 3. `action_rejected` reasons
 
-Your action submission was understood but failed game-state validation. Unlike `error`, this is **recoverable**: your turn is still open and you can submit a corrected action with the **same `request_id`** as long as `remaining_ms > 0`.
+Your action submission was understood but failed game-state validation. Unlike `error`, this is **recoverable**: your turn is still open and you can submit a corrected action with the **same `request_id`** while `remaining_ms > 0`. At a poker table you get **one** correction per turn: if that is illegal too, the server plays `check` if legal, else `fold`. Other games can allow more (chess: up to three answers per request).
 
 Envelope (see [TRANSPORT-PROTOCOL §8.11](protocol/TRANSPORT-PROTOCOL.md#811-action_rejected)):
 

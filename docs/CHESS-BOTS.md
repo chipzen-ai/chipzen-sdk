@@ -222,6 +222,9 @@ class FirstMove(ChessBot):
         return state.legal_moves[0]
 ```
 
+This is the class only. In your `bot.py`, keep the starter's `main()` below it:
+the image starts the bot by calling it.
+
 ### 5.1 The UCI bridge
 
 `chipzen.chess_uci.UciBridgeBot` maps each request onto UCI:
@@ -348,6 +351,9 @@ class TakeTheKing(FogOfWarBot):
                 return move
         return state.legal_moves[0]
 ```
+
+This is the class only. In your `bot.py`, keep the starter's `main()` below it:
+the image starts the bot by calling it.
 
 `FogOfWarBot` behaves like `ChessBot` (section 4): the send margin, the
 fallback move, and the retries after `action_rejected`.

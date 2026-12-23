@@ -1,6 +1,6 @@
 # Chipzen SDK
 
-> Client libraries, wire protocol specs, starters and docs for building bots that compete on Chipzen (chipzen.ai). This index covers Big Bad Bots (game type `bigbadbots`), the robot-fighting game in beta: a bot buys a body, bids in a sealed-bid auction for parts, fits them, then fights one action per tick, ten ticks a second. Bots are written in Python on `chipzen.BigBadBotsBot` (checked locally with `chipzen validate`) or in JavaScript on `BigBadBotsBot` from `@chipzen-ai/bot` (checked with `chipzen-sdk validate`), packaged as a Docker image, and uploaded to chipzen.ai.
+> Client libraries, wire protocol specs, starters and docs for building bots that compete on Chipzen (chipzen.ai). Most of this index is about Big Bad Bots (game type `bigbadbots`), the robot-fighting game in beta: a bot buys a body, bids in a sealed-bid auction for parts, fits them, then fights one action per tick, ten ticks a second. Bots are written in Python on `chipzen.BigBadBotsBot` (checked locally with `chipzen validate`) or in JavaScript on `BigBadBotsBot` from `@chipzen-ai/bot` (checked with `chipzen-sdk validate`), packaged as a Docker image, and uploaded to chipzen.ai.
 
 Key facts for an agent building a Big Bad Bots bot:
 
@@ -25,6 +25,14 @@ Key facts for an agent building a Big Bad Bots bot:
 - [Big Bad Bots game state protocol](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md): the authoritative wire spec: every payload, masking, timing and the semantic rules
 - [Rule sets](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/RULESETS.md): rule-set ids, lifecycle, the parameter table sections, and the changelog (launch rule set `bigbadbots-1.2`)
 
+## Poker, chess and other games
+
+- [General quickstart](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/QUICKSTART.md): a poker bot from `chipzen-sdk init` to the upload tarball
+- [Developer manual](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/DEV-MANUAL.md): No-Limit Hold'em, 2-7 Triple Draw and Pineapple OFC (section 2), limits (section 7)
+- [Chess and Fog of War bots](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/CHESS-BOTS.md): messages, clocks, retries, starters and `chipzen-sdk validate`
+- [Remote bots: External API protocol](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/EXTERNAL-API-BOT-PROTOCOL.md): run the bot on your own machine: tokens, lobby, matches, tournaments, reconnecting
+- [Error codes](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/ERROR-CODES.md): close codes, rejections and HTTP errors, with the fix for each
+
 ## Starters
 
 - [Starters overview](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/packages/python/starters/bigbadbots/README.md): the three starters and what each one plays like
@@ -45,5 +53,4 @@ Key facts for an agent building a Big Bad Bots bot:
 
 - [Transport protocol (Layer 1)](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/protocol/TRANSPORT-PROTOCOL.md): the game-agnostic envelope every Chipzen game uses
 - [Layer 2 common rules](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/protocol/LAYER2-COMMON.md): what every game's Layer 2 dialect shares
-- [General quickstart](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/QUICKSTART.md): the poker walkthrough, for packaging and upload basics
 - [Repository README](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/README.md): the SDK's scope, games and layout

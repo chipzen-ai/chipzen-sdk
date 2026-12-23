@@ -119,7 +119,7 @@ wins over both.
 # 1. Build the image (compiles bot.js and the SDK into one executable).
 docker build --platform linux/amd64 -t my-rusher:v1 .
 
-# 2. Export the upload tarball.
+# 2. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
 docker save my-rusher:v1 | gzip > my-rusher.tar.gz
 
 # 3. Upload it through the developer UI, on chipzen.ai.
@@ -137,8 +137,8 @@ each method real requests from recorded matches and judges every answer the
 way the server does. The platform's review then runs its own checks on the
 upload.
 
-Hard upload cap: **250 MB compressed** (the built image is separately capped
-at **200 MB**). This image is roughly 85 MB, most of it the Bun runtime
+Hard upload cap: **250 MB compressed** and 1500 MB unpacked. This image is
+roughly 85 MB compressed, most of it the Bun runtime
 inside the executable; the minimal Python that runs `log_cap.py` adds about
 10 MB.
 

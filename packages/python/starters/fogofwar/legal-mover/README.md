@@ -61,6 +61,8 @@ docker build --platform linux/amd64 -t my-fog-bot:v1 .
 docker save my-fog-bot:v1 | gzip > my-fog-bot.tar.gz
 ```
 
+On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
+
 Upload it declaring `fogofwar` as its game. A chess bot does not play Fog of
 War, and this bot does not play chess.
 

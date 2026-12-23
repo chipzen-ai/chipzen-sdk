@@ -47,8 +47,8 @@ impl Default for ValidateOptions {
 
 // Compressed-archive hard cap enforced by the platform
 // (bot_archive_max_compressed_mb = 250). Single, non-tiered cap; the
-// upload endpoint rejects anything larger. The built image is separately
-// capped at 200 MB.
+// upload endpoint rejects anything larger. The unpacked image is separately
+// capped at 1500 MB.
 pub const DEFAULT_MAX_UPLOAD_BYTES: u64 = 250 * 1024 * 1024;
 
 /// Crates whose presence in `Cargo.toml` indicates a class of bot we
