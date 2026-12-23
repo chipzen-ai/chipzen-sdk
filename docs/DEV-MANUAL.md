@@ -1775,6 +1775,15 @@ What the class does for you:
   late, raises (under `safe_mode`, the default), or returns something that is
   not one of `valid_actions` (§10.3).
 
+**Checking the seed** (releases after Python 0.8.1 and JavaScript 0.7.0).
+`self.game_config.seed_commitment` is the server's commitment to the match seed
+and `self.game_config.engine_version` the engine release; each is `None` when the
+server does not send it. After the match, pass the revealed seed and nonce to
+`chipzen.bigbadbots.verify_seed(commitment, seed, nonce)`. In JavaScript:
+`gameConfig.seedCommitment`, `gameConfig.engineVersion` and
+`verifySeed(commitment, seed, nonce)`. Where the seed and the nonce are published:
+[protocol §4.1.1](protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md#411-verifying-the-seed).
+
 The other `Bot` hooks fire as usual: `on_round_start`, `on_turn_result` (its
 `details.opponent_action` is the opponent's action as you are allowed to see
 it), `on_round_result`, `on_match_end` and `on_decision_latency`.
