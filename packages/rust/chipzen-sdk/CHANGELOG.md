@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`validate` can test the finished package.** As its last step it offers to
+  build your Docker image, start it the way the platform does and play one
+  recorded poker hand to it. It reports a bot that stops, does not connect,
+  answers too late or answers with something the message did not offer. It needs
+  Docker. `--package-check` runs it without asking and `--no-package-check` skips
+  it. Without a terminal, or without Docker, it is skipped, which is not a
+  failure. "Ready to upload" now appears only after this check passed. See
+  DEV-MANUAL section 4.3.
+
 ## [0.6.0] — 2026-12-07
 
 Released in lockstep with `chipzen-bot` 0.6.0, which it now requires

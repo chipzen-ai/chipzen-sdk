@@ -41,6 +41,10 @@ docker save my-bot:v1 | gzip > my-bot.tar.gz
 # 6. Upload via the Chipzen platform UI.
 ```
 
+At the end `validate` offers to test the finished package: it builds the image,
+starts it the way the platform does and plays one recorded hand to it. Say yes, or
+pass `--package-check`; it needs Docker.
+
 Added a file outside `src/`? Add a `COPY` line for it in the `Dockerfile`: a file
 that is not copied is not in the image.
 

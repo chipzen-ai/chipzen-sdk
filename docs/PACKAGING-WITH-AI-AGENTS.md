@@ -168,8 +168,8 @@ STEPS
        chipzen-sdk validate <my new bot dir>
    Then the stricter protocol check:
        chipzen-sdk validate <my new bot dir> --check-connectivity
-   (Python and JavaScript: add --package-check to the second one. It also builds the image,
-   starts it the way the platform does and plays one recorded hand to it.)
+   (Add --package-check to the second one. It also builds the image, starts
+   it the way the platform does and plays one recorded hand to it.)
    Both must pass (exit 0). Fix whatever they flag and re-run until green. Do
    not proceed to the build while validate is red.
 7. Build and export the upload artifact:

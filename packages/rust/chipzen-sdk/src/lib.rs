@@ -3,6 +3,7 @@
 //! shelling out to the binary.
 
 pub mod cli;
+pub mod package_check;
 pub mod scaffold;
 pub mod validate;
 

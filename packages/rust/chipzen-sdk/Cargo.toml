@@ -25,8 +25,7 @@ path = "src/main.rs"
 anyhow = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = "3"
 toml = { workspace = true }
 chipzen-bot = { version = "0.6", path = "../chipzen-bot" }
-
-[dev-dependencies]
-tempfile = "3"
