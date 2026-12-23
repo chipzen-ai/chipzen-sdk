@@ -67,7 +67,8 @@ from urllib.parse import urlsplit
 from chipzen.bot import ChipzenBot
 from chipzen.config import ChipzenConfig, ChipzenConfigError, load_chipzen_config
 from chipzen.connect import ENV_NAMES, ConnectionConfig, connect_to_chipzen
-from chipzen.external import LOBBY_REFUSED, run_external_bot
+from chipzen.external import run_external_bot
+from chipzen.lobby_retry import LOBBY_REFUSED
 from chipzen.retry import DEFAULT_RETRY_POLICY, RetryPolicy
 
 logger = logging.getLogger("chipzen.run_external")
@@ -275,6 +276,7 @@ class _NextSteps(logging.Handler):
 
     CONNECTED = "lobby: connected (endpoint=%s)"
     CONNECT_FAILED = "lobby: connect failed (%s); retrying in %.1fs (attempt %d/%d)"
+    NOT_CONNECTED = "lobby: not connected (%s); trying again in %.1fs (attempt %d)"
 
     def __init__(self, url: str) -> None:
         super().__init__()
@@ -284,11 +286,13 @@ class _NextSteps(logging.Handler):
             f"https://{site.netloc}/challenges" if site.scheme == "wss" else "the Challenges page"
         )
         self._said: set[str] = set()
+        self._was_connected = False
 
     def emit(self, record: logging.LogRecord) -> None:
         if record.name != "chipzen.external":
             return
         if record.msg == self.CONNECTED:
+            self._was_connected = True
             self._say(
                 logging.INFO,
                 f"Your bot is waiting for a match; leave this running. For a first one, open "
@@ -296,10 +300,20 @@ class _NextSteps(logging.Handler):
                 "practice bot and an unrated match. Press Ctrl+C to stop: time spent connected "
                 "counts toward your daily allowance.",
             )
-        elif record.msg == self.CONNECT_FAILED and isinstance(record.args, tuple):
+        elif record.msg in (self.CONNECT_FAILED, self.NOT_CONNECTED) and isinstance(
+            record.args, tuple
+        ):
             reason = record.args[0]
             response = getattr(reason, "response", None)
-            if reason == LOBBY_REFUSED:
+            if self._was_connected:
+                if reason == LOBBY_REFUSED:
+                    self._say(
+                        logging.WARNING,
+                        "The lobby no longer accepts this token. If you revoked or replaced it, "
+                        "stop the bot and start it with the new one. If you did not, the fault "
+                        "may be on our side: the bot keeps trying.",
+                    )
+            elif reason == LOBBY_REFUSED:
                 self._say(
                     logging.WARNING,
                     "The lobby did not accept this token for this bot. Check that the token "
@@ -404,8 +418,8 @@ def _build_parser(prog: str = "chipzen run-external") -> argparse.ArgumentParser
         type=int,
         default=None,
         help=(
-            "Stop after this many matches complete. Default: run until the "
-            "lobby closes (tournament check-in). Pass 1 for a single challenge."
+            "Stop after this many matches complete. Default: keep running "
+            "(tournament check-in). Pass 1 for a single challenge."
         ),
     )
     parser.add_argument(

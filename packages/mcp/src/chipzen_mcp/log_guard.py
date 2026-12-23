@@ -30,6 +30,7 @@ WHOLE_LINES: frozenset[str] = frozenset(
         "slept, or the connection is half-open); reconnecting",
         "lobby: the server refused the connection %d times in a row "
         "(is the token valid and not revoked?); giving up",
+        "lobby: %s; giving up",
         "match %s: game %s, rule set %s",
         "Handshake complete: version=%s game_type=%s",
         "Sequence gap detected: expected %d, got %d",

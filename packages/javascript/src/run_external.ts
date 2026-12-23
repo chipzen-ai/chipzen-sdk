@@ -313,7 +313,7 @@ export function printRunExternalHelp(): void {
   console.log("  --bot-id <uuid>              External-API bot UUID. Overrides [external_api].bot_id,");
   console.log(`                               which overrides $${BOT_ID_ENV_VAR}.`);
   console.log("  --bot-class <name>           Bot subclass to run when the file exports more than one.");
-  console.log("  --max-matches <int>          Stop after this many matches. Default: run until lobby closes.");
+  console.log("  --max-matches <int>          Stop after this many matches. Default: keep running.");
   console.log("  --no-safe-mode               Let a decide() error crash the process (exit non-zero).");
   console.log("");
   console.log("Examples:");

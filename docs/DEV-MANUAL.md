@@ -362,6 +362,41 @@ the SDK logs one line and ends that match without reconnecting, and ignores a la
 the match up again on its next lobby connect, and the seat forfeits on the turn clock
 (the server caps takeovers per seat at 3); restart the process to rejoin.
 
+**What the runner does when the lobby connection is lost** (all three SDKs,
+releases after Python 0.8.1, JavaScript 0.7.0 and Rust 0.6.0):
+
+- **It keeps trying, with no limit.** The first tries follow the `RetryPolicy`
+  (by default 5, after 0.5 to 8 seconds). After those it waits 20, 40, and then
+  60 seconds between two tries. Each wait is shortened at random by up to a
+  quarter, so that several bots on one computer do not all come back at once. So
+  after an outage of the platform your bot is back within about a minute,
+  without a restart. Matches in flight are not affected: they have their own
+  connection.
+- **A token refused after a session that worked is tried again too,** at the
+  long waits from the first. It can be a fault of the platform. If you did
+  revoke or replace the token, stop the bot and start it with the new one.
+- **At the start there is a limit.** A token the lobby refuses from the start,
+  or a wrong address, ends the bot after `max_reconnect_attempts` tries. Only a
+  platform that says it is not available (close code `1013`, or an HTTP 5xx) is
+  waited out from the start as well.
+- **HTTP 403 also gets the long waits,** because it can be the limit on
+  connections per minute, which all bots behind one address share.
+- **The log line names the reason** of each try that failed.
+
+**How the process ends:**
+
+| What happened | The call | `run-external` exit code |
+|---|---|---|
+| Another connection of the same bot took over | returns the results | 0 |
+| `max_matches` played | returns the results | 0 |
+| The token was revoked while connected (close code `4002`) | raises an error at once | 1 |
+| Never let in: the token was refused, or no connection | raises an error after the limit | 1 |
+| The connection was lost and `max_reconnect_attempts` is 0 | raises an error | 1 |
+
+A supervisor set to restart the bot "on failure" is right for this. Do not set it
+to "always": when a second copy of the bot takes over, the first one ends with 0
+so that the two do not keep throwing each other out.
+
 **When matches overlap, pass a bot factory, not one shared instance.** Each
 `matched` plays in its own task on its own match socket, so one process on one
 token can play several matches at once (a paid plan allows more than one remote
@@ -412,7 +447,7 @@ MCP server and the reference client use. A flag wins over `chipzen.toml`, and
 `chipzen.toml` wins over the variables.
 
 Knobs: `connect_to_chipzen(bot_id, env)` (env → lobby URL), `RetryPolicy`
-(reconnect/backoff pacing), `safe_mode=False` (crash on a `decide()` bug instead
+(reconnect/backoff pacing; `max_reconnect_attempts=0` turns reconnecting off), `safe_mode=False` (crash on a `decide()` bug instead
 of folding — for dev/eval), and `max_matches` (stop after N). The full wire
 protocol is in
 [`docs/EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md); the

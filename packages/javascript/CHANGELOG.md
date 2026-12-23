@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A remote bot comes back after an outage of the platform.** Once connected,
+  `runExternalBot` gave up after 5 failed tries, about 16 seconds, and returned
+  without an error. It now keeps trying, with waits that grow to 60 seconds, and
+  logs why each try failed. See DEV-MANUAL section 2.7.
+- **A token refused from the start ends with an error** after
+  `maxReconnectAttempts` tries. It was tried again every half second, for ever.
+- **When it does give up, it throws** (`run-external` exits with 1), also after a
+  session that worked: when the token was revoked while connected (close code
+  4002), or with `maxReconnectAttempts: 0`. A bot that was replaced by a newer
+  connection still returns normally, now also when only the close says so.
 - **`validate` shows a poker bot the flop, turn and river.** `smoke_test` called
   `decide()` on one preflop hand, and the `--check-connectivity` scenario
   "across preflop/flop/turn" sent that same hand three times, so a bot that

@@ -50,6 +50,7 @@ mod connect;
 mod error;
 mod external;
 mod lobby_liveness;
+mod lobby_retry;
 mod models;
 mod retry;
 

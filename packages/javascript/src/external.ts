@@ -31,7 +31,9 @@
  * The lobby also watches its own liveness (see `lobby_liveness.ts`): a lobby
  * that hears nothing at all for `lobbySilenceTimeoutMs` is dropped and
  * reconnected, which catches a half-open socket after the host sleeps
- * (chipzen-ai/chipzen-sdk#136).
+ * (chipzen-ai/chipzen-sdk#136). A lobby that was reached once is tried again
+ * for as long as the process runs, so that a bot comes back after an outage of
+ * the platform (see `lobby_retry.ts`).
  *
  * Mirrors the Python SDK's `chipzen.external`, including the reconnect
  * fix: a dropped gateway socket RECONNECTS and resumes; match-task
@@ -62,6 +64,7 @@ import {
   LobbyLiveness,
   resolveLobbySilenceTimeoutMs,
 } from "./lobby_liveness.js";
+import { causeOfError, LobbyClose, LobbyRetry } from "./lobby_retry.js";
 import { DEFAULT_RETRY_POLICY, RetryPolicy } from "./retry.js";
 import { VERSION } from "./version.js";
 
@@ -279,6 +282,20 @@ export function _resetSleep(): void {
   sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 }
 
+/** The longest single sleep between two lobby tries. */
+const LOBBY_WAIT_SLICE_MS = 1000;
+
+/**
+ * Wait before the next lobby try, in slices: a session that is over (its last
+ * match just ended) does not wait it out, and leaves no long timer behind that
+ * would keep the process alive.
+ */
+async function waitUnlessStopped(ms: number, stop: { value: boolean }): Promise<void> {
+  for (let left = ms; left > 0 && !stop.value; left -= LOBBY_WAIT_SLICE_MS) {
+    await sleep(Math.min(left, LOBBY_WAIT_SLICE_MS));
+  }
+}
+
 /**
  * Wait up to `timeoutMs` for a pending lobby read; `undefined` if the timeout
  * elapsed first.
@@ -457,6 +474,10 @@ interface LobbyOnceParams {
   transport: Transport;
   /** Silence that counts as a dead lobby, or `null` for no check. */
   silenceTimeoutMs: number | null;
+  /** Takes whether the lobby let us in and how the socket closed. */
+  close: LobbyClose;
+  /** Called when the lobby lets us in. */
+  onConnected: () => void;
 }
 
 /**
@@ -466,6 +487,8 @@ interface LobbyOnceParams {
  *
  * - `"stopped"`  — the stop signal fired, or `maxMatches` was reached.
  * - `"evicted"`  — the lobby evicted us (a newer connection replaced this).
+ *   The `evict` frame says so, and so does the reason of the `4000` close
+ *   behind it.
  * - `"closed"`   — the lobby connection closed unexpectedly, or no frame
  *   arrived for `silenceTimeoutMs` (a half-open socket, for example after
  *   the host slept). The caller may reconnect per the retry policy.
@@ -536,7 +559,11 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
       read = null;
       if (raw === null) {
         // Socket closed.
-        return "closed";
+        p.close.code = conn.reader.closeCode?.();
+        p.close.reason = conn.reader.closeReason?.() ?? "";
+        // The `evict` frame got lost. Reconnecting would throw the other
+        // connection out, which would then do the same to us.
+        return p.close.replaced ? "evicted" : "closed";
       }
 
       liveness.mark();
@@ -545,7 +572,11 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
       if (mtype === "ping") {
         await conn.send(JSON.stringify({ type: "pong" }));
       } else if (mtype === "hello") {
-        // Lobby server hello — informational; the client does NOT reply.
+        // The lobby let us in. The client does NOT reply.
+        if (!p.close.established) {
+          p.close.markEstablished();
+          p.onConnected();
+        }
       } else if (mtype === "matched") {
         let gatewayUrl: string;
         try {
@@ -648,6 +679,21 @@ async function drainMatches(
   await all;
 }
 
+/** Build the error for a lobby that is not tried again. */
+function lobbyGiveup(retry: LobbyRetry, close: LobbyClose, error: Error | null): Error {
+  if (error !== null) return error;
+  if (retry.connected) {
+    // Only with maxReconnectAttempts=0.
+    return new Error(
+      "the lobby connection was lost, and maxReconnectAttempts=0 turns reconnecting off",
+    );
+  }
+  const why = close.cause() === "token" ? "is the token valid and not revoked?" : close.text();
+  return new Error(
+    `the lobby refused the connection before its hello ${retry.failures} times in a row: ${why}`,
+  );
+}
+
 /** Options for {@link runExternalBot}. */
 export interface RunExternalBotOptions {
   /** External-API bot UUID. Used to build the lobby URL when `url` is absent. */
@@ -660,7 +706,14 @@ export interface RunExternalBotOptions {
   token?: string | null;
   /** Pre-loaded config, to avoid a second filesystem stat. `undefined` triggers discovery. */
   config?: ChipzenConfig | null;
-  /** Reconnect-pacing policy. Defaults to {@link DEFAULT_RETRY_POLICY}. */
+  /**
+   * Reconnect-pacing policy for both lobby drops and mid-match drops. Defaults
+   * to {@link DEFAULT_RETRY_POLICY}. For the lobby, `maxReconnectAttempts` is a
+   * limit only until the lobby has let this process in once. After that it is
+   * the number of tries at the policy's pace; then the waits grow from 20 to 60
+   * seconds, without a limit. `0` turns reconnecting off. Lobby waits are
+   * shortened at random by up to a quarter.
+   */
   retryPolicy?: RetryPolicy;
   /** Client software name sent in the per-match `hello`. */
   clientName?: string;
@@ -676,7 +729,7 @@ export interface RunExternalBotOptions {
    * `RunBotOptions.supportedGames`.
    */
   supportedGames?: readonly string[] | null;
-  /** Stop after this many matches complete. `undefined` runs until the lobby closes / evict. */
+  /** Stop after this many matches complete. `undefined` runs until the bot is evicted. */
   maxMatches?: number | null;
   /** Override the WS `User-Agent`. Defaults to `chipzen-sdk-js/<version>`. */
   userAgent?: string;
@@ -698,13 +751,19 @@ export interface RunExternalBotOptions {
  * Run a bot on the Chipzen external-API remote-play path.
  *
  * Connects to the lobby, then plays every match the platform dispatches to
- * this bot (a single challenge, or every round of a tournament) until the
- * lobby closes, the bot is evicted, or `maxMatches` matches complete.
+ * this bot (a single challenge, or every round of a tournament) until the bot
+ * is evicted (a newer connection of the same bot took over) or `maxMatches`
+ * matches complete. When the lobby connection is lost it keeps trying to get
+ * back, however long that takes; see `retryPolicy`.
  *
  * @returns A list of per-match result objects (`{matchId, end}`), one per
  *   match played this session.
  * @throws Error if no token can be resolved, or neither `url` nor a
  *   `botId` is available to build the lobby URL.
+ * @throws Error if the lobby could not be reached, or refused the token, until
+ *   the retry budget ran out; if the server ended a session with a final close,
+ *   such as 4002 (token revoked); or if the connection was lost and
+ *   `maxReconnectAttempts` is 0.
  * @throws BotDecisionError if `safeMode` is `false` and `bot.decide()` throws.
  */
 export async function runExternalBot(
@@ -765,8 +824,7 @@ export async function runExternalBot(
   const replaced = new Set<string>();
 
   // --- Lobby session loop with reconnect/backoff -------------------------
-  let consecutiveFailures = 0;
-  let everConnected = false;
+  const retry = new LobbyRetry(policy);
   let giveupExc: Error | null = null;
 
   const dropDoneTasks = (): void => {
@@ -778,7 +836,9 @@ export async function runExternalBot(
   };
 
   while (!stop.value) {
-    let status: "stopped" | "evicted" | "closed" | null = null;
+    const close = new LobbyClose();
+    let error: Error | null = null;
+    let status: "stopped" | "evicted" | "closed" = "closed";
     try {
       status = await runLobbyOnce({
         lobbyUrl,
@@ -799,36 +859,43 @@ export async function runExternalBot(
         fatal,
         transport,
         silenceTimeoutMs,
+        close,
+        onConnected: () => {
+          if (retry.failures > 0) console.warn("chipzen-sdk: lobby: connected again");
+        },
       });
-      everConnected = true;
     } catch (err) {
-      // connect() itself failed — count it as a reconnect attempt.
-      consecutiveFailures += 1;
-      if (consecutiveFailures > policy.maxReconnectAttempts) {
-        // Only a hard error if we NEVER reached the lobby (bad URL / token /
-        // network). If we connected and played, give up quietly.
-        if (!everConnected) {
-          giveupExc = err instanceof Error ? err : new Error(String(err));
-        }
-        break;
-      }
-      await sleep(policy.backoffMs(consecutiveFailures));
-      dropDoneTasks();
-      continue;
+      // connect() itself failed.
+      error = err instanceof Error ? err : new Error(String(err));
+    }
+    if (status === "evicted") {
+      console.warn("chipzen-sdk: lobby: evicted (replaced by a newer connection)");
+      break;
+    }
+    if (status === "stopped" || stop.value || fatal.length > 0) {
+      break;
     }
 
-    // A live lobby session ran; reset the backoff counter.
-    consecutiveFailures = 0;
-    if (status === "stopped" || status === "evicted" || fatal.length > 0) {
+    // The lobby is gone. In-flight matches keep playing on their own sockets;
+    // what happens next is up to LobbyRetry.
+    if (close.established) retry.sessionEnded(close.lastedMs());
+    if (close.final) {
+      giveupExc = new Error(`the lobby ended the session: ${close.text()}`);
       break;
     }
-    // status === "closed": the lobby dropped. In-flight matches keep playing
-    // on their own sockets; reconnect the lobby per the policy.
-    consecutiveFailures += 1;
-    if (consecutiveFailures > policy.maxReconnectAttempts) {
+    const waitMs = retry.nextWaitMs(error !== null ? causeOfError(error) : close.cause());
+    if (waitMs === null) {
+      giveupExc = lobbyGiveup(retry, close, error);
       break;
     }
-    await sleep(policy.backoffMs(consecutiveFailures));
+    const why = close.established && close.code === undefined
+      ? "the connection was lost"
+      : (error?.message ?? close.text());
+    console.warn(
+      `chipzen-sdk: lobby: not connected (${why}); trying again in ` +
+        `${(waitMs / 1000).toFixed(1)}s (attempt ${retry.failures})`,
+    );
+    await waitUnlessStopped(waitMs, stop);
     dropDoneTasks();
   }
 
