@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It needs the turn's `request_id`. Its reply has `sent`: `your_move`, or
   `fallback` with the random move (`sent_move`) that was played because the
   answer came too late. A move `act` accepted is always the one that is sent.
+- **`play_move`: a chess move in one call.** `play_move(match_id, request_id,
+  move)` plays the move and waits up to 50 s for the match's next turn, which is
+  `next` in its reply.
+- **A soft deadline for each chess move.** A turn's `remaining_ms` is the free
+  window plus a share of the bank: `window + bank_left / max(8,
+  estimated_moves_left)`, where `estimated_moves_left` is 40 less the moves you
+  have made (`ply // 2`), and never less than 0. Then the fallback is played, so
+  one slow answer can't spend the whole bank. The bridge always stops waiting
+  500 ms before the request's time ends, so that the fallback arrives in time.
 
 ### Changed
 
