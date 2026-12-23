@@ -211,6 +211,8 @@ class _MatchRecord:
     #: The connection was lost for good: ``match_end`` is the relay's and holds
     #: no result.
     connection_lost: bool = False
+    #: A step game only: the SDK has stopped playing it, with or without a result.
+    seat_closed: bool = False
     #: Registry-wide monotonic rank of this match's most recent result
     #: (round result or match end). 0 means "no result yet". Used to answer
     #: "most recent across all matches" by recency of the RESULT rather than
@@ -289,6 +291,47 @@ class TurnRegistry:
                 record.turn_timeout_ms = turn_timeout_ms
             if game_type is not None:
                 record.game_type = game_type
+
+    def _live_step_match(self) -> _MatchRecord | None:
+        """The step game being played, if any. Caller MUST hold ``self._lock``."""
+        for record in self._matches.values():
+            over = (
+                record.seat_closed
+                or record.match_end is not None
+                or record.connection == MATCH_CONN_ABANDONED
+            )
+            if record.game_type != POKER and not over:
+                return record
+        return None
+
+    def live_step_match(self) -> tuple[str, str] | None:
+        """``(match_id, game_type)`` of the step game being played, if any."""
+        with self._lock:
+            live = self._live_step_match()
+            return None if live is None else (live.match_id, live.game_type)
+
+    def take_step_match(self, match_id: str, game_type: str) -> str | None:
+        """Take a step game on, unless another one is being played.
+
+        Returns the id of that other match, and then forgets ``match_id``.
+        """
+        with self._lock:
+            offered = self._matches.pop(match_id, None) or _MatchRecord(match_id=match_id)
+            live = self._live_step_match()
+            if live is not None:
+                return live.match_id
+            offered.game_type = game_type
+            offered.seat_closed = False
+            self._matches[match_id] = offered
+            return None
+
+    def close_seat(self, match_id: str) -> None:
+        """The SDK no longer plays this step game."""
+        with self._lock:
+            record = self._matches.get(match_id)
+            if record is not None:
+                record.seat_closed = True
+                self._turn_available.notify_all()
 
     def set_match_connection(
         self, match_id: str, state: str, *, attempt: int | None = None
@@ -519,14 +562,16 @@ class TurnRegistry:
     ) -> tuple[TurnSnapshot | None, bool]:
         """Block until ``match_id`` has a pending turn or no more turns: ``(turn, over)``.
 
-        ``over`` is true when the match has ended, or the registry is closed.
+        ``over`` is true when the match has ended, its seat or the registry is closed.
         ``(None, False)`` is a timeout.
         """
         deadline = time.monotonic() + max(0.0, timeout_s)
         with self._turn_available:
             while True:
                 record = self._matches.get(match_id)
-                if self._closed or record is None or record.match_end is not None:
+                if self._closed or record is None:
+                    return None, True
+                if record.match_end is not None or record.seat_closed:
                     return None, True
                 if record.pending is not None:
                     return record.pending.snapshot, False
@@ -1174,7 +1219,50 @@ class ExternalSession:
             # Not a mapping, so that a match of any other game still reaches
             # the platform, which refuses it because it was not declared.
             return poker
-        return {game: poker if game == POKER else move_game(game) for game in games}
+        return {
+            game: poker if game == POKER else self._one_at_a_time(game, move_game(game))
+            for game in games
+        }
+
+    def _one_at_a_time(
+        self, game_type: str, make: Callable[[], ChipzenBot]
+    ) -> Callable[[], ChipzenBot]:
+        """``make``, for a game that only one match at a time is played of.
+
+        Each of these matches has its own clock, and one agent cannot serve two.
+        """
+
+        def make_one() -> ChipzenBot:
+            match_id = self._tap.matched_id
+            live = self._registry.take_step_match(match_id, game_type)
+            # The SDK makes the match's task right after its bot. It exists when
+            # this runs, and has not started yet.
+            asyncio.get_running_loop().call_soon(self._settle_step_match, match_id, live)
+            return make()
+
+        return make_one
+
+    def _settle_step_match(self, match_id: str, live: str | None) -> None:
+        """Follow the match's task to its end, or drop it if ``live`` is being played.
+
+        The SDK has no call to turn a match down, and the protocol no frame for
+        it. Cancelled here, the task opens no connection: the seat stays empty
+        and the platform ends the match when its wait for the players runs out.
+        """
+        # The SDK names a match's task by its id.
+        task = next((t for t in asyncio.all_tasks() if t.get_name() == match_id), None)
+        if task is None:
+            return
+        if live is None:
+            task.add_done_callback(lambda _: self._registry.close_seat(match_id))
+            return
+        task.cancel()
+        logger.warning(
+            "match %s: not taken, because match %s is still being played and this "
+            "session plays one such match at a time",
+            match_id,
+            live,
+        )
 
     # -- state surfaced to get_status ------------------------------------------
 

@@ -68,6 +68,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from chipzen_mcp.bridge import (
+    POKER,
     SUBMIT_ACCEPTED,
     SUBMIT_NO_PENDING_TURN,
     SUBMIT_STALE_TURN,
@@ -77,6 +78,7 @@ from chipzen_mcp.bridge import (
 from chipzen_mcp.config import (
     ENV_BOT_ID,
     ENV_ENV,
+    ENV_SUPPORTED_GAMES,
     ENV_TOKEN,
     McpConfig,
     McpConfigError,
@@ -696,6 +698,8 @@ def challenge_house_bot_impl(
     session: ExternalSession | None,
     bot_name: str | None = None,
     *,
+    game_type: str | None = None,
+    registry: TurnRegistry | None = None,
     post: HttpPost | None = None,
 ) -> dict[str, Any]:
     """Start an unrated house-bot challenge via the #3750 endpoint.
@@ -706,10 +710,20 @@ def challenge_house_bot_impl(
     is no configuration to authenticate with, and annotates the one local
     fact the server cannot know better than us: whether our own lobby
     session looks down (a dispatch to a disconnected bot cannot succeed).
+
+    A game other than poker is also refused here when this session could not
+    play the match: the game is not set up, or another such match is running.
     """
     if config is None:
         return _not_configured()
-    result = request_house_bot_challenge(config, bot_name, post=post)
+    game = (game_type or POKER).strip().lower()
+    if game != POKER:
+        refusal = _refuse_game(config, registry, game)
+        if refusal is not None:
+            return refusal
+    result = request_house_bot_challenge(
+        config, bot_name, game_type=None if game == POKER else game, post=post
+    )
     if (
         result.get("status") == "challenge_created"
         and session is not None
@@ -721,6 +735,34 @@ def challenge_house_bot_impl(
             "dispatched to a connected session."
         )
     return result
+
+
+def _refuse_game(
+    config: McpConfig, registry: TurnRegistry | None, game: str
+) -> dict[str, Any] | None:
+    """Why this session cannot start a match of ``game`` now, or ``None``."""
+    if game not in config.supported_games:
+        plays = ", ".join(config.supported_games)
+        if game in MOVE_GAMES:
+            note = (
+                f"This MCP server can play {game}, but is not set up to. Set "
+                f"{ENV_SUPPORTED_GAMES}={','.join((*config.supported_games, game))} in its "
+                f"env block and restart it. It plays: {plays}."
+            )
+            return {"status": "error", "error": "game_not_enabled", "note": note}
+        note = f"This MCP server cannot play {game!r}. It plays: {plays}."
+        return {"status": "error", "error": "game_not_supported", "note": note}
+    live = None if registry is None else registry.live_step_match()
+    if live is not None:
+        match_id, running = live
+        return {
+            "status": "error",
+            "error": "match_running",
+            "match_id": match_id,
+            "note": f"You already have a {running} match running. Finish it before you "
+            "start another: this session plays one such match at a time.",
+        }
+    return None
 
 
 def _not_configured() -> dict[str, Any]:
@@ -999,18 +1041,32 @@ def build_server(
         return get_last_result_impl(registry, match_id)
 
     @tool("challenge_house_bot")
-    async def challenge_house_bot(bot_name: str | None = None) -> dict[str, Any]:
+    async def challenge_house_bot(
+        bot_name: str | None = None, game_type: str | None = None
+    ) -> dict[str, Any]:
         """Start an UNRATED practice match against a Chipzen house bot on a
         relaxed ~30s decision clock (never affects ratings). On success the
         match is dispatched to this session -- go straight into the
         wait_for_turn loop. bot_name optionally names the house bot;
-        omitted, the server picks the default first opponent. If this
+        omitted, the server picks the default first opponent. game_type
+        picks the game (for example "chess", which has its own clock);
+        omitted, it is poker. Of the games other than poker you can play one
+        match at a time. A refusal's note says why, in a sentence you can
+        repeat to your user; if it has retry_after_s, wait that many seconds
+        before you try again. If this
         environment doesn't have the endpoint yet you get
         error=endpoint_not_available with a dashboard fallback. Both success
         and error results carry request_id -- the platform correlator; quote
         it when reporting a problem (for a pre-match failure it is the only
         id that exists)."""
-        return await asyncio.to_thread(challenge_house_bot_impl, config, session, bot_name)
+        return await asyncio.to_thread(
+            challenge_house_bot_impl,
+            config,
+            session,
+            bot_name,
+            game_type=game_type,
+            registry=registry,
+        )
 
     @tool("join_rated_queue")
     async def join_rated_queue() -> dict[str, Any]:

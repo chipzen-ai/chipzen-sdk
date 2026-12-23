@@ -185,3 +185,13 @@ async def test_play_move_waits_for_its_own_match_only() -> None:
 async def test_an_unknown_match_is_refused_at_once() -> None:
     reply = await play_move_async(TurnRegistry(), "nope", "r1", "e2e4")
     assert (reply["accepted"], reply["error"]) == (False, "unknown_match")
+
+
+async def test_a_seat_closed_without_a_result_ends_the_wait() -> None:
+    registry = TurnRegistry()
+    assert registry.take_step_match("m1", "chess") is None
+    waiting = asyncio.create_task(asyncio.to_thread(registry.wait_for_match_turn, "m1", 10.0))
+    await asyncio.sleep(0.1)
+    assert not waiting.done()
+    registry.close_seat("m1")
+    assert await asyncio.wait_for(waiting, 2) == (None, True)
