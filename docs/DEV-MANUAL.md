@@ -633,7 +633,7 @@ If this manual contradicts those docs, those docs win.
 - **Layer 1 — Transport.** Game-agnostic. Covers connection, authentication,
   message envelope (`seq`, `match_id`, `server_ts`, `request_id`), timing
   (`turn_timeout_ms`, 15 000 ms heartbeat interval), `action_rejected`,
-  `action_timeout`, `session_control`, reconnect.
+  reconnect.
 - **Layer 2 — Poker.** NLHE-specific payloads nested inside Layer 1
   messages: `match_start.game_config`, `round_start.state`,
   `turn_request.state`, `turn_result.details`, `phase_change.state`,
