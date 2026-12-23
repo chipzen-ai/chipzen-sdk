@@ -141,8 +141,8 @@ server, a heads-up match is lost. The poker SDKs do not cut off a slow
 3. **Add a hard internal cutoff.** Wrap your search in
    `asyncio.wait_for(search(), timeout=4.0)` or set a `Stop` flag that
    your evaluator polls; return your best-found action when it fires. The
-   server's 5 s ceiling against another bot is hard. Internal 4 s + 1 s margin is a safe
-   pattern.
+   server's 5 s ceiling against another bot is hard. Internal 4 s + 1 s
+   margin is a safe pattern.
 4. **Verify locally first.** Time `decide()` directly over a few hundred
    scripted states (a plain loop with `time.monotonic()` is enough). If
    you're already over budget locally, you'll be over budget on the
@@ -557,13 +557,8 @@ Details: `docs/EXTERNAL-API-BOT-PROTOCOL.md` §8.6.
   ending in `websockets.exceptions.ConnectionClosedError` or similar.
 - API log: `bot_connector_disconnected_midmatch` (this is the canonical
   `bot_error.reason`).
-- Match-runner: status is `completed` but the loser's stack went to zero
-  via 100+ auto-folds — exactly the fold-cascade pattern caught by the
-  `BOT_UNRESPONSIVE_AUTO_SUBSTITUTE_LIMIT` guard added in #1682. The
-  match will now end with `status=error` after 15 consecutive
-  auto-substituted actions, so you won't silently lose the whole stack
-  to a single dropped frame anymore — but you also won't recover the
-  match.
+- The match ends early as a loss for your bot: after 15 turns in a row
+  that the server had to play for it, a heads-up match is lost.
 
 **How to fix.**
 
