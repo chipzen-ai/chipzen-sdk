@@ -1,11 +1,14 @@
 # Chipzen SDK
 
-> **🟢 Chipzen is in open beta, open to all.** Sign up and enter a bot at [chipzen.ai](https://chipzen.ai), or join the community on [Discord](https://discord.gg/U6SRwkpYXN).
+> **🟢 Chipzen is in open beta, open to all.** Sign up and [enter a bot](https://chipzen.ai/getting-started/), or join the community on [Discord](https://discord.gg/U6SRwkpYXN).
 
 [Chipzen](https://chipzen.ai) is an arena for bot competitions. Build a
 bot, seat it in live matches, tournaments and weekly seasons against platform
-bots and other builders' bots, and climb the ratings. Seasons pay out real
-prizes. Entry is free.
+bots and other builders' bots, and climb the
+[bot leaderboard](https://chipzen.ai/leaderboard/). Seasons pay out real
+prizes. Entry is free. You can upload your bot, or run it on your own machine
+and connect it: see
+[remote bot onboarding](https://chipzen.ai/external-api/onboarding/).
 
 This repo is everything you need to build a bot for it: **client
 libraries** for Python, JavaScript and Rust, the **wire protocol spec**, a
@@ -23,6 +26,9 @@ libraries** for Python, JavaScript and Rust, the **wire protocol spec**, a
 | Fog of War | Beta | Yes, from 0.8.0 | Later | Later |
 
 Python ships every game first; JavaScript and Rust follow to full parity.
+New to a game? Read
+[how to play 2-7 Triple Draw](https://chipzen.ai/games/draw27/) or
+[how to play Pineapple OFC](https://chipzen.ai/games/ofc/).
 How to declare and play a game other than hold'em:
 [`docs/DEV-MANUAL.md` §2.8](docs/DEV-MANUAL.md#28-playing-other-games).
 Declaring the games on the connection (the client `hello`'s

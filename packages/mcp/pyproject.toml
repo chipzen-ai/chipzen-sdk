@@ -79,6 +79,7 @@ dev = [
 
 [project.urls]
 Homepage = "https://chipzen.ai"
+Documentation = "https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/mcp/QUICKSTART.md"
 Repository = "https://github.com/chipzen-ai/chipzen-sdk"
 Issues = "https://github.com/chipzen-ai/chipzen-sdk/issues"
 Changelog = "https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/mcp/CHANGELOG.md"
