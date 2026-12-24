@@ -350,6 +350,23 @@ where
     W: MessageWriter,
     B: Bot,
 {
+    let mut replaced = ReplacedAnswers::new(ctx.token.as_deref(), ctx.ticket.as_deref());
+    run_session_with(reader, writer, bot, ctx, &mut replaced).await
+}
+
+/// [`_run_session`], for a caller that also wants to know what was replaced.
+pub(crate) async fn run_session_with<R, W, B>(
+    reader: &mut R,
+    writer: &mut W,
+    bot: &mut B,
+    ctx: &SessionContext,
+    replaced: &mut ReplacedAnswers,
+) -> Result<Option<Value>, Error>
+where
+    R: MessageReader,
+    W: MessageWriter,
+    B: Bot,
+{
     // --- Layer 1 handshake ----------------------------------------------------
     let mut auth = json!({
         "type": "authenticate",
@@ -433,7 +450,6 @@ where
     // it can be retried with a fallback built from that turn's state (an OFC
     // default placement needs the cards and the row capacity).
     let mut last_turn: Option<(String, GameState)> = None;
-    let mut replaced = ReplacedAnswers::new(ctx.token.as_deref(), ctx.ticket.as_deref());
     while let Some(raw) = reader.next().await? {
         let msg: Value = match serde_json::from_str(&raw) {
             Ok(v) => v,
@@ -491,7 +507,7 @@ where
                     .to_string();
                 let state = parse_turn(&msg, &seats);
                 let (action, latency_ms) =
-                    decide_timed(bot, &state, &msg, ctx.safe_mode, &mut replaced)?;
+                    decide_timed(bot, &state, &msg, ctx.safe_mode, replaced)?;
                 last_turn = Some((request_id.clone(), state));
                 send_turn_action(writer, &ctx.match_id, &request_id, action).await?;
                 call_hook("on_decision_latency", ctx.safe_mode, || {
@@ -550,7 +566,7 @@ where
                             .to_string();
                         let state = parse_turn(pending, &seats);
                         let (action, latency_ms) =
-                            decide_timed(bot, &state, pending, ctx.safe_mode, &mut replaced)?;
+                            decide_timed(bot, &state, pending, ctx.safe_mode, replaced)?;
                         last_turn = Some((request_id.clone(), state));
                         send_turn_action(writer, &ctx.match_id, &request_id, action).await?;
                         call_hook("on_decision_latency", ctx.safe_mode, || {
@@ -834,6 +850,7 @@ fn decide_timed<B: Bot>(
             valid.join(", ")
         );
         replaced.report(&reason, &fallback.to_wire().0);
+        replaced.not_offered.get_or_insert(reason);
         Ok((fallback, latency_ms))
     }
 }

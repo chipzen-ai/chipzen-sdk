@@ -32,6 +32,8 @@ pub(crate) struct ReplacedAnswers {
     /// The token and the values of the environment, longest first.
     secrets: Vec<String>,
     pub(crate) count: u64,
+    /// Why the first action that was not on offer was replaced. `None`: there was none.
+    pub(crate) not_offered: Option<String>,
 }
 
 impl ReplacedAnswers {
@@ -54,7 +56,11 @@ impl ReplacedAnswers {
             .collect();
         secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
         secrets.dedup();
-        Self { secrets, count: 0 }
+        Self {
+            secrets,
+            count: 0,
+            not_offered: None,
+        }
     }
 
     /// Whether the panic message of the next decision should still be printed.
