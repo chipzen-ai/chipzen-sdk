@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in place of such a bot, and `validate` called it "ready to upload". The check now
   fails and gives the reason. An image with `chipzen-bot` 0.7.0 or older does not say
   what happened, so there any panic fails the check.
+- **`validate` no longer links to a test that does not compile in your project**
+  (#368). `init` now writes that test, at the end of `src/main.rs`, and `cargo test`
+  runs it.
+
+### Changed
+
+- `init` and the README it writes say which packages Debian and Ubuntu need, and that
+  PowerShell corrupts the `docker save | gzip` archive (#368).
 
 ## [0.7.0] — 2026-12-24
 
