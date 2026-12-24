@@ -306,9 +306,10 @@ _START = 'ENTRYPOINT ["python", "-c", "from bot import main; main()"]\n'
         # One stage, whole folder.
         ("FROM python:3.12\nRUN pip install chipzen-bot\nCOPY . /bot\n", True),
         ("FROM python:3.12\nRUN pip install chipzen-bot\nCOPY bot.py /bot/\n", False),
+        # Docker copies what is in pack/, not the folder.
         (
             'FROM python:3.12\nRUN pip install chipzen-bot\nCOPY ["bot.py", "pack/", "/bot/"]\n',
-            True,
+            False,
         ),
         # The final stage built on an earlier one.
         (
@@ -346,6 +347,160 @@ def test_a_package_folder_under_other_dockerfiles(tmp_path, dockerfile, ok):
         assert {name for name, _ in fails} == {"image_files"}
         text = " ".join(message for _, message in fails)
         assert "pack/__init__.py" in text and "pack/odds.py" in text and "pack/tables.py" in text
+
+
+def _severities(folder: Path, dockerfile: str) -> set[str]:
+    """The ``image_files`` results of a bot that imports helper.py and pack/odds.py."""
+    shutil.copy(STARTERS_DIR / "python" / "bot.py", folder / "bot.py")
+    _add_import(folder, "import helper\nfrom pack.odds import X")
+    (folder / "pack").mkdir()
+    (folder / "pack" / "__init__.py").write_text("")
+    (folder / "pack" / "odds.py").write_text("X = 1\n")
+    (folder / "helper.py").write_text("X = 1\n")
+    (folder / "Dockerfile").write_text(dockerfile + _START)
+    return {severity for severity, _ in _found(folder, "image_files")}
+
+
+_ONE_STAGE = "FROM python:3.12\nRUN pip install chipzen-bot\nWORKDIR /bot\n"
+_PACK = "COPY pack ./pack\n"
+_BUILDER = "FROM python:3.12 AS b\nWORKDIR /build\n"
+_LAST = "FROM python:3.12\nRUN pip install chipzen-bot\nWORKDIR /bot\n"
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        "COPY bot.py helper.py pack ./\n",
+        "COPY * ./\n",
+        _PACK + "COPY bot.py ./\nCOPY helper.py /elsewhere/\n",
+        _PACK + "COPY bot.py .\nWORKDIR lib\nCOPY helper.py .\n",
+        _PACK + "COPY bot.py ./\nRUN mkdir -p lib && chmod 755 lib\n",
+        _PACK + "COPY bot.py ./\nRUN <<EOF\napt-get update\nuseradd bot\nEOF\n",
+    ],
+)
+def test_a_module_that_is_not_copied_beside_the_bot_fails(tmp_path, steps):
+    assert _severities(tmp_path, _ONE_STAGE + steps) == {"fail"}
+
+
+def test_a_module_misplaced_in_the_build_stage_fails(tmp_path):
+    builder = _BUILDER + "COPY bot.py helper.py pack ./\nRUN cythonize -i *.py\n"
+    dockerfile = builder + _LAST + "COPY --from=b /build/*.so /bot/\n"
+    assert _severities(tmp_path, dockerfile) == {"fail"}
+    [(_, message), *_] = _found(tmp_path, "image_files")
+    assert "not to pack/__init__.py beside bot.py" in message
+
+
+@pytest.mark.parametrize(
+    "dockerfile",
+    [
+        _ONE_STAGE + "COPY . .\n",
+        _ONE_STAGE + "COPY . /bot\n",
+        _ONE_STAGE + "COPY . /bot/\nRUN python -c 'import bot'\n",
+        _ONE_STAGE + _PACK + "COPY *.py ./\n",
+        _ONE_STAGE + "COPY pack/ pack/\nCOPY bot.py helper.py /bot/\n",
+        _ONE_STAGE + "COPY pack/. /bot/pack\nCOPY bot.py /bot\nCOPY helper.py /bot\n",
+        _ONE_STAGE + _PACK + 'COPY "bot.py" "helper.py" ./\n',
+        _ONE_STAGE + _PACK + 'COPY --chown=1:1 ["bot.py", \'helper.py\', "./"]\n'.replace("'", '"'),
+        _ONE_STAGE + "COPY --parents bot.py helper.py pack/*.py ./\n",
+        # An empty __init__.py is not needed.
+        _ONE_STAGE + "COPY bot.py helper.py ./\nCOPY pack/odds.py pack/\n",
+        # Several WORKDIRs, one with a variable, and none.
+        _ONE_STAGE + "WORKDIR /srv\nWORKDIR app\nCOPY pack pack\nCOPY *.py /srv/app/\n",
+        _ONE_STAGE + "ENV APP=/app\nWORKDIR $APP\nCOPY pack pack\nCOPY *.py $APP/\n",
+        "FROM python:3.12\nRUN pip install chipzen-bot\n" + _PACK + "COPY *.py ./\n",
+        # Python's own folder for packages.
+        _ONE_STAGE + "COPY bot.py helper.py ./\n"
+        "COPY pack /usr/local/lib/python3.12/site-packages/pack\n",
+        # Build stages.
+        _BUILDER + "COPY . .\n" + _LAST + "COPY --from=b /build /bot\n",
+        _BUILDER + "COPY . .\n" + _LAST + "COPY --from=b /build/bot.py /build/helper.py ./\n"
+        "COPY --from=b /build/pack ./pack\n",
+        _BUILDER
+        + "COPY bot.py /a/\nCOPY helper.py /b/\n"
+        + _LAST
+        + _PACK
+        + "COPY --from=b /a/bot.py /b/helper.py /bot/\n",
+        _BUILDER
+        + "COPY bot.py .\nRUN cythonize -i bot.py\n"
+        + _LAST
+        + _PACK
+        + "COPY --from=b /build/*.so /bot/\nCOPY helper.py ./\n",
+    ],
+)
+def test_modules_that_arrive_beside_the_bot_pass(tmp_path, dockerfile):
+    assert _severities(tmp_path, dockerfile) == {"pass"}
+
+
+@pytest.mark.parametrize(
+    ("steps", "why"),
+    [
+        ("COPY bot.py ./\nCOPY <<EOF helper.py\nX = 1\nfrom sys import path\nEOF\n", "<<EOF"),
+        ("COPY bot.py gen.py ./\nRUN python gen.py > helper.py\n", "RUN python gen.py > helper.py"),
+        ("COPY bot.py ./\nRUN echo 'X = 1' > helper.py\n", "RUN echo"),
+        ("COPY bot.py ./\nRUN mkdir a && git clone https://example.com/a .\n", "RUN mkdir a"),
+        (
+            "COPY bot.py ./\nCOPY helper.py setup.py /src/\nRUN pip install /src\n",
+            "RUN pip install /src",
+        ),
+        ("COPY bot.py ./\nADD https://example.com/helper.py ./\n", "ADD https"),
+        ("COPY bot.py ./\nCOPY --from=example/tools /lib/helper.py ./\n", "--from=example/tools"),
+        ("ENV PYTHONPATH=/lib\nCOPY bot.py ./\nCOPY helper.py /lib/\n", "from other folders"),
+        ("ARG TO=/bot\nCOPY bot.py ./\nCOPY helper.py $TO/\n", "does not tell whether"),
+        ("ARG FILE=helper.py\nCOPY bot.py ./\nCOPY $FILE ./\n", "does not tell whether"),
+    ],
+)
+def test_a_module_that_may_arrive_another_way_only_warns(tmp_path, steps, why):
+    assert _severities(tmp_path, _ONE_STAGE + _PACK + steps) == {"warn"}
+    assert _fails(tmp_path) == []
+    messages = [message for _, message in _found(tmp_path, "image_files")]
+    [message] = [m for m in messages if "bot.py imports helper" in m]
+    assert "could not follow whether helper.py will be in the image" in message
+    assert why in message and "Check that the built image has it" in message
+
+
+@pytest.mark.parametrize(
+    "dockerfile",
+    [
+        # No WORKDIR for one file, a full path for the other.
+        "FROM python:3.12\nRUN pip install chipzen-bot\nCOPY pack /bot/pack\n"
+        "COPY bot.py /bot/\nCOPY helper.py ./\n",
+        # A base image that may hold the file.
+        "FROM example/base\nWORKDIR /bot\nCOPY pack ./pack\nCOPY bot.py ./\n",
+        # A build stage that makes it.
+        _BUILDER
+        + "RUN python -c 'print(1)' > helper.py\n"
+        + _LAST
+        + _PACK
+        + "COPY bot.py ./\nCOPY --from=b /build/helper.py ./\n",
+    ],
+)
+def test_other_doubtful_dockerfiles_only_warn(tmp_path, dockerfile):
+    assert _severities(tmp_path, dockerfile) == {"warn"}
+
+
+def test_a_bot_that_changes_sys_path_only_warns(tmp_path):
+    steps = _PACK + "COPY bot.py ./\nCOPY helper.py ./lib/\n"
+    assert _severities(tmp_path, _ONE_STAGE + steps) == {"fail"}
+    _edit(tmp_path / "bot.py", "import helper\n", "sys.path.append('/bot/lib')\nimport helper\n")
+    assert _fails(tmp_path) == []
+    assert [severity for severity, _ in _found(tmp_path, "image_files")] == ["warn"]
+
+
+def test_a_bot_started_by_its_own_shell_script_only_warns(tmp_path):
+    steps = _PACK + "COPY bot.py start.sh ./\nCOPY helper.py ./lib/\n"
+    _severities(tmp_path, _ONE_STAGE + steps)
+    _edit(tmp_path / "Dockerfile", _START, 'CMD ["./start.sh"]\n')
+    assert _fails(tmp_path) == []
+    assert [severity for severity, _ in _found(tmp_path, "image_files")] == ["warn"]
+
+
+def test_a_data_file_the_build_makes_only_warns(bot):
+    (bot / "ranges.json").write_text("{}")
+    _add_import(bot, _READ_RANGES)
+    _edit(bot / "Dockerfile", "\nUSER 10001", "\nRUN python gen.py > ranges.json\nUSER 10001")
+    assert _fails(bot) == []
+    [(severity, message)] = _found(bot, "image_data")
+    assert severity == "warn" and "The bot opens ranges.json" in message
 
 
 def test_two_bots_with_the_same_helper_name_do_not_mix(tmp_path):

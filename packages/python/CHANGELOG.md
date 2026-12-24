@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`validate --package-check` ends with exit code 1 when the check cannot run**
   (#372), for example without Docker, and says so. It ended with 0, which a script
   reads as passed. Without the option it is still a skip.
+- **`validate` looks at where the Dockerfile copies the bot's own modules.** A module copied to a
+  folder the bot does not import from now fails, and quoted names in a `COPY` no longer do. Where
+  the Dockerfile cannot be followed, such as a `RUN` that may make the file, it is a warning.
 
 ### Changed
 

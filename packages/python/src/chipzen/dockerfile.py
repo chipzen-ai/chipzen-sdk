@@ -47,22 +47,37 @@ _RUN_MODULE = re.compile(r"(?:^|\s)-m\s+([A-Za-z_][\w.]*)")
 _LOG_CAP_WRAPPER = re.compile(r"^.*/log_cap\.py\s+--\s*")
 _RUN_SCRIPT = re.compile(r"([\w./-]+)\.py\b")
 
+#: ``<<EOF`` in a RUN, COPY or ADD: the lines up to ``EOF`` belong to it.
+_HEREDOC = re.compile(r"(?<!<)<<-?([\"']?)([A-Za-z_][\w.-]*)\1")
+
 StartMode = Literal["import_main", "script"]
 
 
 def dockerfile_instructions(text: str) -> list[tuple[str, str]]:
-    """``(KEYWORD, arguments)`` per instruction, comments and line continuations resolved."""
+    """``(KEYWORD, arguments)`` per instruction, comments and line continuations resolved.
+
+    The lines of a heredoc follow the arguments of a RUN, and are left out of a COPY.
+    """
     instructions: list[tuple[str, str]] = []
     current = ""
-    for raw in text.splitlines():
-        line = raw.strip()
+    lines = text.splitlines()
+    while lines:
+        line = lines.pop(0).strip()
         if not line or line.startswith("#"):
             continue
         if line.endswith("\\"):
             current += line[:-1] + " "
             continue
-        instructions.append(_instruction(current + line))
+        keyword, arguments = _instruction(current + line)
         current = ""
+        if keyword in ("RUN", "COPY", "ADD"):
+            for _, end in _HEREDOC.findall(arguments):
+                ends = [i for i, body in enumerate(lines) if body.strip("\t") == end]
+                if ends and keyword == "RUN":
+                    arguments = "\n".join([arguments, *lines[: ends[0]]])
+                if ends:
+                    del lines[: ends[0] + 1]
+        instructions.append((keyword, arguments))
     if current.strip():
         instructions.append(_instruction(current))
     return instructions
@@ -87,7 +102,7 @@ def copy_operands(arguments: str) -> tuple[list[str], list[str]]:
             parsed = None
         if isinstance(parsed, list) and all(isinstance(part, str) for part in parsed):
             return flags, parsed
-    return flags, words
+    return flags, [re.sub("[\"']", "", word) for word in words]
 
 
 def final_stage(instructions: list[tuple[str, str]]) -> list[tuple[str, str]]:
