@@ -14,7 +14,7 @@ The first two lines make a virtual environment and turn it on. Debian and Ubuntu
 refuse `pip install` outside one (`externally-managed-environment`), and need
 `sudo apt install python3-venv` to make one. Turn it on again in every new terminal.
 
-Python 3.10+. One runtime dependency (`websockets`).
+Python 3.10+. One runtime dependency (`websockets`; on 3.10 also `tomli`).
 
 ## 2. Scaffold a bot project
 

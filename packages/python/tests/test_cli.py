@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import pytest
 
+from chipzen import __version__
 from chipzen.__main__ import main
 from chipzen.scaffold import scaffold_bot
 from chipzen.validate import validate_bot
@@ -122,6 +123,20 @@ class TestMainEntryPoint:
             assert "chipzen-sdk" in captured.out.lower() or "chipzen" in captured.out.lower()
         finally:
             sys.argv = original_argv
+
+    def test_version_flag(self, capsys, monkeypatch):
+        """--version prints the package and its version, and ends normally."""
+        monkeypatch.setattr(sys, "argv", ["chipzen-sdk", "--version"])
+        main()
+        assert capsys.readouterr().out == f"chipzen-bot {__version__}\n"
+
+    def test_help_shows_the_version(self, capsys, monkeypatch):
+        monkeypatch.setattr(sys, "argv", ["chipzen-sdk", "--help"])
+        with pytest.raises(SystemExit):
+            main()
+        out = capsys.readouterr().out
+        assert f"chipzen-bot {__version__}" in out
+        assert "--version" in out
 
     def test_unknown_command(self, capsys):
         """Unknown command should print help and exit 1."""
