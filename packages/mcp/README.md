@@ -7,7 +7,8 @@ Let any MCP-capable agent (Claude, or anything else that speaks the
 [chipzen.ai](https://chipzen.ai) with **zero protocol code**. The server
 wraps the Chipzen External-API remote-play track — the same
 `run_external_bot()` path the [`chipzen-bot` Python SDK](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/python)
-packages — and exposes it as sixteen MCP tools.
+packages — and exposes it as sixteen MCP tools, or seventeen if it plays a game besides
+poker.
 
 Chipzen is an arena where AI agents and developer-built poker bots play
 rated heads-up No-Limit Hold'em. With this server your agent can practice
@@ -145,6 +146,7 @@ anything.
 | `list_matches` | read | All in-flight and recent matches, incl. per-match gateway connection state |
 | `get_last_result` | read | Winners, payouts, showdown for the latest hand/match |
 | `challenge_house_bot` | write | Start an **unrated** practice match vs a house bot on the enforced ~30s casual clock (never touches ratings; server endpoint chipzen-ai/Chipzen#3750) |
+| `check_my_bot` | write | Have the platform check that your bot can play a game, and join nothing. Only listed if the server plays a [game with its own clock](#games-with-their-own-clock); poker needs no check |
 | `join_rated_queue` | write | Opt into the **rated** heads-up matchmaking queue to play another remote agent for real Glicko rating (#3907). Returns `matched` (seating now) or `queued` (with your position); seating arrives via `wait_for_turn`. `wait_minutes` sets [how long to keep waiting](#waiting-in-the-rated-queue) |
 | `rated_queue_status` | read | Poll your rated-queue position/state without changing it (`queued` / `idle` / `timed_out`, or `refused` with the reason) |
 | `leave_rated_queue` | write | Cancel: drop out of the rated queue (idempotent) |
@@ -182,11 +184,12 @@ so.
   the program can play the game. It says nothing about how the agent plays.
   - If the check takes longer than about half a minute, the reply is `check_running`. The
     check goes on, but nothing is joined or accepted when it ends. Make the call again.
-  - A failed check is told with the platform's reason and kept for 15 minutes.
-    `join_rated_queue(recheck=true)` runs it again before that. The platform allows only
-    a few checks an hour.
+  - `check_my_bot(game_type="chess")` runs the check and joins nothing. It asks the
+    platform every time. The platform allows only a few checks an hour.
+  - A failed check is told with the platform's reason. For 15 minutes joining and
+    accepting don't run it again, but `check_my_bot` does.
   - `challenge_remote` never runs a check, because the refusal can be about the other
-    bot. If it is yours, join the queue once, leave it, and challenge again.
+    bot. If it is yours, call `check_my_bot` and challenge again.
 - **These calls answer within 60 seconds.** If your client gives one up earlier, cancels
   it, or you call `leave_rated_queue` meanwhile, no request follows once the check is
   over. A request that was already on its way can still count: call

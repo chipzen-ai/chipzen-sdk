@@ -21,6 +21,7 @@ A match that is not told apart this way is played by the agent, like every other
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -41,6 +42,9 @@ CHECK_TIMEOUT_S = 90.0
 
 #: How long a verdict is kept. The platform allows only a few checks an hour.
 VERDICT_KEPT_S = 15 * 60.0
+
+#: How long an outcome is kept for a call when the one that asked had to answer before.
+OUTCOME_KEPT_S = 120.0
 
 #: The platform can report a broken connection before this side has noticed it.
 LOST_CONNECTION_GRACE_S = 2.0
@@ -66,7 +70,7 @@ _FAILURES: dict[str, tuple[str, str]] = {
     "EXTAPI_VERIFY_RATE_LIMITED": (
         "check_limit",
         "The platform runs only a few checks of a bot each hour, and they are used up. Try "
-        "again in an hour.",
+        "again later: in an hour at the latest there is room for one.",
     ),
     "EXTAPI_GAME_NOT_DECLARED": (
         "bot_does_not_play_game",
@@ -109,6 +113,7 @@ class _Run:
         self.failure: dict[str, Any] | None = None
         #: Whether a tool call has had the outcome.
         self.told = False
+        self.ended = 0.0
         #: The matches that can be this check's, and whether one lost its connection.
         self.matches: set[str] = set()
         self.lost = threading.Event()
@@ -133,6 +138,8 @@ class GameCheck:
         self._verdicts: dict[str, tuple[dict[str, Any] | None, float]] = {}
         #: The games whose last check ended with a lost connection.
         self._lost: set[str] = set()
+        #: The refusal of a bot whose checks are used up, and until when it holds.
+        self._limit: tuple[dict[str, Any], float] | None = None
 
     def may_be_running(self, game: str) -> bool:
         with self._lock:
@@ -173,25 +180,42 @@ class GameCheck:
         """Have the platform check the bot at ``game``: ``None`` if it passed.
 
         Otherwise the tool's error. Waits up to ``wait_s`` for the verdict, or until
-        ``given_up``. The check then goes on. A verdict is kept for
-        ``VERDICT_KEPT_S``: a failed check is not run again before, unless ``again``.
+        ``given_up``. The check then goes on, and its outcome is for the next call. A
+        verdict is kept for ``VERDICT_KEPT_S``: a failed check is not run again before,
+        unless ``again``. Nothing is asked before the platform's ``retry_after_s``.
         """
         with self._lock:
             run = self._run
             if run is not None and not run.done.is_set():
                 if run.game != game:
                     return _still_running(run.game)
-            elif run is not None and run.game == game and not run.told and not again:
+            elif (
+                run is not None
+                and run.game == game
+                and not run.told
+                and self._clock() < run.ended + OUTCOME_KEPT_S
+            ):
                 pass  # it ended after the call that asked for it had answered
             else:
+                now = self._clock()
                 failure, until = self._verdicts.get(game, (None, 0.0))
-                if failure is not None and self._clock() < until and not again:
-                    minutes = max(1, round((until - self._clock()) / 60))
+                if failure is not None and now < until and not again:
+                    minutes = max(1, round((until - now) / 60))
                     return {
                         **failure,
                         "note": f"{failure['note']} This is the outcome of a check that was "
-                        f"run before. This server runs no new one for {minutes} minutes, "
-                        "unless you call join_rated_queue with recheck=true.",
+                        f"run before. This server runs no new one by itself for {minutes} "
+                        "minutes. check_my_bot runs one now.",
+                    }
+                if self._limit is not None and now < self._limit[1]:
+                    seconds = math.ceil(self._limit[1] - now)
+                    return {
+                        **self._limit[0],
+                        "game_type": game,
+                        "retry_after_s": seconds,
+                        "note": "The platform runs only a few checks of a bot each hour, and "
+                        f"they are used up. Try again in {seconds} seconds (retry_after_s), "
+                        "not earlier.",
                     }
                 run = self._run = _Run(game)
                 # Only a verdict ends this early. After any other answer the match of
@@ -240,7 +264,12 @@ class GameCheck:
                 self._lost.discard(game)
             if verdict:
                 self._verdicts[game] = (failure, self._clock() + VERDICT_KEPT_S)
+            if failure is not None and failure["error"] == "check_limit":
+                seconds = failure.get("retry_after_s")
+                if seconds:
+                    self._limit = (failure, self._clock() + seconds)
             run.failure = failure
+            run.ended = self._clock()
         run.done.set()
 
 

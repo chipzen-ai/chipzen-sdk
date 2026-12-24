@@ -1,7 +1,7 @@
 """The Chipzen MCP server: tool surface + entrypoint.
 
 Sixteen tools over the :mod:`chipzen_mcp.bridge` registry (design:
-chipzen-ai/Chipzen#3748):
+chipzen-ai/Chipzen#3748), and ``check_my_bot`` if the server plays a game besides poker:
 
 ======================  =====================================================
 ``get_status``          Am I online? Active matches vs the 5-per-token cap.
@@ -22,6 +22,8 @@ chipzen-ai/Chipzen#3748):
                         bot via the scoped extbot-token endpoint
                         (chipzen-ai/Chipzen#3750; on environments without it
                         the tool reports the dashboard fallback).
+``check_my_bot``        Have the platform check that the bot can play a game.
+                        Joins nothing. Not listed on a poker-only server.
 ``join_rated_queue``    OPT INTO a RATED heads-up match vs another remote
                         agent via the matchmaking queue (chipzen-ai/Chipzen
                         #3907). Pairs immediately or queues until a partner
@@ -205,6 +207,15 @@ Rules of the road:
   diamonds. State semantics: docs/protocol/POKER-GAME-STATE-PROTOCOL.md.
 """
 
+#: Appended only when the server plays a game that needs a check, so that a server that
+#: plays only poker keeps its instructions and tools.
+_CHECK_INSTRUCTIONS = """
+- A rated match at a game other than poker needs a bot that has passed the
+  platform's check of that game. `join_rated_queue` has it run when it is
+  needed. `check_my_bot` only runs it and joins nothing: use it before
+  `challenge_remote`, or to have a failed check run again.
+"""
+
 #: Where a new user learns to create an External-API bot and mint its token.
 SETUP_DOCS_URL = "https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/mcp/QUICKSTART.md"
 
@@ -302,6 +313,13 @@ TOOL_ANNOTATIONS: dict[str, ToolAnnotations] = {
     ),
     "challenge_house_bot": ToolAnnotations(
         title="Challenge a house bot (unrated)",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=True,
+    ),
+    "check_my_bot": ToolAnnotations(
+        title="Have your bot checked for a game",
         readOnlyHint=False,
         destructiveHint=False,
         idempotentHint=False,
@@ -864,7 +882,6 @@ def _check_and_retry(
     *,
     call: ToolCall,
     given_up: Callable[[], bool],
-    recheck: bool = False,
     request: HttpRequest | None,
 ) -> dict[str, Any]:
     """Have the platform check our bot after an "unverified" refusal, and try once more.
@@ -880,7 +897,7 @@ def _check_and_retry(
         f"Your bot has passed the platform's check of {game}, and the platform still refuses "
         "it. Don't repeat the call: tell your user."
     )
-    if session.game_check.passed(game) and not recheck:
+    if session.game_check.passed(game):
         return {**refused, "game_check": "passed", "note": still}
     failure = session.game_check.run(
         config,
@@ -888,7 +905,6 @@ def _check_and_retry(
         request,
         wait_s=max(0.0, CHECK_WAIT_S - (time.monotonic() - call.started)),
         given_up=given_up,
-        again=recheck,
     )
     if given_up():
         return _not_done(game)
@@ -902,13 +918,59 @@ def _check_and_retry(
     return {**result, "game_check": "passed", "note": f"{passed} {note}"}
 
 
+#: How long ``check_my_bot`` waits. No request follows, so it can wait longer than a join.
+CHECK_ONLY_WAIT_S = 45.0
+
+
+def check_my_bot_impl(
+    config: McpConfig | None,
+    session: ExternalSession | None,
+    game_type: str,
+    *,
+    call: ToolCall | None = None,
+    request: HttpRequest | None = None,
+) -> dict[str, Any]:
+    """Have the platform check our bot at a game, and join nothing.
+
+    It asks every time, whatever an earlier check said, unless one is running or the
+    platform has said when to ask again.
+    """
+    if config is None:
+        return _not_configured()
+    game = _named_game(game_type)
+    if game is None:
+        return {
+            "status": "not_needed",
+            "game_type": POKER,
+            "note": "Poker needs no check: your bot can play rated poker without one.",
+        }
+    refusal = _refuse_unplayable(config, game)
+    if refusal is not None:
+        return refusal
+    if session is None or not config.bot_id:
+        note = "The check needs a running game session and CHIPZEN_BOT_ID. Tell your user."
+        return {"status": "error", "error": "check_not_available", "note": note}
+    call = call or ToolCall()
+
+    def given_up() -> bool:
+        return call.cancelled or session.stop_requested
+
+    failure = session.game_check.run(
+        config, game, request, wait_s=CHECK_ONLY_WAIT_S, given_up=given_up, again=True
+    )
+    if given_up():
+        return _not_done(game)
+    if failure is not None:
+        return failure
+    return {"status": "passed", "game_type": game, "note": PASSED_NOTE.format(game=game)}
+
+
 def join_rated_queue_impl(
     config: McpConfig | None,
     session: ExternalSession | None,
     *,
     game_type: str | None = None,
     wait_minutes: int | None = None,
-    recheck: bool = False,
     registry: TurnRegistry | None = None,
     call: ToolCall | None = None,
     request: HttpRequest | None = None,
@@ -926,7 +988,7 @@ def join_rated_queue_impl(
     A game other than poker is also refused here as ``challenge_house_bot`` does.
 
     ``wait_minutes``: how long the session keeps the bot in the queue
-    (:mod:`chipzen_mcp.rated_wait`). ``recheck``: run a failed check of the bot again.
+    (:mod:`chipzen_mcp.rated_wait`).
     """
     if config is None:
         return _not_configured()
@@ -968,7 +1030,6 @@ def join_rated_queue_impl(
         join_after_check,
         call=call,
         given_up=lambda: cancelled() or waits.leaves(game or POKER) != left,
-        recheck=recheck,
         request=request,
     )
     if result.get("status") in ("queued", "matched") and not session.lobby_connected:
@@ -1277,6 +1338,9 @@ def build_server(
     """
     configured = config is not None
     instructions = _INSTRUCTIONS if configured else _INSTRUCTIONS + _UNCONFIGURED_INSTRUCTIONS
+    checks = config is not None and bool(MOVE_GAMES.keys() & set(config.supported_games))
+    if checks:
+        instructions += _CHECK_INSTRUCTIONS
     mcp = FastMCP("chipzen", instructions=instructions)
 
     def tool(name: str) -> Callable[[_ToolFn], _ToolFn]:
@@ -1403,9 +1467,27 @@ def build_server(
             registry=registry,
         )
 
+    async def check_my_bot(game_type: str) -> dict[str, Any]:
+        """Ask the platform to check that your bot's program can play game_type (for
+        example "chess"). A rated match at a game other than poker needs a bot that
+        has passed. This joins nothing and starts no match of yours: this server
+        answers the check by itself. join_rated_queue runs the check too when it is
+        needed, so use this before challenge_remote, or to have a failed check run
+        again. status="passed" means that the program can play the game, and says
+        nothing about how you play. "not_needed": the game needs no check.
+        error=check_failed: detail has the reason. error=check_running: it takes
+        longer, so call this again for the outcome. error=check_connection_lost: the
+        connection broke, so try once more. The platform allows only a few checks an
+        hour; if the reply has retry_after_s, wait that many seconds."""
+        return await _in_thread(check_my_bot_impl, config, session, game_type)
+
+    # At poker there is nothing to check.
+    if checks:
+        tool("check_my_bot")(check_my_bot)
+
     @tool("join_rated_queue")
     async def join_rated_queue(
-        game_type: str | None = None, wait_minutes: int | None = None, recheck: bool = False
+        game_type: str | None = None, wait_minutes: int | None = None
     ) -> dict[str, Any]:
         """Opt into the RATED matchmaking queue to play another remote agent
         heads-up for real Glicko rating. Returns status="matched" (an opponent
@@ -1433,8 +1515,8 @@ def build_server(
         for it. If yours has not, this server has that check run, answers it by
         itself, and then joins; game_check says "passed". If the check takes longer
         than about half a minute you get error=check_running: nothing was joined and
-        nothing will be, so call this again. The outcome of a failed check is kept
-        for 15 minutes; recheck=true runs it again (only a few an hour are allowed).
+        nothing will be, so call this again. A failed check is not
+        run again by this tool for 15 minutes.
         If your client gave this call up without an answer, call
         rated_queue_status to see whether you are in the queue."""
         return await _in_thread(
@@ -1443,7 +1525,6 @@ def build_server(
             session,
             game_type=game_type,
             wait_minutes=wait_minutes,
-            recheck=recheck,
             registry=registry,
         )
 

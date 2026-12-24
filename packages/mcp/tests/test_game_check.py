@@ -26,6 +26,7 @@ from chipzen_mcp.server import (
     answer_remote_challenge_impl,
     build_server,
     challenge_remote_impl,
+    check_my_bot_impl,
     join_rated_queue_impl,
     leave_rated_queue_impl,
 )
@@ -159,7 +160,7 @@ def test_a_challenge_never_runs_a_check(session: ExternalSession) -> None:
     reply = _challenge(session, http)
     assert http.sent == ["remote"]
     assert (reply["error"], reply["detail"]) == ("bot_not_verified", "b1 is not verified.")
-    assert "Call join_rated_queue for chess" in reply["note"]
+    assert "Call check_my_bot for chess" in reply["note"]
     join(session, http)
     http.sent.clear()
     assert "other bot that has not passed" in _challenge(session, http)["note"]
@@ -631,14 +632,136 @@ def test_a_failed_check_is_kept_and_runs_again_only_when_asked(session: External
     http = _Http(join=[UNVERIFIED], verify=[FAILED])
     assert join(session, http)["error"] == "check_failed"
     kept = join(session, http)
-    assert kept["error"] == "check_failed" and "recheck=true" in kept["note"]
+    assert kept["error"] == "check_failed" and "check_my_bot runs one now" in kept["note"]
     assert http.sent.count("verify") == 1
-    more: dict[str, Any] = {"game_type": "chess", "request": http}
-    join_rated_queue_impl(CONFIG, session, recheck=True, **more)
+    assert check(session, http)["error"] == "check_failed"
     assert http.sent.count("verify") == 2
     now[0] = game_check.VERDICT_KEPT_S
     join(session, http)
     assert http.sent.count("verify") == 3
+
+
+# ---------------------------------------------------------------------------
+# check_my_bot
+# ---------------------------------------------------------------------------
+
+
+def check(session: ExternalSession | None, http: Any, game: str = "chess") -> dict[str, Any]:
+    return check_my_bot_impl(CONFIG, session, game, request=http)
+
+
+def test_check_my_bot_asks_every_time_and_joins_nothing(session: ExternalSession) -> None:
+    http = _Http(verify=[VERIFIED])
+    for _ in range(2):
+        reply = check(session, http)
+        assert (reply["status"], reply["game_type"]) == ("passed", "chess")
+        assert "says nothing about how you play" in reply["note"]
+    assert http.sent == ["verify", "verify"]
+    assert session.rated_waits._waits == {}
+
+
+def test_a_pass_clears_a_remembered_failure(session: ExternalSession) -> None:
+    http = _Http(join=[UNVERIFIED, UNVERIFIED, QUEUED], verify=[FAILED, VERIFIED])
+    assert join(session, http)["error"] == "check_failed"
+    assert check(session, http)["status"] == "passed"
+    http.answers["join"] = [UNVERIFIED]
+    assert join(session, http)["error"] == "bot_not_verified"  # not the old failure
+    assert http.sent.count("verify") == 2
+
+
+def test_check_my_bot_has_the_answers_of_the_check(
+    session: ExternalSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "CHECK_ONLY_WAIT_S", 0.1)
+    assert "illegal move" in check(session, _Http(verify=[FAILED]))["detail"]
+    http = _Slow(verify=[FAILED])
+    assert check(session, http)["error"] == "check_running"
+    assert check(session, http)["error"] == "check_running"  # the same one
+    http.finish.set()
+    _check_is_over(session)
+    assert check(session, http)["error"] == "check_failed"  # its outcome
+    assert http.sent == ["verify"]
+    check(session, http)
+    assert http.sent == ["verify", "verify"]
+
+
+def test_an_old_outcome_that_nobody_fetched_is_not_told(session: ExternalSession) -> None:
+    now = [0.0]
+    session.game_check = GameCheck(lambda: now[0])
+    http = _Slow(verify=[FAILED, VERIFIED])
+    session.game_check.run(CONFIG, "chess", http, wait_s=0)
+    http.finish.set()
+    _check_is_over(session)
+    now[0] = game_check.OUTCOME_KEPT_S
+    assert check(session, http)["status"] == "passed"
+
+
+@pytest.mark.parametrize("tool", ["check", "join"])
+def test_the_platforms_hourly_limit_is_respected(session: ExternalSession, tool: str) -> None:
+    now = [0.0]
+    session.game_check = GameCheck(lambda: now[0])
+    body = {"error_code": "EXTAPI_VERIFY_RATE_LIMITED", "message": "Used up."}
+    limited = HttpResult(429, {**body, "retry_after_s": 1800})
+    http = _Http(join=[UNVERIFIED], verify=[limited, VERIFIED])
+    call = check if tool == "check" else join
+    assert (reply := check(session, http))["error"] == "check_limit"
+    assert reply["retry_after_s"] == 1800
+    now[0] = 600
+    reply = call(session, http)
+    assert (reply["error"], reply["retry_after_s"]) == ("check_limit", 1200)
+    assert "in 1200 seconds" in reply["note"]
+    assert http.sent.count("verify") == 1
+    now[0] = 1800
+    assert check(session, http)["status"] == "passed"
+
+
+@pytest.mark.parametrize("game", ["poker", " Poker "])
+def test_poker_needs_no_check(session: ExternalSession, game: str) -> None:
+    http = _Http()
+    reply = check(session, http, game)
+    assert (reply["status"], http.sent) == ("not_needed", [])
+    assert reply["note"].startswith("Poker needs no check")
+
+
+def test_check_my_bot_refuses_what_it_cannot_do(session: ExternalSession) -> None:
+    http = _Http()
+    assert check(session, http, "go")["error"] == "game_not_supported"
+    assert check(None, http)["error"] == "check_not_available"
+    assert check_my_bot_impl(None, None, "chess")["error"] == "not_configured"
+    assert http.sent == []
+
+
+async def test_check_my_bot_is_listed_only_beyond_poker() -> None:
+    poker = McpConfig(token=TOKEN, bot_id="b1")
+    tools: dict[str, set[str]] = {}
+    said: dict[str, str] = {}
+    for name, config in {"none": None, "poker": poker, "chess": CONFIG}.items():
+        mcp = build_server(TurnRegistry(), None, config)
+        listed = {tool.name: tool for tool in await mcp.list_tools()}
+        tools[name], said[name] = set(listed), mcp.instructions or ""
+    assert tools["none"] == tools["poker"] == tools["chess"] - {"check_my_bot"}
+    assert (len(tools["poker"]), len(tools["chess"])) == (16, 17)
+    assert "check_my_bot" not in said["poker"] + said["none"]
+    assert "check_my_bot" in said["chess"]
+    hints = listed["check_my_bot"].annotations
+    assert listed["check_my_bot"].title and hints is not None
+    assert not hints.readOnlyHint and not hints.destructiveHint and hints.openWorldHint
+    refused = {"status": "refused", "error_code": "BOT_GAME_NOT_VERIFIED"}
+    note = server.rated_queue_status_impl(poker, request=lambda *_a: HttpResult(200, refused))[
+        "note"
+    ]
+    assert "check_my_bot" not in note and "CHIPZEN_SUPPORTED_GAMES" in note
+
+
+async def test_check_my_bot_through_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    http = _Http(verify=[VERIFIED])
+    monkeypatch.setattr(
+        "chipzen_mcp.matchmaking._urllib_request", lambda *args, timeout_s=0: http(*args)
+    )
+    session = ExternalSession(CONFIG, TurnRegistry())
+    agent = Agent(build_server(TurnRegistry(), session, CONFIG))
+    [reply] = await agent.peek("check_my_bot", game_type="chess")
+    assert reply["status"] == "passed"
 
 
 async def test_a_check_seat_that_nobody_asked_for_is_not_answered_here() -> None:

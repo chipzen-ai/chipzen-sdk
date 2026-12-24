@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from chipzen_mcp.config import McpConfig
+from chipzen_mcp.games import MOVE_GAMES
 from chipzen_mcp.housebot import (
     CODE_CONCURRENT_CAP,
     CODE_FREE_TIER,
@@ -127,12 +128,18 @@ _OWN_BOT_STEPS: dict[str, str] = {
 
 #: How to get the check of :data:`CODE_NOT_VERIFIED`, with and without ``CHIPZEN_BOT_ID``.
 _RUN_CHECK = (
-    "Call join_rated_queue for {game}. This server then has the platform check the bot, "
-    "and answers the check by itself."
+    "Call check_my_bot for {game}. The platform then checks the bot, and this server "
+    "answers the check by itself."
 )
 _NO_CHECK = (
     "This server can have the platform check the bot only if CHIPZEN_BOT_ID is set. Your "
     "user has to set it and restart this server."
+)
+
+#: A server that plays only poker has no such tool, and its matches need no check.
+_NOTHING_TO_CHECK = (
+    "This server plays no game that needs the check. For another game your user has to "
+    "add it to CHIPZEN_SUPPORTED_GAMES and restart this server."
 )
 
 _UNKNOWN = (
@@ -158,9 +165,12 @@ def game_refusal(
     if known is None:
         return None
     named = game or "this game"
-    run = _RUN_CHECK if config.bot_id else _NO_CHECK
-    if config.bot_id and not own:
-        run += " Then leave the queue and make this call again."
+    if not MOVE_GAMES.keys() & set(config.supported_games):
+        run = _NOTHING_TO_CHECK
+    elif not config.bot_id:
+        run = _NO_CHECK
+    else:
+        run = _RUN_CHECK if own else f"{_RUN_CHECK} Then make this call again."
     step = _OWN_BOT_STEPS.get(code or "", known[1]) if own else known[1]
     return known[0], step.format(
         game=named,
