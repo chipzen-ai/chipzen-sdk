@@ -915,8 +915,11 @@ Semantics:
 #### Games with their own clock
 
 Some games are played on a rule set that has its own clock, instead of a time limit for each
-decision. A direct challenge in such a game differs in these ways; every other game, poker
-included, is as described above.
+decision. `games` in the lobby `hello` ([§3](#games-games-and-supported_games)) says which games are
+open for remote play, and the rules for games with their own clock, here and in
+[§7.5](#75-rated-remote-vs-remote-matchmaking-queue), apply once such a game is listed there. A direct
+challenge in such a game differs in these ways; every other game, poker included, is as described
+above.
 
 - **The clock.** `challenge_received` and `matched` carry `rule_set_id`, `window_ms`, `bank_ms` and
   `ply_cap` (each number only if the rule set has that limit), and no `decision_timeout_ms`.
