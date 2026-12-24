@@ -32,6 +32,8 @@
  * authoritative spec. Section numbers below refer to it.
  */
 
+import { createHash } from "node:crypto";
+
 /** The `game.state_shape` (and `game_type` and `variant`) of a Big Bad Bots table (section 1.1). */
 export const BIGBADBOTS_STATE_SHAPE = "bigbadbots";
 
@@ -137,6 +139,11 @@ function readOptStr(obj: Json, key: string, where: string): string | null {
     throw fail(where, key, "a string or null", value);
   }
   return value;
+}
+
+/** A string key added after the first release: `null` when an older server leaves it out. */
+function readAddedStr(obj: Json, key: string, where: string): string | null {
+  return key in obj ? readOptStr(obj, key, where) : null;
 }
 
 function readBool(obj: Json, key: string, where: string): boolean {
@@ -407,6 +414,17 @@ export interface BigBadBotsGameConfig {
    * numbers from there and never hard-code them. See {@link RULESETS_URL}.
    */
   readonly ruleSet: Readonly<Record<string, unknown>>;
+  /**
+   * The release of the game engine that plays the match, e.g. `"1.2.0"`.
+   * `null` from a server that does not send it.
+   */
+  readonly engineVersion: string | null;
+  /**
+   * The server's commitment to the match seed, 64 lowercase hex characters
+   * (section 4.1.1). Keep it, and check it with {@link verifySeed} after the
+   * match. `null` from a server that does not send it.
+   */
+  readonly seedCommitment: string | null;
 }
 
 /**
@@ -427,7 +445,32 @@ export function parseBigBadBotsGameConfig(
     ruleSetId: readStr(data, "rule_set_id", where),
     numPlayers: readInt(data, "num_players", where),
     ruleSet: deepFreeze({ ...readObject(data, "rule_set", where) }),
+    engineVersion: readAddedStr(data, "engine_version", where),
+    seedCommitment: readAddedStr(data, "seed_commitment", where),
   });
+}
+
+/**
+ * Whether `seed` and `nonce` open a match's `seedCommitment` (section 4.1.1).
+ * `true` means the match was played from the seed the server fixed before the
+ * first request.
+ *
+ * A seed can be larger than `Number.MAX_SAFE_INTEGER`, and `JSON.parse` changes
+ * the last digits of such a number. Take it from the raw JSON text and pass it
+ * as a string of digits or a `bigint`.
+ *
+ * @param commitment `gameConfig.seedCommitment` from `match_start`.
+ * @param seed The seed revealed after the match.
+ * @param nonce The nonce revealed after the match, 64 lowercase hex characters.
+ * @throws RangeError when `seed` is a number that is not a safe integer.
+ */
+export function verifySeed(commitment: string, seed: bigint | number | string, nonce: string): boolean {
+  if (typeof seed === "number" && !Number.isSafeInteger(seed)) {
+    throw new RangeError(
+      `verifySeed: ${seed} is not a safe integer, so its digits may have changed; pass the seed as a string or a bigint`,
+    );
+  }
+  return createHash("sha256").update(`${nonce}${seed}`).digest("hex") === commitment;
 }
 
 /** Parse the `game_config` of a `match_start` (or `reconnected`) message. */
