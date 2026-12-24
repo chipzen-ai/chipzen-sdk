@@ -52,6 +52,7 @@ from chipzen.run_external import (
     _select_bot_class,
     run_external_cli,
 )
+from chipzen.validate import validate_bot
 
 # ---------------------------------------------------------------------------
 # Helpers (copied from test_config + test_connect to keep this file
@@ -356,6 +357,18 @@ class TestLoadBotModule:
         monkeypatch.setattr(sys, "path", [str(installed), *sys.path])
 
         assert _load_bot_module(folder / "first_bot.py").WHERE == "my-bot"
+
+    def test_validate_reads_its_own_bot_after_others_were_loaded(self, tmp_path, monkeypatch):
+        """Both folders stay on the path, and ``validate`` still puts its own first."""
+        monkeypatch.setattr(sys, "path", list(sys.path))
+        for name in ("One", "Two"):
+            (tmp_path / name).mkdir()
+            code = _SINGLE_BOT_FILE.replace("MyBot", name)
+            (tmp_path / name / "bot.py").write_text(code)
+            _load_bot_module(tmp_path / name / "bot.py")
+
+        results = validate_bot((tmp_path / "One").resolve())
+        assert ("pass", "smoke_test") in [(severity, check) for severity, check, _ in results]
 
 
 # ---------------------------------------------------------------------------
