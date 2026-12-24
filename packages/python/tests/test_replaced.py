@@ -5,7 +5,11 @@ from __future__ import annotations
 import logging
 import sys
 
-from chipzen.replaced import MAX_TRACEBACKS, REPLACED, ReplacedAnswers, hide_secrets
+from chipzen.replaced import LINE, MAX_TRACEBACKS, REPLACED, ReplacedAnswers, hide_secrets
+
+
+def test_the_whole_line_starts_with_the_fixed_text():
+    assert LINE.startswith(REPLACED + "%s")
 
 
 def _lines(capsys) -> list[str]:

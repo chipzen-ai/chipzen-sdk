@@ -12,12 +12,14 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 logger = logging.getLogger("chipzen")
 
 #: How the line starts. The package check of all three SDKs looks for this text.
 REPLACED = "chipzen-sdk: your bot's answer was replaced: "
+#: The whole line: the reason, what was sent, and how often it happened by now.
+LINE = "chipzen-sdk: your bot's answer was replaced: %s. Sent %s instead.%s"
 
 #: So that a bot that crashes on every decision does not fill its log: how many
 #: tracebacks and how many lines one connection writes. After that, only the
@@ -48,6 +50,16 @@ def hide_secrets(
     return text
 
 
+def _to_stderr(template: str, *args: object) -> None:
+    # Not through logging: a bot's own logging setup must not hide the line.
+    print(template % args, file=sys.stderr, flush=True)
+
+
+#: Writes the line. A program that filters its log, such as the MCP server, puts its
+#: own function here: the reason and the answer can quote a private game state.
+write_line: Callable[..., None] = _to_stderr
+
+
 class ReplacedAnswers:
     """Reports the answers the SDK replaced, on one connection."""
 
@@ -75,14 +87,14 @@ class ReplacedAnswers:
         reason = " ".join(hide_secrets(reason, self._secrets).split())
         if len(reason) > MAX_REASON:
             reason = reason[:MAX_REASON] + "..."
-        line = f"{REPLACED}{reason}. Sent {sent} instead."
+        often = ""
         if self._count >= MAX_LINES:
             next_line = 100 if self._count == MAX_LINES else self._count * 10
-            line += f" That is {count} times now; the next line comes at {next_line}."
+            often = f" That is {count} times now; the next line comes at {next_line}."
         try:
-            print(line, file=sys.stderr, flush=True)
+            write_line(LINE, reason, sent, often)
         except (OSError, ValueError):
             pass  # no usable stderr: the answer still has to go out
 
 
-__all__ = ["REPLACED", "ReplacedAnswers", "hide_secrets"]
+__all__ = ["LINE", "REPLACED", "ReplacedAnswers", "hide_secrets"]

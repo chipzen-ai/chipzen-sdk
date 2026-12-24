@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The log line the SDK writes when it answers in place of the bot (`your bot's answer
+  was replaced`) goes through the log guard. At a chess match it says that it
+  happened, without the reason and the move, which can quote the game state.
+
 ### Added
 
 - **A bridge for chess, beside the poker bridge.** With
