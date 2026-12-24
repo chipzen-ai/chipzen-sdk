@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Big Bad Bots: a remote match keeps its last answer over a reconnect.** A request
+  that is sent again gets the same answer, and the bot is not asked twice. The default
+  for a tick still repeats the last block or step; it was `idle` after a reconnect.
+- **Big Bad Bots: a malformed answer is replaced by the protocol's default**, with the
+  usual line in the log: in a fight the block or step of the tick before, otherwise
+  `idle`. Examples are a bid of `12.5` and an extra parameter. The platform does not ask
+  again after such an answer, and in a fight it counts as `idle`. An answer that is
+  well-formed but not legal still goes out as it is.
+- **Big Bad Bots: the default sent after an `action_rejected` repeats the tick before**
+  the rejected one, not the rejected answer. The platform sends no `action_rejected` for
+  this game today.
 - **The npm package contains the LICENSE file.**
 - **`validate` warns when the image seems to lack a file the bot imports**
   (`image_files`). A bot split into `bot.js` and `strategy.js` passed, and its image
