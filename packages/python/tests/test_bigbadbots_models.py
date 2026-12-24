@@ -209,7 +209,6 @@ def test_game_config_carries_the_engine_version_and_the_seed_commitment():
 
     assert config.engine_version == "1.2.0"
     assert config.seed_commitment == COMMITMENT
-    del raw["response_clock"]
     assert config.to_dict() == raw
 
 

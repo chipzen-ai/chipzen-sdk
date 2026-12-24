@@ -2070,9 +2070,7 @@ with an older one, read `match_info["game_config"]["response_clock"]` in
   running keeps the state it was called with.
 - In JavaScript: `state.clock.windowMs`, `state.clock.myBankMs`,
   `state.timeLeftMs()` and `this.gameConfig.responseClock` (`deadlineMs`,
-  `timeBankMs`, `bankScope`), with `null` for `None`. TypeScript has them as
-  optional, so that a state written by hand in a test can leave them out; the
-  SDK always fills them in. Write `state.timeLeftMs!()`.
+  `timeBankMs`, `bankScope`), with `null` for `None`.
 
 - **An answer inside the window costs nothing.** An answer later than the
   window is paid for from the bank, for the part beyond the window. The bank
