@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from functools import partial
 
 import pytest
+from fake_remote_platform import CHESS_MOVES, ChessMatch, FakeRemotePlatform
+from fake_remote_platform import TOKEN as FAKE_TOKEN
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed, ConnectionClosedOK
 from websockets.frames import Close
@@ -148,6 +151,16 @@ class _Robot(BigBadBotsBot):
         raise NotImplementedError
 
 
+class _ChessPlayer(ChessBot):
+    """Plays the recorded game of ``fake_remote_platform``."""
+
+    asked = 0
+
+    def choose_move(self, state):
+        self.asked += 1
+        return CHESS_MOVES[state.ply]
+
+
 def _made_by_a_function():
     return _Chess()
 
@@ -170,8 +183,10 @@ def _made_by_a_function():
         (_FoldBot(), ["poker", "draw27"], ["poker", "draw27"]),
         ({"poker": _FoldBot, "chess": _Chess}, ["poker"], ["poker"]),
         (_Chess, [], None),
-        # A function does not say what it makes.
-        (_made_by_a_function, None, None),
+        # A function is asked for its first bot.
+        (_made_by_a_function, None, ["chess"]),
+        (lambda: _FoldBot(), None, None),
+        (partial(_Fog), None, ["fogofwar"]),
         (_made_by_a_function, ["chess"], ["chess"]),
     ],
 )
@@ -185,6 +200,24 @@ async def test_the_games_are_declared_on_every_connection(monkeypatch, bot, pass
         expected["supported_games"] = declared
     for lobby in lobbies:
         assert lobby.sent == [{"type": "authenticate", "token": TOKEN}, expected]
+
+
+async def test_the_bot_a_function_made_first_plays_the_first_match():
+    made = []
+
+    def make():
+        made.append(_ChessPlayer())
+        return made[-1]
+
+    matches = [ChessMatch("m1", 0), ChessMatch("m2", 1)]
+    async with FakeRemotePlatform(matches) as platform:
+        results = await run_external_bot(
+            make, url=platform.lobby_url, token=FAKE_TOKEN, max_matches=2
+        )
+    assert platform.problems == []
+    assert platform.lobby_hellos[0]["supported_games"] == ["chess"]
+    assert [r["match_id"] for r in results] == ["m1", "m2"]
+    assert [bot.asked for bot in made] == [len(CHESS_MOVES[0::2]), len(CHESS_MOVES[1::2])]
 
 
 def test_each_frame_gets_its_own_capabilities_list():

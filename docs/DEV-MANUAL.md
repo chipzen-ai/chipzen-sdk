@@ -680,8 +680,7 @@ shares.
    the client `hello` and is checked when the match socket opens. The Python SDK
    also tells the lobby, where a game with its own clock (chess, for example) is
    refused before a match starts if your client did not list it. `ChessBot`,
-   `FogOfWarBot` and `BigBadBotsBot` declare their game by themselves, unless you
-   pass a factory function: then pass the list too.
+   `FogOfWarBot` and `BigBadBotsBot` declare their game by themselves.
 2. **On the bot:** its supported game types (`supported_game_types`) when you
    upload or create it. This decides which tables the bot is offered and
    seated at.

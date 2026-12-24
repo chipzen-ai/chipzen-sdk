@@ -150,6 +150,12 @@ def _lobby_games(
     return own_games(bot) or []
 
 
+def _first_then(first: ChipzenBot, make: Callable[[], ChipzenBot]) -> Callable[[], ChipzenBot]:
+    """``make``, except that the first bot it returns is ``first``."""
+    ready = [first]
+    return lambda: ready.pop() if ready else make()
+
+
 def _lobby_client_hello(
     client_name: str,
     client_version: str,
@@ -1004,9 +1010,8 @@ async def run_external_bot(
             absent field as "poker only", so a poker bot's wire bytes are
             unchanged. With a ``{game_type: bot}`` mapping, ``None`` declares
             every game of the mapping in the lobby, and the match's own game at
-            every table but poker. A factory function does not say which game
-            its bots play: for a game other than poker, pass this list or a
-            mapping, or the platform may refuse the match in the lobby. See
+            every table but poker. With a factory function, ``None`` makes the
+            first match's bot before connecting, to see which game it plays. See
             :func:`chipzen.client.run_bot` and
             ``docs/protocol/LAYER2-COMMON.md`` section 2.
         lobby_silence_timeout: Seconds the lobby may go without receiving any
@@ -1106,7 +1111,6 @@ async def run_external_bot(
     ua = user_agent or f"chipzen-sdk-python/{client_version}"
     factory: Callable[[], ChipzenBot] | dict[str, Callable[[], ChipzenBot]]
     factory = _as_game_factories(bot) if isinstance(bot, Mapping) else _as_factory(bot)
-    lobby_games = _lobby_games(bot, supported_games)
     hook = on_challenge if on_challenge is not None else challenge_hook_for(bot)
     if hook is None and on_challenge_update is not None:
         raise ValueError(
@@ -1114,6 +1118,13 @@ async def run_external_bot(
             "on_challenge=..., or override Bot.on_challenge"
         )
     challenges = None if hook is None else ChallengeDesk(hook, on_challenge_update)
+    if supported_games is None and not isinstance(bot, (Mapping, ChipzenBot, type)):
+        # Only a bot it made shows which game a factory function is for.
+        first = bot()
+        factory = _first_then(first, bot)
+        lobby_games = _lobby_games(first, None)
+    else:
+        lobby_games = _lobby_games(bot, supported_games)
     results: list[dict] = []
     stop = asyncio.Event()
     fatal: list[BaseException] = []

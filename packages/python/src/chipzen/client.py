@@ -494,14 +494,13 @@ async def run_bot(
 def own_games(bot: object) -> list[str] | None:
     """The games ``bot``, a bot or a bot class, declares by its type.
 
-    ``None`` for a poker bot, which declares nothing, and for a factory
-    function, which does not say what it makes.
+    ``None`` for a poker bot, which declares nothing.
     """
     bot_class = bot if isinstance(bot, type) else type(bot)
     if issubclass(bot_class, BigBadBotsBot):
         return [BIGBADBOTS_STATE_SHAPE]
     if issubclass(bot_class, MoveListBot):
-        return [bot.game_type]  # type: ignore[attr-defined]
+        return [str(bot.game_type)]  # type: ignore[attr-defined]
     return None
 
 
