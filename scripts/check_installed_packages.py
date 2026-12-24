@@ -107,7 +107,9 @@ def main() -> int:
 def install_python(packages: list[str], work: Path, interpreter: str) -> None:
     """The wheels, in a new environment. The stand-in platform needs ``chipzen-bot`` too."""
     for package in ["python", "mcp"] if "mcp" in packages else ["python"]:
-        build = [sys.executable, "-m", "build", "--sdist", "--wheel", "--outdir", work / "dist"]
+        build = [sys.executable, "-m", "build", "--outdir", work / "dist"]
+        if package == "mcp":  # its release builds the wheel from the folder, not the sdist
+            build += ["--sdist", "--wheel"]
         run([*build, REPO / "packages" / package], work)
     run([interpreter, "-m", "venv", "venv"], work)
     pip = [work / "venv" / "bin" / "python", "-m", "pip", "install", "--quiet"]
@@ -251,15 +253,18 @@ async def play(args: list[Any], cwd: Path, match: Any, toml: Path) -> None:
 
 
 async def check_python(work: Path) -> None:
-    from importlib.metadata import version
+    from importlib.metadata import distribution
 
     from chipzen.scaffold import TEMPLATES
     from fake_remote_platform import ChessMatch
 
     sdk = work / "venv" / "bin" / "chipzen-sdk"
+    package = distribution("chipzen-bot")
     for name in ("chipzen-sdk", "chipzen"):
         output = await command([sdk.with_name(name), "--version"], work)
-        assert output == f"chipzen-bot {version('chipzen-bot')}\n", output
+        assert output == f"chipzen-bot {package.version}\n", output
+    licence = package.read_text("licenses/LICENSE")
+    assert licence == (REPO / "LICENSE").read_text("utf-8"), "the wheel has no LICENSE"
     matches = {
         "python": poker_match,
         "chess": lambda: ChessMatch("chess-1", 0),

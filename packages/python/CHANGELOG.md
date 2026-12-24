@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `validate` and `python bot.py` ran it. It also works from another directory.
 - **`chipzen.toml` works on Python 3.10 after a plain install.** `tomli`, which reads
   it there, is now installed with the package.
+- **The package contains its licence**, the repo's `LICENSE` file.
 - **The package check fails a bot whose `decide()` crashes** (#367). The SDK
   answers in place of such a bot, and `validate` called it "ready to upload". The
   check now fails and gives the reason, also for an image with an older SDK.
