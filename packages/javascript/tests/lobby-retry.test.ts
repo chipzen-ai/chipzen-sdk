@@ -125,6 +125,8 @@ describe("causes and reasons", () => {
     ];
     for (const [status, cause] of statuses) {
       const server = new WebSocketServer({
+        // Without it macOS can give a port that another program uses on 127.0.0.1.
+        host: "127.0.0.1",
         port: 0,
         verifyClient: (_info, done) => done(false, status),
       });
@@ -141,7 +143,7 @@ describe("causes and reasons", () => {
         (e: Error) => e,
       );
       server.close();
-      expect(causeOfError(err!)).toBe(cause);
+      expect(causeOfError(err!), err!.message).toBe(cause);
     }
   });
 });
