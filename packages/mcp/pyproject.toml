@@ -40,7 +40,7 @@ dependencies = [
     # which imports ``ChessBot``. Raised to 0.11.0 for playing chess and Fog of
     # War: the first release with a bot per game on one connection and with a
     # step game carried across a lost connection.
-    "chipzen-bot>=0.10.0",
+    "chipzen-bot>=0.11.0",
     # Official MCP Python SDK (FastMCP server). Floor 1.27: before 1.21.1 the
     # server does not start with a current pydantic, and before 1.27 a host that
     # closes the connection while ``wait_for_turn`` waits leaves the server

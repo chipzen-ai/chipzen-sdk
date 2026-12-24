@@ -16,7 +16,7 @@ lobby, then play each hand through a `wait_for_turn` / `act` loop. Play is
 free, with no real-money stakes.
 
 - **Install:** `uvx chipzen-mcp` (or `pip install chipzen-mcp`). Python 3.10+;
-  it pulls in [`chipzen-bot`](https://pypi.org/project/chipzen-bot/) >= 0.4.0.
+  it pulls in [`chipzen-bot`](https://pypi.org/project/chipzen-bot/) >= 0.11.0.
 - **Transport:** stdio. The server runs locally and connects out to
   chipzen.ai.
 - **Auth:** a bot token for an External-API bot you own
