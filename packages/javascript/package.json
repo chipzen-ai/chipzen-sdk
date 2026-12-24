@@ -48,7 +48,13 @@
     "starters/javascript/package.json",
     "starters/javascript/Dockerfile",
     "starters/javascript/.dockerignore",
-    "starters/javascript/README.md"
+    "starters/javascript/README.md",
+    "starters/bigbadbots/rusher/bot.js",
+    "starters/bigbadbots/rusher/package.json",
+    "starters/bigbadbots/rusher/Dockerfile",
+    "starters/bigbadbots/rusher/.dockerignore",
+    "starters/bigbadbots/rusher/README.md",
+    "starters/bigbadbots/rusher/log_cap.py"
   ],
   "publishConfig": {
     "access": "public",

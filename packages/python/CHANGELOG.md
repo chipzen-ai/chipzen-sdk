@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`run-external` finds the files beside your bot.** A bot that imports a helper file
   or a package from its own folder stopped with "No module named ...", although
   `validate` and `python bot.py` ran it. It also works from another directory.
+- **`validate` always loads the bot in the folder you name.** A script that called it for
+  two folders could test the first folder's `bot.py` twice.
 - **`chipzen.toml` works on Python 3.10 after a plain install.** `tomli`, which reads
   it there, is now installed with the package.
 - **The package contains its licence**, the repo's `LICENSE` file.
@@ -48,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`chipzen-sdk --version`** prints the installed version of the package.
+- **`init --template bigbadbots` starts a Big Bad Bots bot** (#328). It writes the
+  Rusher starter, ready for `validate`, with the log-cap wrapper as the image's
+  ENTRYPOINT. The links in that starter's README work in a new project.
 - **`Bot.on_challenge`: answer direct challenges over the lobby connection**
   (#280). Return `True` to accept, `False` to decline or `None` to let the
   challenge expire. `run_external_bot` also takes `on_challenge=`, and

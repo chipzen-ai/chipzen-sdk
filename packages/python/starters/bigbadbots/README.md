@@ -13,7 +13,14 @@ different style:
 
 Each folder is self-contained (bot, `requirements.txt`, `Dockerfile`,
 `.dockerignore`, README and `log_cap.py`, the platform's log-cap wrapper
-the image starts through), so copy one folder and work from there. The
+the image starts through). To start from Rusher:
+
+```bash
+chipzen-sdk init my-bot --template bigbadbots
+```
+
+The template is in `chipzen-bot` from the release after 0.10.0. With an older
+release, or to start from Zoner or Turtle, copy the folder and work from there. The
 constants at the top of each `bot.py` are its taste; change them and the bot
 plays differently.
 

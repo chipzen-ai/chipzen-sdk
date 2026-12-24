@@ -66,7 +66,10 @@ class MyBot(Bot):
     "engine/eval.py": "def double(amount):\n    return 2 * amount\n",
 }
 
-SEATS = [{"seat": 0, "participant_id": "p-0", "is_self": True}, {"seat": 1, "is_self": False}]
+SEATS = [
+    {"seat": 0, "participant_id": "p-0", "is_self": True},
+    {"seat": 1, "is_self": False},
+]
 
 
 # -- the outer half: build and install, with only the standard library ---------
@@ -74,14 +77,22 @@ SEATS = [{"seat": 0, "participant_id": "p-0", "is_self": True}, {"seat": 1, "is_
 
 def run(command: list[Any], cwd: Path, **env: str) -> None:
     print("$", *command, flush=True)
-    clean = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")}
-    subprocess.run([str(part) for part in command], cwd=cwd, env={**clean, **env}, check=True)
+    clean = {
+        k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")
+    }
+    subprocess.run(
+        [str(part) for part in command], cwd=cwd, env={**clean, **env}, check=True
+    )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("packages", nargs="*", help=f"any of {', '.join(PACKAGES)} (default: all)")
-    parser.add_argument("--python", default=sys.executable, help="the Python to install into")
+    parser.add_argument(
+        "packages", nargs="*", help=f"any of {', '.join(PACKAGES)} (default: all)"
+    )
+    parser.add_argument(
+        "--python", default=sys.executable, help="the Python to install into"
+    )
     parser.add_argument("--in", dest="work", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     packages = args.packages or list(PACKAGES)
@@ -108,12 +119,15 @@ def install_python(packages: list[str], work: Path, interpreter: str) -> None:
     """The wheels, in a new environment. The stand-in platform needs ``chipzen-bot`` too."""
     for package in ["python", "mcp"] if "mcp" in packages else ["python"]:
         build = [sys.executable, "-m", "build", "--outdir", work / "dist"]
-        if package == "mcp":  # its release builds the wheel from the folder, not the sdist
+        if (
+            package == "mcp"
+        ):  # its release builds the wheel from the folder, not the sdist
             build += ["--sdist", "--wheel"]
         run([*build, REPO / "packages" / package], work)
     run([interpreter, "-m", "venv", "venv"], work)
     pip = [work / "venv" / "bin" / "python", "-m", "pip", "install", "--quiet"]
-    # Together, so that chipzen-mcp gets this chipzen-bot and not a published one.
+    # Together, so that chipzen-mcp gets this chipzen-bot and not a published one. A
+    # chipzen-mcp that needs a newer chipzen-bot than the one in this repo fails here.
     run([*pip, *sorted((work / "dist").glob("*.whl"))], work)
 
 
@@ -121,7 +135,14 @@ def install_rust(work: Path) -> None:
     """The unpacked crates and the command built from them, outside the workspace."""
     target = {"CARGO_TARGET_DIR": str(work / "target")}
     manifest = REPO / "packages" / "rust" / "Cargo.toml"
-    package = ["cargo", "package", "--workspace", "--allow-dirty", "--no-verify", "--quiet"]
+    package = [
+        "cargo",
+        "package",
+        "--workspace",
+        "--allow-dirty",
+        "--no-verify",
+        "--quiet",
+    ]
     run([*package, "--manifest-path", manifest], work, **target)
     rust = work / "rust"
     for crate in (work / "target" / "package").glob("*.crate"):
@@ -144,7 +165,9 @@ async def use(packages: list[str], work: Path) -> int:
     import chipzen
 
     installed = Path(chipzen.__file__).resolve()
-    assert installed.is_relative_to(work), f"chipzen is not the installed package: {installed}"
+    assert installed.is_relative_to(work), (
+        f"chipzen is not the installed package: {installed}"
+    )
     sys.path.append(str(REPO / "packages" / "python" / "tests"))  # fake_remote_platform
 
     checks = {"python": check_python, "mcp": check_mcp, "rust": check_rust}
@@ -209,7 +232,11 @@ def poker_match() -> Any:
             "max_raise": 9900,
         },
     }
-    end = {"type": "match_end", "reason": "complete", "results": [{"seat": 0, "rank": 1}]}
+    end = {
+        "type": "match_end",
+        "reason": "complete",
+        "results": [{"seat": 0, "rank": 1}],
+    }
     frames = [
         {"type": "match_start", "seats": SEATS, "turn_timeout_ms": 5000},
         *({**turn, "request_id": f"req_{n}"} for n in (1, 2, 3)),
@@ -218,22 +245,49 @@ def poker_match() -> Any:
     return ScriptedMatch("poker-1", "poker", frames)
 
 
-def fogofwar_match() -> Any:
-    """The packaged fixture's requests, as one match."""
+def step_match(game: str) -> Any:
+    """Recorded requests of ``game``, from the fixtures in the package, as one match."""
     from importlib.resources import files
 
+    from chipzen.bigbadbots_validate import GAME_CONFIG
     from fake_remote_platform import ScriptedMatch
 
-    fixture = json.loads((files("chipzen") / "fixtures/fogofwar/move.json").read_text("utf-8"))
-    game = {"game_type": "fogofwar", "variant": "fogofwar", "state_shape": "fogofwar"}
-    requests = [pair["request"] for pair in fixture["pairs"][:3]]
-    end = {"type": "match_end", "reason": "complete", "results": [{"seat": 0, "rank": 1}]}
-    start = {**fixture["match_start"], "seats": SEATS, "turn_timeout_ms": 1000}
-    match = ScriptedMatch("fog-1", "poker", [start, *requests, end])
-    match.game_type = "fogofwar"
-    match.matched_extra = {"game_type": "fogofwar", "game": game}
-    match.hello_extra = {"game": game}
+    folder = files("chipzen") / "fixtures" / game
+    if game == "bigbadbots":  # one request for each of its four calls
+        calls = ["choose_body", "bid", "fit", "act"]
+        pairs = [
+            json.loads((folder / f"{c}.json").read_text("utf-8"))["pairs"][0]
+            for c in calls
+        ]
+        start = {"type": "match_start", "game_config": GAME_CONFIG}
+    else:
+        fixture = json.loads((folder / "move.json").read_text("utf-8"))
+        pairs, start = fixture["pairs"][:3], fixture["match_start"]
+    end = {
+        "type": "match_end",
+        "reason": "complete",
+        "results": [{"seat": 0, "rank": 1}],
+    }
+    start = {**start, "seats": SEATS, "turn_timeout_ms": 1000}
+    match = ScriptedMatch(
+        "step-1", "poker", [start, *(p["request"] for p in pairs), end]
+    )
+    match.game_type = game
+    block = {"game_type": game, "variant": game, "state_shape": game}
+    match.matched_extra = {"game_type": game, "game": block}
+    match.hello_extra = {"game": block}
     return match
+
+
+def legal(request: dict[str, Any], answer: dict[str, Any]) -> bool:
+    from chipzen.bigbadbots_validate import check_turn_action
+
+    if request["state"]["phase"] in ("choose_body", "bid", "fit", "act"):
+        return check_turn_action(request, json.dumps(answer)).verdict == "ok"
+    if "legal_moves" in request["state"]:  # chess and Fog of War
+        move = answer["params"].get("move")
+        return answer["action"] == "move" and move in request["state"]["legal_moves"]
+    return answer["action"] in request["valid_actions"]
 
 
 async def play(args: list[Any], cwd: Path, match: Any, toml: Path) -> None:
@@ -244,19 +298,24 @@ async def play(args: list[Any], cwd: Path, match: Any, toml: Path) -> None:
         toml.write_text(
             f'[external_api]\nurl = "{platform.lobby_url}"\nbot_id = "b1"\ntoken = "{TOKEN}"\n'
         )
-        output = await command([*args, "--max-matches", "1"], cwd, timeout=MATCH_TIMEOUT_S)
-    # The recorded chess game goes on whatever the bot plays; only its moves differ.
-    problems = [p for p in platform.problems if ": expected " not in p]
-    assert not problems, f"{problems}\n{output}"
-    assert match.over.is_set() and match.answers, f"the match was not played\n{output}"
-    assert "answer was replaced" not in output, f"the SDK answered for the bot\n{output}"
+        output = await command(
+            [*args, "--max-matches", "1"], cwd, timeout=MATCH_TIMEOUT_S
+        )
+    assert not platform.problems, f"{platform.problems}\n{output}"
+    requests = [frame for frame in match._frames if frame["type"] == "turn_request"]
+    played = f"{len(match.answers)} of {len(requests)} requests answered"
+    assert len(match.answers) == len(requests), f"{played}\n{output}"
+    wrong = [a for q, a in zip(requests, match.answers, strict=True) if not legal(q, a)]
+    assert not wrong, f"not legal: {wrong}\n{output}"
+    assert "answer was replaced" not in output, (
+        f"the SDK answered for the bot\n{output}"
+    )
 
 
 async def check_python(work: Path) -> None:
     from importlib.metadata import distribution
 
     from chipzen.scaffold import TEMPLATES
-    from fake_remote_platform import ChessMatch
 
     sdk = work / "venv" / "bin" / "chipzen-sdk"
     package = distribution("chipzen-bot")
@@ -265,20 +324,19 @@ async def check_python(work: Path) -> None:
         assert output == f"chipzen-bot {package.version}\n", output
     licence = package.read_text("licenses/LICENSE")
     assert licence == (REPO / "LICENSE").read_text("utf-8"), "the wheel has no LICENSE"
-    matches = {
-        "python": poker_match,
-        "chess": lambda: ChessMatch("chess-1", 0),
-        "fogofwar": fogofwar_match,
-    }
     for template in TEMPLATES:
         name = f"{template}-bot"
         await command([sdk, "init", name, "--template", template], work)
         if template == "chess-uci":
             continue  # it needs a chess engine; the chess-pack job has one
         await command([sdk, "validate", ".", "--no-color"], work / name)
-        if template in matches:
-            args = [sdk, "run-external", "bot.py"]
-            await play(args, work / name, matches[template](), work / name / "chipzen.toml")
+        match = poker_match() if template == "python" else step_match(template)
+        await play(
+            [sdk, "run-external", "bot.py"],
+            work / name,
+            match,
+            work / name / "chipzen.toml",
+        )
 
     # The bot's own answers arrive, also when it is started from another folder.
     for name, text in RAISING_BOT.items():
@@ -309,20 +367,19 @@ async def check_mcp(work: Path) -> None:
             "CHIPZEN_SUPPORTED_GAMES": "poker,chess",
         }
         async with mcp_client(work, **env) as call:
-            async with asyncio.timeout(MATCH_TIMEOUT_S):
-                while not (poker.over.is_set() and chess.over.is_set()):
-                    turn = await call("wait_for_turn", timeout_ms=1000)
-                    if "request_id" not in turn:
-                        status = await call("get_status")
-                        assert not status["session_error"], status
-                        continue
-                    ids = {key: turn[key] for key in ("match_id", "request_id")}
-                    if turn["match_id"] == chess.match_id:
-                        move = CHESS_MOVES[turn["state"]["ply"]]
-                        reply = await call("act", action=move, **ids)
-                    else:
-                        reply = await call("act", action="raise", amount=400, **ids)
-                    assert reply.get("accepted"), reply
+            while not (poker.over.is_set() and chess.over.is_set()):
+                turn = await call("wait_for_turn", timeout_ms=1000)
+                if "request_id" not in turn:
+                    status = await call("get_status")
+                    assert not status["session_error"], status
+                    continue
+                ids = {key: turn[key] for key in ("match_id", "request_id")}
+                if turn["match_id"] == chess.match_id:
+                    move = CHESS_MOVES[turn["state"]["ply"]]
+                    reply = await call("act", action=move, **ids)
+                else:
+                    reply = await call("act", action="raise", amount=400, **ids)
+                assert reply.get("accepted"), reply
     assert not platform.problems, platform.problems
     assert [a["action"] for a in poker.answers] == ["raise"] * 3, poker.answers
     print("ok   chipzen-mcp played poker and chess", flush=True)
@@ -337,12 +394,12 @@ async def mcp_client(work: Path, **env: str) -> Any:
     server = StdioServerParameters(command=str(work / "venv/bin/chipzen-mcp"), env=env)
     failure: Exception | None = None
     log = (work / "chipzen-mcp.log").open("w+")
-    async with stdio_client(server, errlog=log) as streams, ClientSession(*streams) as session:
-        await session.initialize()
-        tools = {tool.name for tool in (await session.list_tools()).tools}
+    async with (
+        stdio_client(server, errlog=log) as streams,
+        ClientSession(*streams) as session,
+    ):
 
         async def call(tool: str, **args: Any) -> dict[str, Any]:
-            assert tool in tools, f"no tool {tool} in {sorted(tools)}"
             result = await session.call_tool(tool, args)
             text = result.content[0].text  # type: ignore[union-attr]
             assert not result.isError, f"{tool}: {text}"
@@ -350,13 +407,17 @@ async def mcp_client(work: Path, **env: str) -> Any:
             return reply
 
         try:
-            yield call
+            async with asyncio.timeout(MATCH_TIMEOUT_S):
+                await session.initialize()
+                yield call
         except (AssertionError, TimeoutError) as exc:
             failure = exc  # raised here, the task groups would wrap it
     with log:
         if failure is not None:
             log.seek(0)
-            raise AssertionError(f"{str(failure) or type(failure).__name__}\n{log.read()}")
+            raise AssertionError(
+                f"{str(failure) or type(failure).__name__}\n{log.read()}"
+            )
 
 
 async def check_rust(work: Path) -> None:
@@ -367,14 +428,27 @@ async def check_rust(work: Path) -> None:
     project = rust / "my_bot"
     # The version `init` pins must be the one packaged here. If not, cargo ignores the
     # patch and takes a published one.
-    tree = await command(["cargo", "tree", "--package", "chipzen-bot", "--depth", "0"], project)
+    tree = await command(
+        ["cargo", "tree", "--package", "chipzen-bot", "--depth", "0"], project
+    )
     used = [line for line in tree.splitlines() if line.startswith("chipzen-bot v")]
-    assert used and str(rust) in used[0], f"the new project does not use this crate:\n{tree}"
+    assert used and str(rust) in used[0], (
+        f"the new project does not use this crate:\n{tree}"
+    )
     await command(["cargo", "test", "--quiet"], project, **env)
     await command([sdk, "validate", ".", "--no-color"], project, **env)
+    # Its check is also the SDK's own answer, so the bot that plays the match raises.
+    source = project / "src" / "main.rs"
+    code = source.read_text()
+    assert "Action::Check\n" in code, (
+        "the new project's bot no longer checks: change this test"
+    )
+    source.write_text(code.replace("Action::Check\n", "Action::Raise(400)\n"))
     await command(["cargo", "build", "--quiet"], project, **env)
+    match = poker_match()
     args = [target / "debug" / "bot", "run-external"]
-    await play(args, project, poker_match(), project / "chipzen.toml")
+    await play(args, project, match, project / "chipzen.toml")
+    assert [a["action"] for a in match.answers] == ["raise"] * 3, match.answers
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from chipzen import ChessBot
+from chipzen import ChessBot, FogOfWarBot
 
 # ``type[Any]`` because mypy refuses an abstract class for a ``type[MoveListBot]``.
-MOVE_GAMES: dict[str, type[Any]] = {"chess": ChessBot}
+MOVE_GAMES: dict[str, type[Any]] = {"chess": ChessBot, "fogofwar": FogOfWarBot}

@@ -494,6 +494,7 @@ describe("the JavaScript Rusher starter", () => {
     const files = readdirSync(STARTER).sort();
     expect(files).toEqual([
       ".dockerignore",
+      ".gitignore",
       "Dockerfile",
       "README.md",
       "bot.js",

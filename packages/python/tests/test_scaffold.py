@@ -137,6 +137,58 @@ class TestScaffoldBehaviour:
         assert (bot_dir / "bot.py").read_text() == "packaged bot.py\n"
 
 
+class TestBigBadBotsTemplate:
+    """``--template bigbadbots`` writes the Rusher starter."""
+
+    FOLDER = PACKAGE_DIR / "starters" / "bigbadbots" / "rusher"
+
+    def test_is_the_starter_byte_for_byte(self, tmp_path):
+        spec = scaffold.TEMPLATES["bigbadbots"]
+        on_disk = {
+            p.relative_to(self.FOLDER).as_posix()
+            for p in self.FOLDER.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts
+        }
+        assert on_disk == set(spec.files)
+        bot_dir = scaffold_bot("bbb", parent_dir=tmp_path, template="bigbadbots")
+        assert {p.name for p in bot_dir.iterdir()} == set(spec.files)
+        for name in spec.files:
+            assert (bot_dir / name).read_bytes() == (self.FOLDER / name).read_bytes(), name
+
+    def test_init_then_validate_passes_without_a_warning(self, tmp_path):
+        bot_dir = scaffold_bot("bbb", parent_dir=tmp_path, template="bigbadbots")
+        results = validate_bot(bot_dir)
+        assert [r for r in results if r[0] != "pass"] == []
+        assert {"bigbadbots_act", "bigbadbots_dockerfile"} <= {name for _, name, _ in results}
+
+    def test_the_image_starts_through_the_log_cap_wrapper(self, tmp_path):
+        bot_dir = scaffold_bot("bbb", parent_dir=tmp_path, template="bigbadbots")
+        lines = (bot_dir / "Dockerfile").read_text("utf-8").splitlines()
+        assert [line for line in lines if line.startswith("ENTRYPOINT")] == [
+            'ENTRYPOINT ["python", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]'
+        ]
+        assert "COPY log_cap.py /opt/chipzen/log_cap.py" in lines
+        reference = PACKAGE_DIR.parent / "common" / "log_cap.py"
+        assert (bot_dir / "log_cap.py").read_bytes() == reference.read_bytes()
+
+    def test_the_readme_has_no_link_out_of_the_folder(self, tmp_path):
+        bot_dir = scaffold_bot("bbb", parent_dir=tmp_path, template="bigbadbots")
+        assert "](../" not in (bot_dir / "README.md").read_text("utf-8")
+
+    def test_the_token_stays_out_of_git(self, tmp_path):
+        bot_dir = scaffold_bot("bbb", parent_dir=tmp_path, template="bigbadbots")
+        assert "chipzen.toml" in (bot_dir / ".gitignore").read_text("utf-8")
+
+    def test_the_closing_text_is_true_for_the_game(self, tmp_path, capsys):
+        init_cli(["bbb", "--dir", str(tmp_path), "--template", "bigbadbots"])
+        out = capsys.readouterr().out
+        assert "act()" in out and "decide()" not in out
+        assert "Remote play is not open for Big Bad Bots yet" in out
+        assert "run-external" not in out and "chipzen.toml" not in out
+        readme = " ".join((tmp_path / "bbb" / "README.md").read_text("utf-8").split())
+        assert "Remote play is not open for Big Bad Bots yet" in readme
+
+
 def test_the_readmes_minimal_bot_passes_validate_in_the_starter(tmp_path):
     """Pasted over bot.py it starts in the image: it has the main() that calls."""
     readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")

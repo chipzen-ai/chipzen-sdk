@@ -158,6 +158,9 @@ jobs:
           cd /tmp && /tmp/smoke/bin/chipzen-sdk init wheel-bot
           diff -r -x __pycache__ "$GITHUB_WORKSPACE/packages/python/starters/python" /tmp/wheel-bot
           /tmp/smoke/bin/chipzen-sdk validate /tmp/wheel-bot --no-color
+          /tmp/smoke/bin/chipzen-sdk init wheel-bbb --template bigbadbots
+          diff -r -x __pycache__ "$GITHUB_WORKSPACE/packages/python/starters/bigbadbots/rusher" /tmp/wheel-bbb
+          /tmp/smoke/bin/chipzen-sdk validate /tmp/wheel-bbb --no-color
 
   installed-packages:
     # Uses the Python, MCP and Rust packages as a user does: built, installed
@@ -233,6 +236,9 @@ jobs:
           npx chipzen-sdk init smoke-bot
           diff -r -x package.json "$GITHUB_WORKSPACE/packages/javascript/starters/javascript" smoke-bot
           npx chipzen-sdk validate smoke-bot --no-color
+          npx chipzen-sdk init smoke-bbb --template bigbadbots
+          diff -r -x package.json "$GITHUB_WORKSPACE/packages/javascript/starters/bigbadbots/rusher" smoke-bbb
+          npx chipzen-sdk validate smoke-bbb --no-color
       - name: The packed commands run a bot that imports the package
         # Installed outside the repo, as a user has it. Inside it the command and
         # the bot share one copy of the source, which hid issue #380.

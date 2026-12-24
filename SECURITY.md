@@ -111,7 +111,7 @@ network layer.
 
 ### Resource limits
 
-Only your **bot-slot count** is tier-bounded (3 / 10 / 100 for free /
+Only your **bot-slot count** is tier-bounded (3 / 6 / 100 for free /
 pro / elite). CPU and memory are non-tiered platform-wide limits, sized
 by game (poker 0.25 vCPU / 512 MB; chess, Fog of War and Big Bad Bots
 1 vCPU / 2 GB), and decision timeout is resolved by

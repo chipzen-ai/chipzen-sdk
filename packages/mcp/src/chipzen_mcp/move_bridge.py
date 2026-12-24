@@ -1,4 +1,4 @@
-"""The bridge for move-list games (chess), beside poker's :class:`BridgeBot`.
+"""The bridge for move-list games (chess, Fog of War), beside poker's :class:`BridgeBot`.
 
 It hands each turn to the same :class:`~chipzen_mcp.bridge.TurnRegistry`, and
 differs from the poker bridge in three ways:

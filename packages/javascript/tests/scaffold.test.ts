@@ -1,5 +1,5 @@
 import { promises as fs } from "node:fs";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   STARTER_FILES,
   STARTER_GITIGNORE,
+  TEMPLATES,
   scaffoldBot,
   starterDir,
   withProjectName,
@@ -156,6 +157,93 @@ describe("scaffoldBot", () => {
       '{\n  "name": "my-bot",\n  "version": "0.2.0"\n}\n',
     );
     expect(() => withProjectName("{}", "x")).toThrow(/no "name"/);
+  });
+});
+
+describe("init --template bigbadbots writes the Rusher starter", () => {
+  const RUSHER = path.join(PKG, "starters", "bigbadbots", "rusher");
+  const files = TEMPLATES.get("bigbadbots")?.files ?? [];
+  const create = (name: string): Promise<string> =>
+    scaffoldBot(name, { parentDir: workDir, template: "bigbadbots" });
+
+  it("the starter folder holds exactly the template's files plus .gitignore", () => {
+    expect(path.resolve(starterDir("bigbadbots"))).toBe(RUSHER);
+    const onDisk = readdirSync(RUSHER).filter((n) => n !== "node_modules").sort();
+    expect(onDisk).toEqual([...files, ".gitignore"].sort());
+    expect(readFileSync(path.join(RUSHER, ".gitignore"), "utf-8").replace(/\r\n/g, "\n")).toBe(
+      STARTER_GITIGNORE,
+    );
+  });
+
+  it("the npm package ships every file init reads", () => {
+    const pkg = JSON.parse(readFileSync(path.join(PKG, "package.json"), "utf-8"));
+    expect(files).toContain("log_cap.py");
+    for (const file of files) {
+      expect(pkg.files).toContain(`starters/bigbadbots/rusher/${file}`);
+    }
+  });
+
+  it("every file is byte-identical to the starter, except the name in package.json", async () => {
+    const projectDir = await create("bbb_same");
+    expect(readdirSync(projectDir).sort()).toEqual([...files, ".gitignore"].sort());
+    for (const file of files) {
+      const written = readFileSync(path.join(projectDir, file), "utf-8");
+      const starter = readFileSync(path.join(RUSHER, file), "utf-8");
+      expect(written, file).toBe(
+        file === "package.json" ? withProjectName(starter, "bbb_same") : starter,
+      );
+    }
+  });
+
+  it("passes validate with no failure and no warning", async () => {
+    const projectDir = await create("bbb_valid");
+    // What `npm install` does: the bare import finds this package's build.
+    const scope = path.join(projectDir, "node_modules", "@chipzen-ai");
+    mkdirSync(scope, { recursive: true });
+    symlinkSync(PKG, path.join(scope, "bot"), "junction");
+    const results = await validateBot(projectDir);
+    expect(results.filter((r) => r.severity !== "pass")).toEqual([]);
+    const names = results.map((r) => r.name);
+    expect(names).toContain("bigbadbots_act");
+    expect(names).toContain("bigbadbots_dockerfile");
+  });
+
+  it("the image starts through the log-cap wrapper", async () => {
+    const projectDir = await create("bbb_log_cap");
+    const lines = readFileSync(path.join(projectDir, "Dockerfile"), "utf-8").split(/\r?\n/);
+    expect(lines.filter((line) => line.startsWith("ENTRYPOINT"))).toEqual([
+      'ENTRYPOINT ["python3", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]',
+    ]);
+    expect(lines).toContain("COPY log_cap.py /opt/chipzen/log_cap.py");
+    const reference = readFileSync(path.join(PKG, "..", "common", "log_cap.py"));
+    expect(readFileSync(path.join(projectDir, "log_cap.py")).equals(reference)).toBe(true);
+  });
+
+  it("the closing text and the README are true for the game", async () => {
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: string) => {
+      lines.push(line);
+    });
+    try {
+      await main(["init", "bbb_cli", "--dir", workDir, "--template", "bigbadbots"]);
+    } finally {
+      log.mockRestore();
+    }
+    const out = lines.join("\n");
+    expect(out).toContain("act()");
+    expect(out).not.toContain("decide()");
+    expect(out).toContain("Remote play is not open for Big Bad Bots yet");
+    expect(out).not.toMatch(/run-external|chipzen\.toml/);
+    const readme = readFileSync(path.join(workDir, "bbb_cli", "README.md"), "utf-8");
+    expect(readme).toContain("Remote play is not open for Big Bad Bots yet");
+    expect(readme).not.toContain("](../");
+  });
+
+  it("scaffoldBot refuses an unknown template and writes nothing", async () => {
+    await expect(
+      scaffoldBot("bbb_unknown", { parentDir: workDir, template: "go" }),
+    ).rejects.toThrow(/unknown template "go"; expected one of: javascript, bigbadbots/);
+    expect(readdirSync(workDir)).not.toContain("bbb_unknown");
   });
 });
 
