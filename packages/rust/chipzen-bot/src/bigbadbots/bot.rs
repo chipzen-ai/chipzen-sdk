@@ -32,7 +32,10 @@ pub const REPEATED_ON_MISS: [FightAction; 3] = [
 /// answer until just short of the request's `timeout_ms`; past that it sends
 /// the protocol's default for the call ([`fallback_action`]) and says so on
 /// stderr. The same default goes out when a method panics (with `safe_mode`)
-/// or returns an action of another call. A late method cannot be interrupted:
+/// or its answer is malformed: an action of another call, a body or part id of
+/// more than 64 characters, more than 64 `fit` entries, or an answer too long
+/// to send. The server does not ask again after a malformed answer: in a fight
+/// it would play `idle`, and a bot that was blocking would drop its guard. A late method cannot be interrupted:
 /// while it is still running, later requests get the default without calling
 /// the bot, and the other hooks wait for it.
 ///
@@ -218,4 +221,42 @@ pub fn fallback_action(request: &Value, previous: Option<FightAction>) -> Option
         }
         _ => None,
     }
+}
+
+/// The longest id, in characters, and the most `fit` entries that today's
+/// server takes (section 4.4). An answer it reads goes out as it is, also when
+/// it is not legal: the server corrects it.
+const MAX_ID: usize = 64;
+const MAX_FIT_ENTRIES: usize = 64;
+
+/// A bot message is at most 4096 bytes; a longer one closes the connection.
+/// The rest is for the envelope.
+const MAX_ANSWER_BYTES: usize = 3584;
+
+/// What is malformed about an answer (section 3.7), as the end of the sentence
+/// "the bot returned"; `None` when the server reads it.
+///
+/// Rust's types rule out the rest: a missing field, a bid that is not a 64-bit
+/// integer, a slot that is not a number.
+pub(crate) fn malformed(action: &Action, valid_actions: &[String]) -> Option<String> {
+    let (name, params) = action.to_wire();
+    if !valid_actions.iter().any(|valid| valid == name) {
+        return Some(format!("{name}, not one of {}", valid_actions.join(", ")));
+    }
+    let too_long = |id: &String| id.chars().count() > MAX_ID;
+    let wrong = match action {
+        Action::ChooseBody(body) if too_long(body) => "a body id",
+        Action::Fit(fitting) if fitting.values().any(too_long) => "a part id",
+        Action::Fit(fitting) if fitting.len() > MAX_FIT_ENTRIES => {
+            return Some(format!("{name} with more than {MAX_FIT_ENTRIES} entries"));
+        }
+        _ => {
+            let bytes = serde_json::json!({ "action": name, "params": params }).to_string();
+            return (bytes.len() > MAX_ANSWER_BYTES)
+                .then(|| format!("{name} with more than {MAX_ANSWER_BYTES} bytes"));
+        }
+    };
+    Some(format!(
+        "{name} with {wrong} of more than {MAX_ID} characters"
+    ))
 }

@@ -7,7 +7,6 @@
 //! check of `chipzen-sdk validate` fails a bot that wrote it.
 
 use std::cell::Cell;
-use std::io::Write;
 use std::sync::Once;
 
 /// How the line starts. The package check of all three SDKs looks for this text.
@@ -26,6 +25,15 @@ const MAX_REASON: usize = 300;
 const SECRET_LENGTH: usize = 8;
 /// Folders, which belong in a message such as "No such file".
 const NOT_SECRET: &[&str] = &["HOME", "PWD", "OLDPWD"];
+
+/// `eprintln!` that does not panic when stderr is closed.
+macro_rules! log_line {
+    ($($text:tt)*) => {{
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), $($text)*);
+    }};
+}
+pub(crate) use log_line;
 
 /// Reports the answers the SDK replaced, on one connection.
 pub(crate) struct ReplacedAnswers {
@@ -71,8 +79,7 @@ impl ReplacedAnswers {
     /// Write the line, unless this connection has written enough of them.
     pub(crate) fn report(&mut self, reason: &str, sent: &str) {
         if let Some(line) = self.line(reason, sent) {
-            // Not `eprintln!`, which panics when stderr is closed.
-            let _ = writeln!(std::io::stderr(), "{line}");
+            log_line!("{line}");
         }
     }
 

@@ -12,7 +12,7 @@ use super::config::BigBadBotsGameConfig;
 use super::rules::{rule_set_warnings, RuleSet};
 use super::state::{parse_arrived, Arrival, BigBadBotsTurnState, FightAction, MatchContext};
 use super::wire::StateParseError;
-use super::{fallback_action, STATE_SHAPE};
+use super::{bot::malformed, fallback_action, STATE_SHAPE};
 use crate::bot::Bot;
 use crate::client::{
     call_hook, handshake, panic_message, send_turn_action, FallbackAction, MessageReader,
@@ -21,7 +21,7 @@ use crate::client::{
 use crate::close_codes::terminal_close_of;
 use crate::error::Error;
 use crate::models::Action;
-use crate::replaced::{without_panic_message, ReplacedAnswers};
+use crate::replaced::{log_line, without_panic_message, ReplacedAnswers};
 use serde_json::{json, Value};
 use std::collections::{HashSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -150,7 +150,7 @@ pub(crate) struct Seat {
     context: MatchContext,
     /// The last request received, on any connection.
     asked: Option<Value>,
-    /// The last request answered, while a rejection of it can be retried.
+    /// The last request answered, until an `action_rejected` for it.
     request: Option<Value>,
     /// The last answer, and the request it is for.
     answer: Option<(Value, Action)>,
@@ -179,9 +179,9 @@ fn read_game_config(message: &Value) -> Result<BigBadBotsGameConfig, StateParseE
         };
         // If something else is wrong, this fails for that.
         let config = BigBadBotsGameConfig::from_value(&rest)?;
-        eprintln!(
-            "chipzen-sdk: game_config.response_clock could not be read ({error}); state.clock \
-             uses the rule set's own deadline for this match"
+        log_line!(
+            "chipzen-sdk: game_config.response_clock could not be read ({error}); it is ignored. \
+             Without an earlier one, state.clock uses the rule set's own deadline"
         );
         Ok(config)
     })
@@ -217,34 +217,30 @@ impl Seat {
         let _ = self.todo.send(job);
     }
 
-    /// Read the rule set and the clock of a `match_start`. The bot plays on
-    /// whatever the server sent; what is odd about it is a warning.
+    /// Read the rule set and the clock of a `match_start` or `reconnected`.
+    /// What cannot be read leaves what the seat knows as it is. The bot plays
+    /// on whatever the server sent; what is odd about it is a warning.
     fn learn_match(&mut self, msg: &Value) {
-        self.context = MatchContext::default();
-        let config = match read_game_config(msg) {
-            Ok(config) => config,
-            Err(error) => {
-                eprintln!(
-                    "chipzen-sdk: match_start could not be read ({error}); state.rules is None \
-                     for this match"
-                );
-                return;
+        let read = read_game_config(msg).and_then(|config| {
+            if let Some(clock) = &config.response_clock {
+                self.context.response_clock = Some(clock.clone());
             }
-        };
-        self.context
-            .response_clock
-            .clone_from(&config.response_clock);
-        match RuleSet::from_game_config(&config) {
+            RuleSet::from_game_config(&config)
+        });
+        match read {
             Ok(rules) => {
                 for warning in rule_set_warnings(&rules) {
-                    eprintln!("chipzen-sdk: {warning}");
+                    log_line!("chipzen-sdk: {warning}");
                 }
                 self.context.rules = Some(Arc::new(rules));
             }
-            Err(error) => eprintln!(
-                "chipzen-sdk: rule set {:?} could not be read into state.rules ({error}); it is \
-                 None for this match, and match_start's game_config holds the raw table",
-                config.rule_set_id
+            Err(error) => log_line!(
+                "chipzen-sdk: the match's rule set could not be read ({error}); state.rules is \
+                 {}, and the message's game_config holds the raw table",
+                match &self.context.rules {
+                    Some(known) => format!("still {:?}", known.id),
+                    None => "None".into(),
+                }
             ),
         }
     }
@@ -262,7 +258,7 @@ impl Seat {
     /// The default, with a line that says why the bot's answer is not used.
     fn default_because(&self, request: &Value, why: &str) -> Option<Action> {
         let action = self.default_for(request);
-        eprintln!(
+        log_line!(
             "chipzen-sdk: Big Bad Bots request {}: {why}; sending the protocol default ({})",
             request["request_id"],
             told(action.as_ref())
@@ -295,7 +291,7 @@ impl Seat {
             done,
         });
         if tokio::time::timeout(LAST_HOOK_WAIT, at_last).await.is_err() {
-            eprintln!(
+            log_line!(
                 "chipzen-sdk: the match is over but the bot is still deciding; not waiting for \
                  on_match_end()"
             );
@@ -486,7 +482,7 @@ pub(crate) async fn run<R: MessageReader, W: MessageWriter>(
                 answer(&mut link, seat, msg, at, &mut asked, ctx, replaced).await?;
             }
             "reconnected" => {
-                if msg.get("game_config").is_some() {
+                if !msg["game_config"].is_null() {
                     seat.learn_match(&msg);
                 }
                 let pending = msg["pending_request"].clone();
@@ -496,11 +492,12 @@ pub(crate) async fn run<R: MessageReader, W: MessageWriter>(
                 }
             }
             "action_rejected" => {
-                // One retry, with the default, which is always well-shaped. A
-                // second rejection gets none: the server applies the default.
+                // Not expected: the server plays a malformed answer as section
+                // 3.7 says and does not ask again. If one comes all the same,
+                // send the default once.
                 let id = &msg["request_id"];
                 let Some(request) = seat.request.take_if_id(id) else {
-                    eprintln!("chipzen-sdk: request {id}: rejected again or unknown; no retry");
+                    log_line!("chipzen-sdk: request {id}: rejected again or unknown; no retry");
                     continue;
                 };
                 seat.last_fight = seat.fight_before;
@@ -537,7 +534,7 @@ pub(crate) async fn run<R: MessageReader, W: MessageWriter>(
                         reason: message.to_string(),
                     });
                 }
-                eprintln!("chipzen-sdk: server error {code}: {message}");
+                log_line!("chipzen-sdk: server error {code}: {message}");
             }
             _ => {} // forward compatibility
         }
@@ -638,9 +635,9 @@ async fn answer<R: MessageReader, W: MessageWriter>(
 /// The answer to one request: the bot's, or the protocol's default.
 ///
 /// The default replaces the bot's answer, never silently, when the payload
-/// does not parse, the bot panics, it returns another call's action, or it is
-/// still deciding [`SEND_MARGIN_MS`] before the time is up. Without
-/// `safe_mode` the first three are errors.
+/// does not parse, the bot panics, its answer is [`malformed`], or it is still
+/// deciding [`SEND_MARGIN_MS`] before the time is up. Without `safe_mode` the
+/// first three are errors.
 ///
 /// The outer `None`: the connection closed first. The inner: there is no
 /// default to send.
@@ -696,7 +693,7 @@ async fn decide<R: MessageReader, W: MessageWriter>(
         .await?;
     let why = match thought {
         Thought::Gone => {
-            eprintln!(
+            log_line!(
                 "chipzen-sdk: Big Bad Bots request {}: connection lost while deciding; \
                  reconnecting meanwhile",
                 request["request_id"]
@@ -710,16 +707,10 @@ async fn decide<R: MessageReader, W: MessageWriter>(
             let why = format!("no answer within {budget_ms} ms");
             return Ok(Some(seat.default_because(request, &why)));
         }
-        Thought::Answer(Ok(action)) => {
-            let name = action.to_wire().0;
-            if valid_actions.iter().any(|valid| valid == name) {
-                return Ok(Some(Some(action)));
-            }
-            format!(
-                "the bot returned {name}, not one of {}",
-                valid_actions.join(", ")
-            )
-        }
+        Thought::Answer(Ok(action)) => match malformed(&action, &valid_actions) {
+            None => return Ok(Some(Some(action))),
+            Some(what) => format!("the bot returned {what}"),
+        },
         Thought::Answer(Err(panic)) if !ctx.safe_mode => return Err(Error::BotDecision(panic)),
         Thought::Answer(Err(panic)) => format!("the bot crashed: {panic}"),
     };
