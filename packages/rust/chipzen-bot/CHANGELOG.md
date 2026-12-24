@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **One line on stderr whenever the SDK answers in place of your bot** (#367),
+  because `decide()` panicked or returned an action that was not offered:
+  `chipzen-sdk: your bot's answer was replaced: <reason>. Sent <action> instead.`
+  Each connection writes 20 of them, then only the 100th, the 1000th and so on. See
+  DEV-MANUAL section 4.3.
+- After 5 replaced answers on a connection, Rust's own message for a panic inside
+  `decide()` is no longer printed. For that the SDK wraps the panic hook at that
+  moment. Panics elsewhere are still printed.
+
 ## [0.7.0] — 2026-12-24
 
 Minor release (pre-1.0). A remote bot comes back after an outage of the platform,

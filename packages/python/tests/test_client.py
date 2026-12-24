@@ -19,6 +19,7 @@ from chipzen.client import (
     _safe_fallback_action,
 )
 from chipzen.models import Action, Card, GameState
+from chipzen.replaced import REPLACED
 
 
 class RecordingBot(ChipzenBot):
@@ -524,13 +525,12 @@ async def test_action_rejected_uses_valid_actions_from_payload():
     assert turn_actions[1]["action"] in {"call", "raise", "all_in"}
 
 
-@pytest.mark.asyncio
-async def test_bot_exception_falls_back_to_fold():
-    """If ``decide`` raises, the client should submit a ``fold`` instead of crashing."""
+async def _decide_once(decide, token: str = "", safe_mode: bool = True) -> list[dict]:
+    """Ask a bot with this ``decide`` one question; returns the answers it sent."""
 
-    class CrashBot(ChipzenBot):
+    class OneAnswerBot(ChipzenBot):
         def decide(self, state: GameState) -> Action:
-            raise RuntimeError("Strategy error!")
+            return decide(state)
 
     messages = [
         _server_hello(),
@@ -540,23 +540,46 @@ async def test_bot_exception_falls_back_to_fold():
         _match_end(seq=5),
     ]
     mock_ws = MockWebSocket(messages)
-    bot = CrashBot()
-
     await _run_session(
         mock_ws,
-        bot,
+        OneAnswerBot(),
         match_id=MATCH_ID,
-        token="",
+        token=token,
         ticket=None,
         client_name="chipzen-sdk-test",
         client_version="0.2.0",
+        safe_mode=safe_mode,
+    )
+    sent = [json.loads(s) for s in mock_ws.sent]
+    return [s for s in sent if s["type"] == "turn_action"]
+
+
+@pytest.mark.asyncio
+async def test_bot_exception_falls_back_to_fold(capsys):
+    """If ``decide`` raises, the client submits a ``fold`` and says so on stderr."""
+
+    def crash(state):
+        raise RuntimeError("Strategy error\nwith cz_extbot_secret")
+
+    (answer,) = await _decide_once(crash, token="cz_extbot_secret")
+    assert answer["action"] == "fold"
+    assert answer["request_id"] == "req_crash"
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line == (
+        f"{REPLACED}decide() crashed: RuntimeError: Strategy error with [hidden]. "
+        "Sent fold instead."
     )
 
-    sent = [json.loads(s) for s in mock_ws.sent]
-    turn_actions = [s for s in sent if s["type"] == "turn_action"]
-    assert len(turn_actions) == 1
-    assert turn_actions[0]["action"] == "fold"
-    assert turn_actions[0]["request_id"] == "req_crash"
+
+@pytest.mark.asyncio
+async def test_an_answer_that_is_not_an_action_is_folded(capsys):
+    """It used to end the connection, and with it the match."""
+    (answer,) = await _decide_once(lambda state: None)
+    assert answer["action"] == "fold"
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line == f"{REPLACED}decide() returned NoneType, not an Action. Sent fold instead."
+    with pytest.raises(BotDecisionError):
+        await _decide_once(lambda state: None, safe_mode=False)
 
 
 class CrashingHookBot(RecordingBot):

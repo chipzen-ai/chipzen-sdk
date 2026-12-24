@@ -41,6 +41,7 @@ from chipzen.chess import (
     parse_chess_turn_request,
 )
 from chipzen.models import Action, GameState
+from chipzen.replaced import ReplacedAnswers
 
 logger = logging.getLogger("chipzen")
 
@@ -98,8 +99,8 @@ class MoveListBot(ChipzenBot):
 
         You do not normally override this. It fills in ``state.game_config``
         and returns ``Action.move(...)``. An answer that is not in
-        ``state.legal_moves`` is replaced by :meth:`fallback_move`, with an
-        error logged: sending it would be rejected, and an unanswered move
+        ``state.legal_moves`` is replaced by :meth:`fallback_move`, and
+        reported on stderr: sending it would be rejected, and an unanswered move
         loses on time.
 
         Raises:
@@ -120,14 +121,12 @@ class MoveListBot(ChipzenBot):
         if isinstance(move, str) and move in state.legal_moves:
             return Action.move(move)
         fallback = self.fallback_move(state)
-        logger.error(
-            "%s request %s: choose_move() returned %r, which is not one of the %d legal "
-            "moves; sending %s instead",
-            self.game_type,
-            state.request_id,
-            answer,
-            len(state.legal_moves),
-            fallback,
+        shown = move if isinstance(move, str) else type(answer).__name__
+        # Made here, not in __init__: a subclass may not call super().__init__().
+        replaced = self.__dict__.setdefault("_replaced", ReplacedAnswers())
+        replaced.report(
+            f"choose_move() returned {shown}, not one of the {len(state.legal_moves)} legal moves",
+            f"move {fallback}",
         )
         return Action.move(fallback)
 
@@ -230,8 +229,8 @@ class ChessBot(MoveListBot):
 
         You do not normally override this. It fills in ``state.game_config``
         and returns ``Action.move(...)``. An answer that is not in
-        ``state.legal_moves`` is replaced by :meth:`fallback_move`, with an
-        error logged: sending it would be rejected, and an unanswered move
+        ``state.legal_moves`` is replaced by :meth:`fallback_move`, and
+        reported on stderr: sending it would be rejected, and an unanswered move
         loses on time.
 
         Raises:

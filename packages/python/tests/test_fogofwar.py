@@ -36,6 +36,7 @@ from chipzen.fogofwar import (
 )
 from chipzen.fogofwar_bot import FogOfWarBot
 from chipzen.models import Action, GameState, parse_turn_request
+from chipzen.replaced import REPLACED
 from chipzen.scaffold import scaffold_bot
 from chipzen.validate import validate_bot
 
@@ -450,12 +451,12 @@ def test_decide_passes_a_legal_move_and_an_action():
 
 
 @pytest.mark.parametrize("answer", ["e1g1", None, 42, Action.check()])
-def test_decide_replaces_a_bad_answer_with_the_fallback(answer, caplog):
+def test_decide_replaces_a_bad_answer_with_the_fallback(answer, capsys):
     state = parse_fogofwar_turn_request(DOC_TURN_REQUEST)
-    with caplog.at_level(logging.ERROR, logger="chipzen"):
-        action = Scripted(lambda s: answer).decide(state)
+    action = Scripted(lambda s: answer).decide(state)
     assert action == Action.move(state.legal_moves[0])
-    assert "fogofwar request" in caplog.text and "not one of the" in caplog.text
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.startswith(REPLACED + "choose_move() returned ") and "not one of the" in line
 
 
 def test_each_bot_refuses_the_other_games_state():
