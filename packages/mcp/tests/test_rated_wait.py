@@ -335,6 +335,23 @@ def test_a_bot_paired_after_a_failed_renewal_is_not_joined_again(
     assert "an opponent may have been found" in status(session, queue)["note"]
 
 
+@pytest.mark.parametrize(
+    ("game", "failures", "joins"), [("poker", 1, [0, 50, 65]), ("chess", 2, [0, 30, 45, 75])]
+)
+def test_an_entry_that_ended_after_failed_renewals_is_not_taken_for_a_pairing(
+    session: ExternalSession, queue: _Queue, game: str, failures: int, joins: list[int]
+) -> None:
+    join(session, queue, game_type=game, wait_minutes=5)
+    event = _pausing(session, game)
+    queue.instead["join"] = [HttpResult(500, {}) for _ in range(failures)]
+    for _ in range(failures):
+        event.go()
+    queue.entries.clear()  # another bot's join removed the ended entry: "idle", not "timed_out"
+    event.go()
+    assert [at for what, _, at in queue.sent if what == "join"] == joins
+    assert status(session, queue, game)["status"] == "queued"
+
+
 def test_refusals_about_other_games_do_not_hide_this_ones_state(
     session: ExternalSession, queue: _Queue
 ) -> None:
@@ -348,6 +365,9 @@ def test_refusals_about_other_games_do_not_hide_this_ones_state(
     event.go()
     assert (queue.count("status"), queue.count("join")) == (3, 1)
     assert not event.is_set()
+    # The platform tells each only once, so they are kept.
+    assert status(session, queue, "fogofwar")["error"] == "bot_offline"
+    assert status(session, queue, "poker")["error"] == "bot_offline"
 
 
 def test_renewals_that_go_on_failing_end_after_three(

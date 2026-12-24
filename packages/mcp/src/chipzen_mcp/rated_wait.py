@@ -5,8 +5,8 @@ joining again renews it. :class:`RatedWaits` does that for the agent, in one thr
 game, until the longest wait the agent asked for is over.
 
 At a game with its own clock a renewed entry keeps its place, also while the game is
-full. It is renewed halfway, so that a failed request can be repeated before the place is
-lost. At poker the platform puts a renewed entry behind the bots that joined in the
+full. It is renewed halfway, so that a failed request can be repeated once before the place
+is lost. At poker the platform puts a renewed entry behind the bots that joined in the
 meantime, so it is renewed only shortly before it ends. Either way only after a look at
 the queue: a bot that was just paired is not in the queue any more, and joining then could
 bring it a second match.
@@ -237,6 +237,7 @@ class RatedWaits:
             )
             state = result["status"]
             self.seen(result)
+            self._note_lapse(wait, state)
             if state == "refused":
                 with self._lock:
                     if wait.over.is_set():  # it was about this queue
@@ -413,6 +414,9 @@ class RatedWaits:
             about = self._is_about(wait, result)
             if state != "refused":
                 break
+            with self._lock:  # told only once, so it is kept for a question about that game
+                self._ended.setdefault(str(result.get("game_type", POKER)), result)
+        self._note_lapse(wait, state)
         if state == "idle" and wait.entered:
             wait.paired_since = now if wait.paired_since is None else wait.paired_since
             if now - wait.paired_since < PAIRED_MAX_S:
@@ -537,6 +541,12 @@ class RatedWaits:
         seconds = joined.get("queue_ttl_seconds")
         if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds > 0:
             wait.entry_s = float(seconds)
+
+    def _note_lapse(self, wait: _Wait, state: str) -> None:
+        """A bot in no queue was not paired if its entry had time to end unrenewed."""
+        ended = self._clock() >= wait.joined + wait.entry_s
+        if state == "idle" and wait.failures and wait.paired_since is None and ended:
+            wait.entered = False
 
     def _until_renewal(self, wait: _Wait) -> float:
         return max(0.0, wait.joined + self._entry_lasts(wait) - self._clock())
