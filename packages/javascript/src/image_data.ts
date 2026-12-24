@@ -24,7 +24,7 @@ interface Stage {
   steps: { keyword: string; args: string }[];
 }
 
-function stagesOf(dockerfile: string): Stage[] {
+export function stagesOf(dockerfile: string): Stage[] {
   const stages: Stage[] = [];
   for (const { keyword, args } of dockerfileInstructions(dockerfile)) {
     if (keyword === "FROM") {
@@ -102,8 +102,16 @@ function isIgnored(dockerignore: string, rel: string): boolean {
   return ignored;
 }
 
-/** Why `rel` will not be in the image, or null if it will be. */
-function missingFromImage(stages: Stage[], dockerignore: string, rel: string): string | null {
+/**
+ * Why `rel` will not be in the image, or null if it will be. `imported`: the bot
+ * imports it, so a build stage that runs a bundler may put it inside the program.
+ */
+export function missingFromImage(
+  stages: Stage[],
+  dockerignore: string,
+  rel: string,
+  imported = false,
+): string | null {
   if (isIgnored(dockerignore, rel)) return "the .dockerignore leaves it out";
   const chain = finalChain(stages);
   if (chain.some((stage) => copies(stage, rel))) return null;
@@ -122,7 +130,9 @@ function missingFromImage(stages: Stage[], dockerignore: string, rel: string): s
       ({ keyword, args }) =>
         keyword === "RUN" && args.split(/&&|;/).some((c) => /\bbuild\b/.test(c) && c.includes(name)),
     );
-    if (goesOn || compiledIn) return null;
+    const bundled =
+      imported && taken.length > 0 && stage.steps.some(({ keyword }) => keyword === "RUN");
+    if (goesOn || compiledIn || bundled) return null;
     reason = "the Dockerfile copies it into a build stage, not into the last one";
   }
   return reason;
@@ -131,7 +141,7 @@ function missingFromImage(stages: Stage[], dockerignore: string, rel: string): s
 /** Files that belong on the builder's computer, or that the build itself reads. */
 const NOT_DATA = /^(?:Dockerfile|\.dockerignore|chipzen\.toml|\.env(?:\..*)?|package\.json)$|\.(?:[cm]?js|node)$/;
 
-function readIfThere(file: string): string {
+export function readIfThere(file: string): string {
   try {
     return fs.readFileSync(file, "utf-8");
   } catch {

@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`validate` fails a bot that imports a file the Dockerfile does not copy**
+  (`image_files`), as the Python one does. A bot split into `bot.js` and
+  `strategy.js` passed, and its image could not be built or did not start.
 - **The types work in a CommonJS TypeScript project.** With `"module": "node16"`,
   `tsc` stopped with TS1479 on the import of this package.
 - **`npm start` and `node bot.js` start the bot in any folder.** On Node 20 a

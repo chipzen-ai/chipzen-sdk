@@ -12,7 +12,8 @@
  * `Bot` class (chipzen-ai/chipzen-sdk#380).
  *
  * It also checks what else a new builder meets in the installed package: the
- * types, and a new project started with `node bot.js`.
+ * types, and a new project started with `node bot.js` and
+ * given a second file.
  */
 
 import { execFileSync, spawn } from "node:child_process";
@@ -241,6 +242,13 @@ try {
   const start = await run(process.execPath, ["bot.js"], bot);
   const started = start.output.includes("CHIPZEN_WS_URL not set");
   report("node bot.js in a folder with spaces", started ? "" : "main() did not run", start.output);
+
+  fs.writeFileSync(path.join(bot, "strategy.js"), "export const raiseTo = 40;\n");
+  const source = fs.readFileSync(path.join(bot, "bot.js"), "utf-8");
+  fs.writeFileSync(path.join(bot, "bot.js"), `import "./strategy.js";\n${source}`);
+  const second = await command(project, ["validate", bot, "--no-color", "--no-package-check"], bot);
+  const caught = second.code === 1 && /\[FAIL\] image_files: .*strategy\.js/.test(second.output);
+  report("validate: a file the Dockerfile lacks", caught ? "" : "no failure", second.output);
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

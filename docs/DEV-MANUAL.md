@@ -860,9 +860,10 @@ exits non-zero on any failure. Categories:
   `from bot import main; main()`, or an `if __name__ == "__main__":`
   block for `python bot.py`. A folder without these passes every other
   check and then never plays after upload (issue #260).
-- **Complete image** (Python SDK): every local file and every installed
-  package the bot imports, and every file it opens while the checks run, is
-  one the `Dockerfile` puts in the image. Your computer has them all; the
+- **Complete image** (Python and JavaScript SDKs): every local file the bot
+  imports, and every file it opens while the checks run, is one the
+  `Dockerfile` puts in the image. The Python SDK checks this for every
+  installed package the bot imports too. Your computer has them all; the
   image has only what the `Dockerfile` copies and installs. Any package may be
   used: the platform runs your image as it is and installs nothing.
 - **Imports** — your bot module imports cleanly under the same Python

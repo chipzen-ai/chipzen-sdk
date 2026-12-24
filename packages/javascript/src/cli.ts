@@ -189,6 +189,7 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  decide_method   Bot class implements decide()");
     console.log("  dockerfile      A Dockerfile whose ENTRYPOINT/CMD starts the bot");
     console.log("  entry_main      The entry point calls main() (the starter's entry block)");
+    console.log("  image_files     Every local file the bot imports is copied into the image");
     console.log("  image_data      Every file the bot reads is copied into the image");
     console.log("  smoke_test      Bot can be instantiated; decide() returns an Action preflop");
     console.log("                  and on the flop, turn and river");
