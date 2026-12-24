@@ -10,7 +10,7 @@
  *   compile, it is the entry point `validate` checked.
  * - `entry_main`: the entry point starts the bot when it runs as the program.
  *   The starter defines `main()` and calls it from
- *   `if (import.meta.main || ...) { await main(); }`; `bun build --compile`
+ *   `if (isProgram) { await main(); }`; `bun build --compile`
  *   runs the file as the entry module, so without that call the binary
  *   defines the bot class and exits. A top-level `runBot(...)` call counts too.
  *
@@ -178,7 +178,7 @@ export async function checkImageStart(
         `${missing}. The image runs ${entryName} as its program (the starter compiles it ` +
         "with `bun build --compile`), so it must connect when run: keep the starter's " +
         "`main()`, which reads CHIPZEN_WS_URL and calls runBot, and its " +
-        "`if (import.meta.main || ...) { await main(); }` block. Without them the image " +
+        "`if (isProgram) { await main(); }` block. Without them the image " +
         `builds but the bot never plays after upload. ${starterHint}`,
     });
   }

@@ -295,7 +295,7 @@ const thisFile = fileURLToPath(import.meta.url);
 const isProgram =
   import.meta.main ??
   createRequire(thisFile).resolve(process.argv[1] ?? process.execPath) === thisFile;
-if (import.meta.main || isProgram) {
+if (isProgram) {
   await main();
 }
 
