@@ -34,9 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run_external_bot(..., lobby=LobbyControl())` gives your code `enter_lobby()`
   and `leave_lobby()`, and `on_lobby_state=` is called with each state. A bot
   that left the lobby is still seated for its fixtures and tournaments, and
-  spends no lobby time. A bot that does not use it stays in the lobby, as before.
-  On a server that offers `lobby_state` the SDK now declares it, and logs the
-  state. See DEV-MANUAL section 2.7.
+  spends no lobby time. Nothing changes for a bot that does not use it. See
+  DEV-MANUAL section 2.7.
 - `GameUnsupportedError`, for a match this client cannot play.
 - `ConnectionLostError`, for a step game (Big Bad Bots, chess, Fog of War)
   whose connection was lost for good. `run_external_bot` records the match with

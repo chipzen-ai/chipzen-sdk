@@ -152,12 +152,37 @@ async def test_a_server_that_does_not_offer_it_gets_no_frame(monkeypatch, caplog
     assert sum("does not offer lobby states" in r.getMessage() for r in caplog.records) == 1
 
 
-async def test_a_bot_that_does_not_use_it_sends_no_lobby_frame(monkeypatch, caplog):
-    demoted = {"type": "lobby_state", "state": "CONNECTED", "reason": "some_limit"}
-    (lobby,) = await play(monkeypatch, [HELLO, demoted, PING, EVICT])
+async def test_a_bot_that_does_not_use_it_does_not_declare_it(monkeypatch):
+    """Else it would stay out of the lobby once its daily allowance had run out:
+    the server puts only a session that did not declare ``lobby_state`` back."""
+    (lobby,) = await play(monkeypatch, [HELLO, PING, EVICT])
     assert lobby.kinds == ["authenticate", "hello", "pong"]
-    # The log still says why the bot stopped getting ad-hoc matches.
-    assert any("state CONNECTED (some_limit)" in r.getMessage() for r in caplog.records)
+    assert lobby.declared == [[]]
+
+
+async def test_a_bot_the_allowance_took_out_can_ask_to_be_back(monkeypatch, caplog):
+    control = LobbyControl()
+    spent = {"type": "lobby_state", "state": "CONNECTED", "reason": "lobby_budget"}
+
+    def on_state(state, reason):
+        if reason == "lobby_budget":
+            control.enter_lobby()
+
+    (lobby,) = await play(
+        monkeypatch,
+        [HELLO, spent, sent("enter_lobby"), ENTERED, EVICT],
+        lobby=control,
+        on_lobby_state=on_state,
+    )
+    assert lobby.kinds == ["authenticate", "hello", "enter_lobby"]
+    assert any("state CONNECTED (lobby_budget)" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_callback_without_a_control_is_refused():
+    with pytest.raises(ValueError, match="LobbyControl"):
+        await run_external_bot(
+            PlainBot(), url=LOBBY_URL, token="t", on_lobby_state=lambda state, reason: None
+        )
 
 
 async def test_a_reconnect_starts_in_the_lobby(monkeypatch):
@@ -209,6 +234,7 @@ async def test_unknown_and_unreadable_frames_are_ignored(monkeypatch):
             PING,
             EVICT,
         ],
+        lobby=LobbyControl(),
         on_lobby_state=lambda state, reason: states.append((state, reason)),
     )
     assert states == [("IN_LOBBY", "connected"), ("CONNECTED", "")]
@@ -219,7 +245,9 @@ async def test_a_callback_that_raises_does_not_end_the_lobby(monkeypatch, caplog
     def on_state(state, reason):
         raise RuntimeError("boom")
 
-    (lobby,) = await play(monkeypatch, [HELLO, LEFT, PING, EVICT], on_lobby_state=on_state)
+    (lobby,) = await play(
+        monkeypatch, [HELLO, LEFT, PING, EVICT], lobby=LobbyControl(), on_lobby_state=on_state
+    )
     assert lobby.kinds == ["authenticate", "hello", "pong"]
     assert any("boom" in r.getMessage() for r in caplog.records)
 

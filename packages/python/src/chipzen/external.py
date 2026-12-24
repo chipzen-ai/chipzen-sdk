@@ -565,6 +565,7 @@ async def _run_lobby_once(
 
     ``lobby`` (caller-owned) can send on this connection once the server's
     ``hello`` has offered lobby states. The caller detaches it afterwards.
+    ``None`` when the bot does not use it: then the capability is not declared.
 
     ``factory`` is one bot factory for every match, or a ``{game_type:
     factory}`` mapping: then the ``matched`` push's ``game_type`` picks it.
@@ -683,7 +684,11 @@ async def _run_lobby_once(
                     # Optional and additive: a server that predates it drops
                     # the frame and the session carries on unchanged.
                     hello_sent = True
-                    has_states = _offers(msg, LOBBY_STATE)
+                    # Only with a LobbyControl: once the daily lobby allowance
+                    # is there again, the server puts a session that did not
+                    # declare this back in the lobby, and leaves one that did
+                    # to ask for it.
+                    has_states = lobby is not None and _offers(msg, LOBBY_STATE)
                     await _send_lobby_client_hello(
                         ws, client_name, client_version, [LOBBY_STATE] if has_states else []
                     )
@@ -924,7 +929,7 @@ async def run_external_bot(
         client_name / client_version: Sent in the per-match ``hello``
             handshake, and in the client ``hello`` sent once per lobby
             connection after the server's lobby ``hello`` (with the
-            ``capabilities`` both sides have). ``client_version`` defaults to the
+            ``capabilities`` in use, normally none). ``client_version`` defaults to the
             installed SDK version.
         safe_mode: When ``True`` (default), an exception in ``bot.decide()`` is
             logged and folded — a transient bug won't forfeit a competitive
@@ -956,14 +961,15 @@ async def run_external_bot(
         lobby: A :class:`chipzen.LobbyControl`, to take the bot out of the
             lobby and back in while it stays connected. Without one the bot is
             in the lobby for as long as it is connected, unless an account
-            limit takes it out.
+            limit takes it out. With one, a bot that a limit took out stays out
+            until you call ``enter_lobby()`` after the limit has reset.
         on_lobby_state: Called as ``on_lobby_state(state, reason)`` with
             ``"IN_LOBBY"`` or ``"CONNECTED"`` when a connection starts (always
             in the lobby, reason ``"connected"``), as the answer to a
             ``LobbyControl`` request (``"requested"``), and when the server
             changes the state itself (another reason; more may be added). Not
             called on a server that does not offer lobby states. It runs on the
-            event loop, so keep it short.
+            event loop, so keep it short. Only with a ``lobby``.
 
     Returns:
         A list of per-match result dicts (``{"match_id", "end"}``), one per
@@ -979,7 +985,8 @@ async def run_external_bot(
 
     Raises:
         ValueError: If no token can be resolved, or neither ``url`` nor a
-            ``bot_id`` is available to build the lobby URL.
+            ``bot_id`` is available to build the lobby URL, or
+            ``on_lobby_state`` is given without a ``lobby``.
         ConnectionRefusedError: If the lobby refused this process for good:
             every attempt was closed before the server's ``hello`` (an invalid
             or revoked token) until the retry budget ran out, or the server
@@ -1017,6 +1024,11 @@ async def run_external_bot(
     if lobby_silence_timeout is not None and lobby_silence_timeout <= 0:
         raise ValueError(
             f"lobby_silence_timeout must be > 0 seconds or None, got {lobby_silence_timeout}"
+        )
+    if on_lobby_state is not None and lobby is None:
+        raise ValueError(
+            "run_external_bot(on_lobby_state=...) needs lobby=LobbyControl() too: without it "
+            "the bot could not ask to be back in the lobby"
         )
 
     ua = user_agent or f"chipzen-sdk-python/{client_version}"

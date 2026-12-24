@@ -537,7 +537,13 @@ run_external_bot(MyBot, ..., lobby=lobby, on_lobby_state=on_lobby_state)
   without an answer.
 - While the bot is not connected, or on a platform that does not offer lobby
   states, both calls do nothing and the log says so once.
-- Without a `LobbyControl` nothing changes: a connected bot is in the lobby.
+- **When the daily lobby allowance runs out**, the platform takes the bot out of the
+  lobby, with reason `"lobby_budget"`. A bot with a `LobbyControl` stays out until you
+  call `enter_lobby()` after the allowance resets at 00:00 UTC, or until it reconnects.
+  Before the reset the answer is `"lobby_budget"` again.
+- Without a `LobbyControl` nothing changes: a connected bot is in the lobby, and the
+  platform puts it back by itself after the allowance resets. `on_lobby_state` needs a
+  `LobbyControl`.
 - `on_lobby_state` runs on the event loop that answers the platform's pings, so
   keep it short.
 
