@@ -149,9 +149,23 @@ class TestInitCli:
         assert "chipzen.toml" in out and "[external_api]" in out
         assert "CHIPZEN_UCI_ENGINE" not in out
 
-    def test_the_uci_starter_says_where_a_remote_bot_finds_its_engine(self, tmp_path, capsys):
-        init_cli(["uci_bot", "--dir", str(tmp_path), "--template", "chess-uci"])
-        assert "CHIPZEN_UCI_ENGINE" in capsys.readouterr().out
+    @pytest.mark.parametrize(
+        "template, game",
+        [("chess", "chess"), ("chess-uci", "chess"), ("fogofwar", "Fog of War")],
+    )
+    def test_a_game_without_remote_play_says_so(self, tmp_path, capsys, template, game):
+        init_cli(["my_bot", "--dir", str(tmp_path), "--template", template])
+        out = capsys.readouterr().out
+        assert f"Remote play is not open for {game} yet" in out
+        assert "Upload my-bot.tar.gz through the Chipzen web UI" in out
+        assert "run-external" not in out and "chipzen.toml" not in out
+        readme = " ".join((tmp_path / "my_bot" / "README.md").read_text("utf-8").split())
+        assert f"Remote play is not open for {game} yet" in readme
+
+    def test_poker_does_not_say_that_remote_play_is_closed(self, tmp_path, capsys):
+        init_cli(["my_bot", "--dir", str(tmp_path)])
+        assert "not open" not in capsys.readouterr().out
+        assert "not open" not in (tmp_path / "my_bot" / "README.md").read_text("utf-8")
 
     def test_existing_directory_exits_1(self, tmp_path, capsys):
         (tmp_path / "taken").mkdir()

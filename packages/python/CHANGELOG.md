@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`init` no longer offers remote play for chess and Fog of War** (#371). It is not
+  open for these games yet. `init`, the starters' READMEs and `docs/CHESS-BOTS.md` now
+  say so.
 - **`validate` says plainly when it could not test your chess engine.** Windows
   and macOS cannot run the Linux engine your image needs. That failed the check,
   so the package check never ran. It is now one warning (`chess_engine`, exit code

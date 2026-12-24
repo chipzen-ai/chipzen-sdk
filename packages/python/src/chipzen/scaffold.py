@@ -78,6 +78,10 @@ class Template:
     files: tuple[str, ...]
     #: What to do first, for the "Next steps" hint.
     edit_hint: str
+    #: The game's name when the platform does not take remote bots for it yet
+    #: (``remote_play`` in ``GET /api/public/games``). ``init`` works offline, so
+    #: it is written here; the starter's README says the same.
+    no_remote_play: str | None = None
 
 
 TEMPLATES: dict[str, Template] = {
@@ -87,6 +91,7 @@ TEMPLATES: dict[str, Template] = {
         "_starters/chess-legal-mover",
         CHESS_STARTER_FILES,
         "Edit choose_move() in bot.py.",
+        no_remote_play="chess",
     ),
     "chess-uci": Template(
         "chess/uci-bridge",
@@ -94,12 +99,14 @@ TEMPLATES: dict[str, Template] = {
         CHESS_UCI_STARTER_FILES,
         "Put your engine, built for Linux x86-64, in engine/ as engine/engine. Its settings are "
         "in bot.py.",
+        no_remote_play="chess",
     ),
     "fogofwar": Template(
         "fogofwar/legal-mover",
         "_starters/fogofwar-legal-mover",
         FOGOFWAR_STARTER_FILES,
         "Edit choose_move() in bot.py.",
+        no_remote_play="Fog of War",
     ),
 }
 
@@ -229,12 +236,15 @@ def init_cli(args: list[str] | None = None) -> None:
     print("  docker save my-bot:v1 | gzip > my-bot.tar.gz")
     print("  # Upload my-bot.tar.gz through the Chipzen web UI. See README.md.")
     print()
+    closed_for = TEMPLATES[parsed.template].no_remote_play
+    if closed_for is not None:
+        print(f"Remote play is not open for {closed_for} yet: a bot that runs on your own")
+        print("computer gets no matches. Upload the image to play.")
+        return
     print("Or run it on this computer as a remote bot, without Docker:")
     print("  # Create a remote bot and its token in the Chipzen web UI, and put both in a")
     print("  # chipzen.toml file here:")
     print("  #   [external_api]")
     print('  #   bot_id = "<bot-uuid>"')
     print('  #   token = "cz_extbot_..."')
-    if parsed.template == "chess-uci":
-        print("  # Set CHIPZEN_UCI_ENGINE to the path of your engine on this computer.")
     print("  chipzen-sdk run-external bot.py")
