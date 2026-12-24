@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Big Bad Bots: check that a match was played from the seed the server
+  committed to** (#191). `BigBadBotsGameConfig` has `engine_version` and
+  `seed_commitment` (`None` from a server that does not send them), and
+  `chipzen.bigbadbots.verify_seed(commitment, seed, nonce)` checks the seed and
+  nonce revealed after the match.
+
 ## [0.10.0] — 2026-12-24
 
 Minor release. One command packages a chess engine for upload. Nothing else
@@ -24,11 +32,6 @@ changes. Upgrade with `pip install -U chipzen-bot`.
   folder, `--no-build` stops at the bot folder and `--force` replaces what an
   earlier run wrote. It needs Docker, and works in any Windows terminal. No
   engine is bundled. See `docs/CHESS-BOTS.md` section 5.
-- **Big Bad Bots: check that a match was played from the seed the server
-  committed to** (#191). `BigBadBotsGameConfig` has `engine_version` and
-  `seed_commitment` (`None` from a server that does not send them), and
-  `chipzen.bigbadbots.verify_seed(commitment, seed, nonce)` checks the seed and
-  nonce revealed after the match.
 
 ## [0.9.0] — 2026-12-24
 
