@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chipzen-sdk"
+version = "0.0.1"
+description = "Installs chipzen-bot, the Chipzen SDK for Python."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Chipzen Ltd", email = "support@chipzen.ai" }]
+dependencies = ["chipzen-bot"]
+
+[project.urls]
+Homepage = "https://chipzen.ai"
+Repository = "https://github.com/chipzen-ai/chipzen-sdk"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chipzen_sdk"]
