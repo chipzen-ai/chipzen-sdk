@@ -4,8 +4,8 @@
 #
 # The same packaging as the poker starter: a multi-stage build that bundles
 # bot.js and the SDK into one executable with `bun build --compile` in the
-# builder stage, then ships only that executable in the runtime stage. The runtime image contains no readable .js source for
-# your strategy code.
+# builder stage, then ships only that executable in the runtime stage. The
+# runtime image contains no readable .js source for your strategy code.
 #
 # See https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/javascript/IP-PROTECTION.md
 # for what this protects (and what it doesn't).

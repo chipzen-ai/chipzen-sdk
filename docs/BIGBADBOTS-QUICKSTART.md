@@ -80,8 +80,8 @@ ls -A    # .dockerignore  .gitignore  Dockerfile  README.md  bot.py  log_cap.py 
 ```
 
 This writes the Rusher starter into `my-bot/`. The template is in `chipzen-bot`
-from the release after 0.10.0. If `init` answers `invalid choice: 'bigbadbots'`,
-your release does not have it: copy the folder instead.
+from the release after 0.10.0. If `init` stops with an error about
+`--template`, your release does not have it: copy the folder instead.
 
 **Or copy a starter folder.** This works with every release, and it is the way to
 start from Zoner or Turtle:
