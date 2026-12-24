@@ -18,15 +18,29 @@ from __future__ import annotations
 
 import asyncio
 import json
+from functools import partial
 
 import pytest
+from fake_remote_platform import CHESS_MOVES, ChessMatch, FakeRemotePlatform
+from fake_remote_platform import TOKEN as FAKE_TOKEN
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed, ConnectionClosedOK
 from websockets.frames import Close
 
 import chipzen.external as external
-from chipzen import Action, Bot, LobbyControl, RetryPolicy, __version__, run_external_bot
+from chipzen import (
+    Action,
+    BigBadBotsBot,
+    Bot,
+    ChessBot,
+    FogOfWarBot,
+    LobbyControl,
+    RetryPolicy,
+    __version__,
+    run_external_bot,
+)
 from chipzen.external import BOT_TOKEN_SUBPROTOCOL
+from chipzen.run_external import run_external_cli
 
 LOBBY_URL = "wss://staging.chipzen.ai/ws/external/bot/test-bot-uuid"
 TOKEN = "cz_extbot_x"
@@ -69,6 +83,25 @@ def test_frame_shape_matches_the_protocol_doc():
     assert json.loads(json.dumps(frame)) == frame
 
 
+@pytest.mark.parametrize(
+    ("bot_file", "declared"),
+    [
+        ("class MyBot(Bot):\n    def decide(self, state): ...\n", None),
+        ("class MyBot(ChessBot):\n    def choose_move(self, state): ...\n", ["chess"]),
+    ],
+    ids=["poker", "chess"],
+)
+def test_run_external_declares_the_bots_game(monkeypatch, tmp_path, bot_file, declared):
+    """The CLI hands over a factory, which would hide it."""
+    (lobby,) = _install_lobbies(monkeypatch, [_SERVER_HELLO, _EVICT])
+    path = tmp_path / "my_bot.py"
+    path.write_text(f"from chipzen import Bot, ChessBot\n\n\n{bot_file}")
+    run_external_cli([str(path), "--bot-id", "b1", "--token", TOKEN])
+    [hello] = _hellos(lobby)
+    assert hello.get("supported_games") == declared
+    assert ("supported_games" in hello) == (declared is not None)
+
+
 async def test_a_capability_the_sdk_does_not_handle_is_not_declared(monkeypatch):
     # Declaring one would let the server push frames this SDK cannot answer.
     server_hello = {**_SERVER_HELLO, "capabilities": ["something_new"]}
@@ -101,6 +134,90 @@ async def test_a_bot_that_uses_both_declares_both(monkeypatch):
     (hello,) = _hellos(lobby)
     assert sorted(hello["capabilities"]) == ["inbound_challenges", "lobby_state"]
     assert states == [("IN_LOBBY", "connected")]
+
+
+class _Chess(ChessBot):
+    def choose_move(self, state):
+        return state.legal_moves[0]
+
+
+class _Fog(FogOfWarBot):
+    def choose_move(self, state):
+        return state.legal_moves[0]
+
+
+class _Robot(BigBadBotsBot):
+    def act(self, state):
+        raise NotImplementedError
+
+
+class _ChessPlayer(ChessBot):
+    """Plays the recorded game of ``fake_remote_platform``."""
+
+    asked = 0
+
+    def choose_move(self, state):
+        self.asked += 1
+        return CHESS_MOVES[state.ply]
+
+
+def _made_by_a_function():
+    return _Chess()
+
+
+@pytest.mark.parametrize(
+    ("bot", "passed", "declared"),
+    [
+        # Poker declares nothing, however the bot is handed over.
+        (_FoldBot(), None, None),
+        (_FoldBot, None, None),
+        ({"poker": _FoldBot}, None, None),
+        # A bot's type says its game, for an instance and for a class.
+        (_Chess(), None, ["chess"]),
+        (_Chess, None, ["chess"]),
+        (_Fog, None, ["fogofwar"]),
+        (_Robot, None, ["bigbadbots"]),
+        # Every game of a mapping.
+        ({"poker": _FoldBot, "chess": _made_by_a_function}, None, ["poker", "chess"]),
+        # What the caller passes wins. An empty list is left out.
+        (_FoldBot(), ["poker", "draw27"], ["poker", "draw27"]),
+        ({"poker": _FoldBot, "chess": _Chess}, ["poker"], ["poker"]),
+        (_Chess, [], None),
+        # A function is asked for its first bot.
+        (_made_by_a_function, None, ["chess"]),
+        (lambda: _FoldBot(), None, None),
+        (partial(_Fog), None, ["fogofwar"]),
+        (_made_by_a_function, ["chess"], ["chess"]),
+    ],
+)
+async def test_the_games_are_declared_on_every_connection(monkeypatch, bot, passed, declared):
+    lobbies = _install_lobbies(monkeypatch, [_SERVER_HELLO, _DROP], [_SERVER_HELLO, _EVICT])
+    await run_external_bot(
+        bot, url=LOBBY_URL, token=TOKEN, supported_games=passed, retry_policy=_FAST_POLICY
+    )
+    expected = _expected_hello()
+    if declared is not None:
+        expected["supported_games"] = declared
+    for lobby in lobbies:
+        assert lobby.sent == [{"type": "authenticate", "token": TOKEN}, expected]
+
+
+async def test_the_bot_a_function_made_first_plays_the_first_match():
+    made = []
+
+    def make():
+        made.append(_ChessPlayer())
+        return made[-1]
+
+    matches = [ChessMatch("m1", 0), ChessMatch("m2", 1)]
+    async with FakeRemotePlatform(matches) as platform:
+        results = await run_external_bot(
+            make, url=platform.lobby_url, token=FAKE_TOKEN, max_matches=2
+        )
+    assert platform.problems == []
+    assert platform.lobby_hellos[0]["supported_games"] == ["chess"]
+    assert [r["match_id"] for r in results] == ["m1", "m2"]
+    assert [bot.asked for bot in made] == [len(CHESS_MOVES[0::2]), len(CHESS_MOVES[1::2])]
 
 
 def test_each_frame_gets_its_own_capabilities_list():

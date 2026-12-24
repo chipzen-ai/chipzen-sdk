@@ -55,6 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`run_external_bot` tells the lobby which games the bot plays**
+  (`supported_games` in the lobby client `hello`), so the platform can refuse a
+  match your client cannot play before it starts. A `ChessBot`, `FogOfWarBot` or
+  `BigBadBotsBot`, a `{game_type: bot}` mapping and `chipzen run-external` do this
+  by themselves. A factory function is called once before connecting, to see which
+  game its bots play; the first match gets that bot. A poker bot sends the same
+  frames as before.
 - **`chipzen-sdk --version`** prints the installed version of the package.
 - **`init --template bigbadbots` starts a Big Bad Bots bot** (#328). It writes the
   Rusher starter, ready for `validate`, with the log-cap wrapper as the image's
