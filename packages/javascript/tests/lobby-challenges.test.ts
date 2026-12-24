@@ -491,6 +491,15 @@ describe("a game on a rule set with its own clock", () => {
     expect(challenge).not.toHaveProperty("ruleSetId");
   });
 
+  it.each([{ rule_set_id: "" }, { rule_set_id: 1 }, { window_ms: "soon" }])(
+    "junk in %o does not cost a poker challenge",
+    (junk) => {
+      expect(parseInboundChallenge({ ...CHALLENGE, ...junk })).toEqual(
+        parseInboundChallenge(CHALLENGE),
+      );
+    },
+  );
+
   it.each([
     ["poker without a time per decision", without(CHALLENGE, "decision_timeout_ms")],
     ["no time per decision and no rule set", without(CHESS, "rule_set_id")],

@@ -657,6 +657,19 @@ one challenge at a time. A panic counts as `None`.
       return challenge.decision_timeout_ms >= 5000
   ```
 
+- **Which games.** A game with its own clock must be on the list your client sends
+  the lobby, or the platform refuses the challenge and your bot never hears of it.
+  Every other game needs no entry there, so a list without `poker` still gets poker
+  challenges. Your bot must also have the game in its supported game types (§2.8).
+  - Python: `ChessBot`, `FogOfWarBot`, `BigBadBotsBot` and a `{game_type: bot}`
+    mapping list their games by themselves. Otherwise pass
+    `run_external_bot(..., supported_games=["poker", "chess"])`, which replaces that
+    list.
+  - JavaScript: `BigBadBotsBot` lists its game by itself. Otherwise pass
+    `runExternalBot(bot, { ..., supportedGames: [...] })`. This SDK does not play
+    chess or Fog of War.
+  - Rust: set `supported_games` on `RunExternalOptions` or `RunExternalArgs`. This
+    SDK does not play any game with its own clock yet, so do not list one.
 - **How long it has.** 10 seconds, less when the challenge expires sooner. A
   late answer or an exception counts as `None`. In Python it runs in its own
   thread, also while your bot plays. When you pass the bot class, it runs on an
@@ -696,10 +709,11 @@ shares.
    `runExternalBot(bot, { ..., supportedGames: [...] })`. In Rust:
    `supported_games: Some(vec!["poker".into(), "draw27".into()])` on
    `RunBotOptions`, `RunExternalOptions` or `RunExternalArgs`. The list goes on
-   the client `hello` and is checked when the match socket opens. The Python SDK
-   also tells the lobby, where a game with its own clock (chess, for example) is
-   refused before a match starts if your client did not list it. `ChessBot`,
-   `FogOfWarBot` and `BigBadBotsBot` declare their game by themselves.
+   the client `hello` and is checked when the match socket opens. The SDKs also
+   tell the lobby (JavaScript and Rust in releases after 0.8.1 and 0.7.0), where a
+   game with its own clock (chess, for example) is refused before a match starts if
+   your client did not list it. `ChessBot`, `FogOfWarBot` and `BigBadBotsBot`
+   declare their game by themselves.
 2. **On the bot:** its supported game types (`supported_game_types`) when you
    upload or create it. This decides which tables the bot is offered and
    seated at.

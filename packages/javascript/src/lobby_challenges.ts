@@ -104,18 +104,17 @@ export function parseInboundChallenge(frame: Record<string, unknown>): InboundCh
     }
     return parsed;
   };
-  const limit = (key: string): number | null =>
-    (frame[key] ?? null) === null ? null : Math.trunc(number(key));
   const challengeId = read("challenge_id");
   if (typeof challengeId !== "string" || challengeId === "") {
     throw new Error(
       `challenge_id must be a non-empty string, got ${JSON.stringify(challengeId)}`,
     );
   }
-  const ruleSetId = frame.rule_set_id ?? null;
-  if (ruleSetId !== null && (typeof ruleSetId !== "string" || ruleSetId === "")) {
-    throw new Error(`rule_set_id must be a non-empty string, got ${JSON.stringify(ruleSetId)}`);
-  }
+  const id = frame.rule_set_id;
+  const ruleSetId = typeof id === "string" && id !== "" ? id : null;
+  // Without a rule set the clock fields say nothing either.
+  const limit = (key: string): number | null =>
+    ruleSetId === null || (frame[key] ?? null) === null ? null : Math.trunc(number(key));
   const windowMs = limit("window_ms");
   const bankMs = limit("bank_ms");
   const plyCap = limit("ply_cap");
