@@ -447,9 +447,15 @@ class ResponseClock(_WireModel):
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any], where: str = "response_clock") -> ResponseClock:
+        deadline_ms = _int(data, "deadline_ms", where)
+        if deadline_ms <= 0:
+            raise _fail(where, "deadline_ms", "a positive integer", deadline_ms)
+        time_bank_ms = _int(data, "time_bank_ms", where)
+        if time_bank_ms < 0:
+            raise _fail(where, "time_bank_ms", "an integer of 0 or more", time_bank_ms)
         return cls(
-            deadline_ms=_int(data, "deadline_ms", where),
-            time_bank_ms=_int(data, "time_bank_ms", where),
+            deadline_ms=deadline_ms,
+            time_bank_ms=time_bank_ms,
             bank_scope=_str(data, "bank_scope", where),
         )
 
@@ -622,10 +628,16 @@ class BigBadBotsState:
     def time_left_ms(self) -> int:
         """How much of ``timeout_ms`` is left now, in whole milliseconds, never below 0.
 
-        Counted on a monotonic clock from when this request arrived. A request
-        sent again after a reconnect counts from its new arrival. The network's
-        way there and back is not in it: the server's count started when it
-        sent the request, and runs until your answer is there.
+        Counted on a monotonic clock from when the SDK received this request. A
+        request sent again after a reconnect counts from its new arrival. The
+        network's way there and back is not in it: the server's count started
+        when it sent the request, and runs until your answer is there. A request
+        that comes in while one of your hooks blocks the SDK is only seen after
+        the hook, and the value is then too high by that wait.
+
+        The SDK stops waiting for your method 20 ms before the end and sends the
+        protocol's default. So stop a search well above 20 ms plus the network
+        time, not at 0.
 
         A state that did not come from a match (parsed or built in a test, or
         by ``chipzen validate``) counts from when it was made. A copy made with

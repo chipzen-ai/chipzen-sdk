@@ -449,9 +449,13 @@ export interface BigBadBotsGameConfig {
 }
 
 function parseResponseClock(data: Json, where: string): ResponseClock {
+  const deadlineMs = readInt(data, "deadline_ms", where);
+  if (deadlineMs <= 0) throw fail(where, "deadline_ms", "a positive integer", deadlineMs);
+  const timeBankMs = readInt(data, "time_bank_ms", where);
+  if (timeBankMs < 0) throw fail(where, "time_bank_ms", "an integer of 0 or more", timeBankMs);
   return Object.freeze({
-    deadlineMs: readInt(data, "deadline_ms", where),
-    timeBankMs: readInt(data, "time_bank_ms", where),
+    deadlineMs,
+    timeBankMs,
     bankScope: readStr(data, "bank_scope", where),
   });
 }
@@ -741,10 +745,16 @@ export interface BigBadBotsState {
   /**
    * How much of `timeoutMs` is left now, in whole milliseconds, never below 0.
    *
-   * Counted on a monotonic clock from when this request arrived. A request
-   * sent again after a reconnect counts from its new arrival. The network's
-   * way there and back is not in it: the server's count started when it sent
-   * the request, and runs until your answer is there.
+   * Counted on a monotonic clock from when the SDK received this request. A
+   * request sent again after a reconnect counts from its new arrival. The
+   * network's way there and back is not in it: the server's count started when
+   * it sent the request, and runs until your answer is there. A request that
+   * comes in while a hook or `act()` blocks the event loop is only seen
+   * afterwards, and the value is then too high by that wait.
+   *
+   * JavaScript cannot interrupt your method: the SDK sends a late answer too,
+   * and the server may drop it. So stop a search well above 20 ms plus the
+   * network time, not at 0.
    *
    * A state that did not come from a match (parsed in a test, or by
    * `chipzen-sdk validate`) counts from when it was parsed. The method is not
@@ -829,15 +839,19 @@ export type BigBadBotsTurnState = BodyShopState | AuctionState | FittingState | 
 /** When each state's request arrived, on the `performance.now()` clock. */
 const arrivals = new WeakMap<object, number>();
 
-/** Give a new state its `timeLeftMs` and make it read-only. */
+/**
+ * Give a new state its `timeLeftMs` and make it read-only. A state written by
+ * hand keeps the one it brings (`own`).
+ */
 function finish<S extends { readonly timeoutMs: number }>(
   state: S,
   arrivedAt: number,
+  own?: () => number,
 ): Readonly<S & Pick<BigBadBotsState, "timeLeftMs">> {
   const timeLeftMs = (): number =>
     Math.max(Math.floor(state.timeoutMs - (performance.now() - arrivedAt)), 0);
-  Object.defineProperty(state, "timeLeftMs", { value: timeLeftMs });
-  arrivals.set(state, arrivedAt);
+  Object.defineProperty(state, "timeLeftMs", { value: own ?? timeLeftMs });
+  if (own === undefined) arrivals.set(state, arrivedAt);
   return Object.freeze(state as S & Pick<BigBadBotsState, "timeLeftMs">);
 }
 
@@ -852,7 +866,9 @@ export function _withContext<S extends BigBadBotsTurnState>(
   context: { rules?: RuleSet | null; clock?: FightClock | null; arrivedAt?: number },
 ): S {
   const { arrivedAt = arrivals.get(state) ?? performance.now(), ...rest } = context;
-  return finish({ ...state, ...rest }, arrivedAt) as S;
+  const own =
+    !arrivals.has(state) && typeof state.timeLeftMs === "function" ? state.timeLeftMs : undefined;
+  return finish({ ...state, ...rest }, arrivedAt, own) as S;
 }
 
 /**

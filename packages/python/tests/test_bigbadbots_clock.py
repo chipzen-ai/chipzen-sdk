@@ -120,6 +120,9 @@ MALFORMED = [
     {**D20, "deadline_ms": 250.5},
     {**D20, "time_bank_ms": True},
     {**D20, "bank_scope": 1},
+    {**D20, "deadline_ms": 0},
+    {**D20, "deadline_ms": -250},
+    {**D20, "time_bank_ms": -1},
 ]
 
 
@@ -178,6 +181,53 @@ def test_the_clock_does_not_need_a_readable_rule_set():
 def test_nothing_known_is_none():
     assert _clock(Recorder(), 3250) is None
     assert _clock(_learned(_config(), NoSuper()), 3250) is None
+
+
+def _keeps(**attributes) -> Recorder:
+    """A bot that skips ``super()`` and keeps ``attributes`` of its own."""
+
+    class Own(Recorder):
+        def on_match_start(self, match_info):
+            for name, value in attributes.items():
+                setattr(self, name, value)
+
+    return Own()
+
+
+RAW = _config(response_clock=D20)
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {"game_config": RAW},
+        {"rules": RAW["rule_set"]},
+        {"game_config": RAW, "rules": RAW["rule_set"]},
+        {"game_config": "bigbadbots-1.2", "rules": 7},
+        {"game_config": BigBadBotsGameConfig("bigbadbots", "x", 2, {}, response_clock=D20)},
+        {
+            "game_config": BigBadBotsGameConfig(
+                "bigbadbots", "x", 2, {}, response_clock=ResponseClock("250", 0, "match")
+            )
+        },
+    ],
+)
+async def test_what_a_bot_keeps_of_its_own_never_costs_a_tick(attributes):
+    bot = _keeps(**attributes)
+    ws, _ = await _play(bot, _bbb_session(_fight()), safe_mode=False)
+    assert _sent_actions(ws) == ["block"]
+    assert bot.states[0].clock is None
+
+
+async def test_the_names_the_sdk_uses_are_free_for_a_bot():
+    class Named(Recorder):
+        _fight_clock = 3
+        _read_game_config = "mine"
+
+    bot = Named()
+    ws, _ = await _play(bot, _bbb_session(_fight()), safe_mode=False)
+    assert _sent_actions(ws) == ["block"]
+    assert bot.states[0].clock.window_ms == 250
 
 
 async def test_a_match_fills_in_the_clock_in_the_fight_only():

@@ -122,7 +122,7 @@ export abstract class BigBadBotsBot extends Bot {
     if (typeof s.timeLeftMs !== "function") s = _withContext(s, {});
     switch (s.phase) {
       case "fight":
-        return this.act((s.clock ?? null) === null ? _withContext(s, { clock: this.fightClock(s) }) : s);
+        return this.act(withClock(s, this.gameConfig));
       case "auction":
         return this.bid(s);
       case "body_shop":
@@ -134,13 +134,6 @@ export abstract class BigBadBotsBot extends Bot {
           `not a Big Bad Bots phase: ${JSON.stringify((s as { phase?: unknown }).phase)}`,
         );
     }
-  }
-
-  private fightClock(state: FightState): FightClock | null {
-    const windowMs =
-      this.gameConfig?.responseClock?.deadlineMs ?? state.rules?.deadline.deadlineMs ?? null;
-    if (windowMs === null) return null;
-    return Object.freeze({ windowMs, myBankMs: Math.max(state.timeoutMs - windowMs, 0) });
   }
 
   // ------------------------------------------------------------------
@@ -247,6 +240,26 @@ export abstract class BigBadBotsBot extends Bot {
     }
     for (const warning of ruleSetWarnings(this.rules)) console.warn(`chipzen-sdk: ${warning}`);
   }
+}
+
+/**
+ * `state` with its `clock` filled in, when the window is known. Must never
+ * throw: a bot that does not call `super.onMatchStart` may keep anything in
+ * `gameConfig` and `rules`.
+ */
+function withClock(state: FightState, config: BigBadBotsGameConfig | null): FightState {
+  if ((state.clock ?? null) !== null) return state;
+  const rules = state.rules as { deadline?: Partial<RuleSet["deadline"]> | null } | null;
+  const windowMs: unknown = config?.responseClock?.deadlineMs ?? rules?.deadline?.deadlineMs;
+  if (typeof windowMs !== "number" || !Number.isFinite(windowMs)) {
+    // `undefined` in a state written by hand becomes `null`.
+    return state.clock === null ? state : _withContext(state, { clock: null });
+  }
+  const clock: FightClock = Object.freeze({
+    windowMs,
+    myBankMs: Math.max(state.timeoutMs - windowMs, 0),
+  });
+  return _withContext(state, { clock });
 }
 
 function readGameConfig(message: Record<string, unknown>): BigBadBotsGameConfig {

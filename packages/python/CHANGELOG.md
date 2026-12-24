@@ -93,7 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says how much of `timeout_ms` is left now. The docs told you to work out the bank
   from `rules.deadline.deadline_ms`, which is 100 ms in rule sets 1.0 to 1.2 while
   the platform's window is 250 ms. DEV-MANUAL section 10.3 has an example that
-  searches until the time is up.
+  searches until the time is up. `dataclasses.asdict(state)` now includes `clock` and
+  the arrival time (`_arrived_at`); `state.to_state()` does not.
 - **`chess-pack --clock-times`, and `UciBridgeBot.clock_times`**, for a chess engine
   that reads only the clock (#370). The bridge then sends `go wtime ... btime ... winc
   ... binc ...` in place of `go movetime`, which such an engine never answers.
