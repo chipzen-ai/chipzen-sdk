@@ -11,7 +11,7 @@ use crate::bot::Bot;
 use crate::close_codes::{protocol_close_log, terminal_close_of};
 use crate::error::Error;
 use crate::models::{parse_game_state, Action, GameState};
-use crate::replaced::{without_panic_message, ReplacedAnswers};
+use crate::replaced::{log_line, without_panic_message, ReplacedAnswers};
 use crate::retry::RetryPolicy;
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
@@ -235,7 +235,7 @@ pub async fn run_bot<B: Bot>(
             // Another connection of this bot holds the seat now; reconnecting
             // would only take it back.
             Err(Error::SeatReplaced) => {
-                eprintln!("{}", seat_replaced_log(&ctx.match_id));
+                log_line!("{}", seat_replaced_log(&ctx.match_id));
                 return Ok(None);
             }
             // A deterministic bot bug (safe_mode off) — terminal, not a
@@ -245,12 +245,12 @@ pub async fn run_bot<B: Bot>(
             // A terminal 4xxx close (4013 protocol_mismatch, ...): the server
             // will refuse a reconnect the same way. Surface it, no retries.
             Err(e @ Error::ProtocolClose { .. }) => {
-                eprintln!("{}", protocol_close_log(&ctx.match_id, &e));
+                log_line!("{}", protocol_close_log(&ctx.match_id, &e));
                 return Err(e);
             }
             // The server would refuse a reconnect the same way.
             Err(e @ (Error::GameUnsupported { .. } | Error::ConnectionLost)) => {
-                eprintln!("{}", match_over_log(&ctx.match_id, &e));
+                log_line!("{}", match_over_log(&ctx.match_id, &e));
                 return Err(e);
             }
             Err(err) => {
@@ -679,11 +679,11 @@ where
     let shape = state_shape_of(&hello);
     match (shape, plays) {
         (Err(detail), _) => {
-            eprintln!("chipzen-sdk: server hello has a malformed game descriptor: {detail}");
+            log_line!("chipzen-sdk: server hello has a malformed game descriptor: {detail}");
             return Ok(false);
         }
         (Ok(shape), Some(game)) if shape != Some(game) => {
-            eprintln!(
+            log_line!(
                 "chipzen-sdk: this bot plays only {game}, but the table's state_shape is \
                  {shape:?}; it cannot play here"
             );
@@ -691,7 +691,7 @@ where
         }
         (Ok(_), Some(_)) => {}
         (Ok(shape), None) if !POKER_STATE_SHAPES.contains(&shape) => {
-            eprintln!(
+            log_line!(
                 "chipzen-sdk: cannot parse state_shape {shape:?}: this SDK release does not \
                  know it, so it cannot play this table"
             );
@@ -976,7 +976,7 @@ pub(crate) fn call_hook<F: FnOnce()>(name: &str, safe_mode: bool, hook: F) -> Re
         Ok(()) => Ok(()),
         Err(payload) => {
             let detail = panic_message(payload.as_ref());
-            eprintln!(
+            log_line!(
                 "chipzen-sdk: bot {name}() panicked; ignoring it and continuing the session \
                  (chipzen-ai/chipzen-sdk#80): {detail}"
             );
@@ -1131,7 +1131,7 @@ pub fn _safe_fallback_action_for(
         ));
     };
 
-    eprintln!(
+    log_line!(
         "chipzen-sdk: neither `check` nor `fold` is legal here (valid_actions={valid_actions:?}); \
          falling back to the first valid action {first:?}. This bot does not model the action set \
          of the table it is seated at (chipzen-ai/Chipzen#4244)."

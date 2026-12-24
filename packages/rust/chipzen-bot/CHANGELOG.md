@@ -68,6 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A log line can no longer end a match** in any game, or stop a remote bot. The SDK
+  wrote its lines with `eprintln!`, which panics when stderr is closed, for example
+  because the program the output was piped into has ended. Such a line is now dropped,
+  and the bot plays on.
 - **`run_external_bot` uses `[external_api].url` from `chipzen.toml` without a
   `bot_id`.** It stopped with an error that asked for that same url.
 - **`run_conformance_checks` fails a bot that returns an action that is not on
