@@ -570,9 +570,8 @@ three ways to answer:
 - **Push.** A client that declares the `inbound_challenges` lobby capability is
   sent a `challenge_received` frame and can answer on the lobby socket (protocol
   doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
-  Python and JavaScript bots answer with the hook below (releases after Python
-  0.10.0 and JavaScript 0.8.1). The Rust SDK does not declare it yet, so a Rust bot
-  answers by auto-accept or by polling for now.
+  Your bot answers with the hook below (releases after Python 0.10.0, JavaScript
+  0.8.1 and Rust 0.7.0).
 
 ```python
 class MyBot(Bot):
@@ -590,10 +589,28 @@ class MyBot extends Bot {
 }
 ```
 
+```rust
+impl Bot for MyBot {
+    fn answers_challenges() -> bool {
+        true // without this, on_challenge is never called
+    }
+    fn on_challenge(&mut self, challenge: &InboundChallenge) -> Option<bool> {
+        // Some(true) accepts, Some(false) declines, None leaves it to expire.
+        Some(challenge.game_type == "poker")
+    }
+    // ... decide() ...
+}
+```
+
 The rules below use the Python names. In JavaScript they are `onChallenge`,
 `onChallengeUpdate` and `runExternalBot(bot, { onChallenge })`, the fields of the
 challenge are in camelCase (`challengeId`), and the hook may be `async`. It runs on
 the same thread as your bot, so use `await` for anything slow.
+
+In Rust both hooks are methods of the `Bot` trait (`on_challenge`,
+`on_challenge_update`), with no option on `run_external_bot`. They run on a bot of
+their own, which your factory builds when the session starts, in its own thread and
+one challenge at a time. A panic counts as `None`.
 
 - **Where the hook goes.** On your `Bot` class, or as
   `run_external_bot(..., on_challenge=my_function)`, which wins. With a factory
