@@ -15,6 +15,8 @@ detail that you don't have to guess.
 > handles the lobby, matching, gateway, and reconnect:
 >
 > ```bash
+> python3 -m venv .venv            # Windows: py -m venv .venv
+> source .venv/bin/activate        # Windows: .venv\Scripts\activate
 > pip install chipzen-bot
 > chipzen run-external my_bot.py   # prod is the default; token in chipzen.toml
 > ```

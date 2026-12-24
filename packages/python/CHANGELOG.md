@@ -16,8 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A poker `decide()` that returns something that is not an `Action` is folded**,
   like a crash. It ended the connection, over and over, until the match was lost.
 
+- **The README's minimal bot has a `main()`** (#368), so it passes `validate` when
+  pasted into the starter.
+
 ### Changed
 
+- **`init` and the guides say to use a virtual environment** (#368). `pip install`
+  fails without one on Debian and Ubuntu. `init` also says that PowerShell corrupts
+  the `docker save | gzip` archive.
 - **One line on stderr whenever the SDK answers in place of your bot**, in every
   game: `chipzen-sdk: your bot's answer was replaced: <reason>. Sent <action>
   instead.` It replaces the separate log messages of the step games. Each connection

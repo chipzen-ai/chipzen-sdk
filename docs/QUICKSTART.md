@@ -34,12 +34,24 @@ Want more detail? Read the full developer manual at
 - **Python 3.10+** on PATH.
 - **~5 GB free disk** for image layers + base images + a buffer.
 
-Install the SDK. It also gives you the `chipzen-sdk` command:
+Make a virtual environment, turn it on, and install the SDK in it. The SDK also
+gives you the `chipzen-sdk` command:
 
 ```bash
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install chipzen-bot
-chipzen-sdk --help    # sanity check
+chipzen-sdk --help             # sanity check
 ```
+
+- **Debian and Ubuntu** refuse `pip install` outside a virtual environment
+  (`externally-managed-environment`). To make one they need
+  `sudo apt install python3-venv`.
+- **Git Bash on Windows:** the second line is `source .venv/Scripts/activate`.
+- **PowerShell says that running scripts is disabled?** Run
+  `Set-ExecutionPolicy -Scope Process RemoteSigned` in that window and try again.
+- **In every new terminal**, turn the environment on again (the second line), from
+  the same folder. Without it, `chipzen-sdk` is not found.
 
 The package is published on PyPI at https://pypi.org/project/chipzen-bot/.
 
@@ -49,7 +61,11 @@ The package is published on PyPI at https://pypi.org/project/chipzen-bot/.
 | Language | Install | Create a bot | Starter |
 |---|---|---|---|
 | JavaScript | `npm install @chipzen-ai/bot` | `npx chipzen-sdk init my_bot` | [`packages/javascript/starters/javascript/`](../packages/javascript/starters/javascript/) |
-| Rust | `cargo install chipzen-sdk` | `chipzen-sdk init my_bot` | [`packages/rust/starters/rust/`](../packages/rust/starters/rust/) |
+| Rust | `cargo install chipzen-sdk` (see below) | `chipzen-sdk init my_bot` | [`packages/rust/starters/rust/`](../packages/rust/starters/rust/) |
+
+The Rust install, and every build of a Rust bot on your computer, needs a C linker
+and the OpenSSL headers. On Debian and Ubuntu, first run
+`sudo apt install build-essential pkg-config libssl-dev`.
 
 ## 2. Create your bot
 

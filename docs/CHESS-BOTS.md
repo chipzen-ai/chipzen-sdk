@@ -1,7 +1,8 @@
 # Chess bots
 
 Chess support is in `chipzen-bot` 0.8.0 and later
-(`pip install -U chipzen-bot`). The rule set this page follows, `chess-1.0`,
+(`pip install -U chipzen-bot`, in a
+[virtual environment](QUICKSTART.md#1-prerequisites)). The rule set this page follows, `chess-1.0`,
 is frozen, and this page and the SDK follow the platform's chess Layer 2
 dialect.
 
