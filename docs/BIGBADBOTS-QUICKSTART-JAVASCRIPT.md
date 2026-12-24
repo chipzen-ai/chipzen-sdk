@@ -285,21 +285,16 @@ npx chipzen-sdk run-external bot.js --bot-id <your-bot-id> --token <your-token>
    match**, never refilled between rounds. The platform announces both in
    `match_start` as `game_config.response_clock` (`deadline_ms`,
    `time_bank_ms`, `bank_scope`), not in `state.rules.deadline`, which still
-   shows the rule set's older numbers. The SDK does not parse it yet; read it
-   from the raw message in `onMatchStart()` (call `super.onMatchStart()`
-   first):
-
-   ```js
-   onMatchStart(matchInfo) {
-     super.onMatchStart(matchInfo);
-     const clock = matchInfo.game_config?.response_clock ?? {};
-     this.windowMs = clock.deadline_ms ?? 250;
-   }
-   ```
+   shows the rule set's older numbers. In releases after `@chipzen-ai/bot`
+   0.8.1, `state.clock` has the window (`windowMs`) and what is left of your
+   bank (`myBankMs`), and `state.timeLeftMs()` is the time left for this
+   answer. With 0.8.1 or older, read `matchInfo.game_config.response_clock` in
+   `onMatchStart(matchInfo)` (call `super.onMatchStart(matchInfo)` first).
 
    `state.timeoutMs` is the window plus what is left of your bank. A slow
    `act()` spends the bank for the rest of the match; an empty bank means
-   defaults.
+   defaults. See
+   [§10.3](DEV-MANUAL.md#103-the-per-tick-budget).
 2. **Send `block` again on every tick you want to block.** There is no
    "hold" action: each tick is a new question, and a tick you skip or miss
    plays the server's default.
