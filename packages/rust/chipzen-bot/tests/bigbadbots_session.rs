@@ -10,16 +10,19 @@ use chipzen_bot::bigbadbots::{
     published_rule_set, AuctionState, BodyShopState, FightAction, FightState,
 };
 use chipzen_bot::{
-    run_bot, run_external_with_transport, Action, BigBadBotsBot, ChipzenConfig, Error,
-    LobbyTransport, MatchResult, MessageReader, MessageWriter, RetryPolicy, RunBotOptions,
-    RunExternalOptions,
+    run_bot, run_external_bot, run_external_with_transport, Action, BigBadBotsBot, Bot,
+    ChipzenConfig, Error, GameState, LobbyTransport, MatchResult, MessageReader, MessageWriter,
+    RetryPolicy, RunBotOptions, RunExternalOptions,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::io::AsyncReadExt;
 use tokio::sync::Semaphore;
+use tokio_tungstenite::accept_hdr_async;
+use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::Message;
 
 // ---------------------------------------------------------------------------
@@ -821,22 +824,34 @@ async fn an_unreadable_rule_set_leaves_rules_empty_and_the_bot_plays_on() {
 
 #[tokio::test]
 async fn an_unreadable_response_clock_costs_the_bot_only_that_clock() {
-    let bot = Planned::new(|state| {
-        let rules = state.rules.as_ref().unwrap();
-        let window = state.clock.unwrap().window_ms;
-        assert_eq!(window, rules.deadline.deadline_ms);
-        assert_ne!(window, 250);
-        Action::act(FightAction::Block)
-    });
-    let start = match_start_with("bigbadbots-1.0", |config| {
-        config["response_clock"] = json!({ "deadline_ms": "soon" });
-    });
-    let played = play(
-        bot,
-        vec![vec![hello(), start, tick("a"), Answer, match_end()]],
-    )
-    .await;
-    is(played.answers(0), &[("a", "block")]);
+    for clock in [
+        json!({ "deadline_ms": "soon" }),
+        json!({ "deadline_ms": 0, "time_bank_ms": 2000, "bank_scope": "match" }),
+        json!({ "deadline_ms": -250, "time_bank_ms": 2000, "bank_scope": "match" }),
+        json!({ "deadline_ms": 250, "time_bank_ms": -1, "bank_scope": "match" }),
+    ] {
+        let seen = Arc::new(Mutex::new(None));
+        let bot = Planned::new({
+            let seen = seen.clone();
+            move |state| {
+                let rules = state.rules.as_ref().unwrap();
+                let window = state.clock.unwrap().window_ms;
+                *seen.lock().unwrap() = Some((window, rules.deadline.deadline_ms));
+                Action::act(FightAction::Special)
+            }
+        });
+        let start = match_start_with("bigbadbots-1.0", |config| {
+            config["response_clock"] = clock.clone();
+        });
+        let played = play(
+            bot,
+            vec![vec![hello(), start, tick("a"), Answer, match_end()]],
+        )
+        .await;
+        is(played.answers(0), &[("a", "special")]);
+        // The rule set's window, 100 ms in 1.0.
+        assert_eq!(*seen.lock().unwrap(), Some((100, 100)), "{clock}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1098,4 +1113,109 @@ async fn run_bot_gives_up_when_nothing_answers() {
         "{run:?}"
     );
     served.await.unwrap();
+}
+
+/// Plays `bot` on a remote-play server that sends `frames` on the match socket
+/// and then goes silent: it reads everything and answers nothing. Returns how
+/// often the match was connected within `window`, and the WebSocket pings on
+/// its first connection.
+async fn silent_match<B: Bot>(
+    bot: impl Fn() -> B + Send + Sync + 'static,
+    frames: Vec<Step>,
+    window: Duration,
+) -> (usize, usize) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let connections = Arc::new(Mutex::new(Vec::<usize>::new()));
+    let counted = connections.clone();
+    let server = tokio::spawn(async move {
+        let mut lobby = None;
+        while let Ok((socket, _)) = listener.accept().await {
+            let choose = |offer: &Request, mut answer: Response| {
+                if offer.headers().contains_key("sec-websocket-protocol") {
+                    let chosen = "chipzen-bot-token".parse().unwrap();
+                    answer
+                        .headers_mut()
+                        .insert("sec-websocket-protocol", chosen);
+                }
+                Ok(answer)
+            };
+            let mut ws = accept_hdr_async(socket, choose).await.unwrap();
+            let matched =
+                json!({ "type": "matched", "match_id": "m1", "gateway_ws_url": "/ws/match" });
+            let steps = match lobby {
+                None => vec![Step::Send(json!({ "type": "hello" })), Step::Send(matched)],
+                Some(_) => frames.clone(),
+            };
+            for step in steps {
+                let Step::Send(message) = step else { panic!() };
+                ws.send(Message::Text(message.to_string())).await.unwrap();
+            }
+            if lobby.is_none() {
+                lobby = Some(ws);
+                continue;
+            }
+            let at = counted.lock().unwrap().len();
+            counted.lock().unwrap().push(0);
+            let counted = counted.clone();
+            // Below the WebSocket from here, so that no pong is sent. An empty
+            // ping from a client is 0x89 0x80 and four bytes of mask.
+            tokio::spawn(async move {
+                let raw = ws.get_mut();
+                let mut read = [0; 4096];
+                while let Ok(n @ 1..) = raw.read(&mut read).await {
+                    if n == 6 && read[..2] == [0x89, 0x80] {
+                        counted.lock().unwrap()[at] += 1;
+                    }
+                }
+            });
+        }
+    });
+    let options = RunExternalOptions {
+        url: Some(format!("ws://{address}/ws/external/bot/b1")),
+        token: Some("cz_extbot_x".into()),
+        retry_policy: Some(RetryPolicy::new(2, 5, 10, 1.0).unwrap()),
+        config: Some(ChipzenConfig::default()),
+        ..RunExternalOptions::default()
+    };
+    let _ = tokio::time::timeout(window, run_external_bot(bot, options)).await;
+    server.abort();
+    let connections = connections.lock().unwrap();
+    (connections.len(), connections[0])
+}
+
+#[tokio::test]
+async fn a_dead_match_connection_is_noticed_while_the_bot_thinks() {
+    struct Poker;
+    impl Bot for Poker {
+        fn decide(&mut self, _: &GameState) -> Action {
+            Action::Fold
+        }
+    }
+    let thinker = || {
+        Planned::new(|_| {
+            std::thread::sleep(Duration::from_secs(15));
+            Action::act(FightAction::Block)
+        })
+    };
+    // Pinged after 5 s, lost 5 s later, and connected again.
+    let window = Duration::from_millis(10_900);
+    let poker_hello = Step::Send(json!({
+        "type": "hello",
+        "match_id": "m1",
+        "supported_versions": ["1.0"],
+        "selected_version": "1.0",
+        "game_type": "nlhe_6max",
+    }));
+    let (own_clock, poker) = tokio::join!(
+        silent_match(
+            thinker,
+            vec![hello(), match_start(), tick_of("a", 1, 60_000)],
+            window
+        ),
+        silent_match(|| Poker, vec![poker_hello], window),
+    );
+    assert_eq!(own_clock, (2, 1));
+    // Any other game's connection is left alone.
+    assert_eq!(poker, (1, 0));
 }
