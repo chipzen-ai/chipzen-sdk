@@ -444,6 +444,13 @@ async def check_rust(work: Path) -> None:
     assert "Action::Check\n" in code, (
         "the new project's bot no longer checks: change this test"
     )
+    source.write_text(code.replace("Action::Check\n", "Action::Draw(vec![])\n"))
+    try:
+        await command(["cargo", "test", "--quiet"], project, **env)
+    except AssertionError as exc:
+        assert "decide() returned draw, not one of" in str(exc), exc
+    else:
+        raise AssertionError("cargo test passes a bot whose action is not on offer")
     source.write_text(code.replace("Action::Check\n", "Action::Raise(400)\n"))
     await command(["cargo", "build", "--quiet"], project, **env)
     match = poker_match()

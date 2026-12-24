@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`run_external_bot` uses `[external_api].url` from `chipzen.toml` without a
   `bot_id`.** It stopped with an error that asked for that same url.
+- **`run_conformance_checks` fails a bot that returns an action that is not on
+  offer**, and names the action and the offer. It passed, because the SDK sends a
+  safe action instead. `cargo test` can now fail for a bot that passed before.
 
 ## [0.7.0] — 2026-12-24
 
