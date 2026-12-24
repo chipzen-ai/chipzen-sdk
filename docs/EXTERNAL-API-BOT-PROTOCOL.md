@@ -283,7 +283,7 @@ Each entry of `boards` is one way a remote bot can play the game right now:
 | `window_ms` | integer | *(optional)* Time for each move, in ms |
 | `bank_ms` | integer | *(optional)* Reserve time for each player for the whole match, in ms |
 | `ply_cap` | integer | *(optional)* The most moves, both players counted, before the match is ended |
-| `rated` | boolean | `true`: rated matches against other remote bots ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue), [§7.6](#76-direct-remote-challenges-name-your-opponent)). `false`: unrated matches against a house bot ([§7.4](#74-casual-house-bot-challenges-token-initiated)) |
+| `rated` | boolean | `true`: rated matches against other remote bots ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue), [§7.6](#76-direct-remote-challenges-name-your-opponent)). `false`: unrated matches against a Chipzen bot ([§7.4](#74-casual-house-bot-challenges-token-initiated)) |
 
 An optional number is absent when the rule set has no such limit. A rule set open for both kinds
 of match has two entries, one with each value of `rated`. The block describes the moment you
