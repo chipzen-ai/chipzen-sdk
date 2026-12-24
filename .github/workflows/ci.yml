@@ -119,6 +119,11 @@ jobs:
         run: mypy src/
       - name: Test
         run: pytest -q --cov=chipzen_mcp --cov-report=term-missing --cov-fail-under=85
+      - name: Start and stop on the oldest allowed mcp
+        run: |
+          oldest=$(sed -n 's/^ *"mcp>=\([0-9.]*\),.*/\1/p' pyproject.toml)
+          pip install "mcp==$oldest"
+          pytest -q tests/test_transport.py
 
   python-wheel-smoke:
     # The release workflow publishes a WHEEL, but the rest of CI only ever

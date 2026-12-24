@@ -8,7 +8,8 @@ workflow does, installs it in an empty folder outside the repo, and uses it:
 * ``chipzen-bot``: ``chipzen-sdk init`` with every template, ``validate``, then
   ``run-external`` plays a match with the created bot, and with one that raises;
 * ``chipzen-mcp``, beside the ``chipzen-bot`` just built: an MCP client starts it
-  over stdio, without a token and with one, and plays poker and chess;
+  over stdio, without a token and with one, and plays poker and chess. Once with
+  the newest libraries and once with the oldest ones it allows;
 * the two Rust crates: the packaged command creates a project, whose tests and
   match run on the packaged library.
 
@@ -35,6 +36,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -119,16 +121,20 @@ def install_python(packages: list[str], work: Path, interpreter: str) -> None:
     """The wheels, in a new environment. The stand-in platform needs ``chipzen-bot`` too."""
     for package in ["python", "mcp"] if "mcp" in packages else ["python"]:
         build = [sys.executable, "-m", "build", "--outdir", work / "dist"]
-        if (
-            package == "mcp"
-        ):  # its release builds the wheel from the folder, not the sdist
-            build += ["--sdist", "--wheel"]
         run([*build, REPO / "packages" / package], work)
     run([interpreter, "-m", "venv", "venv"], work)
     pip = [work / "venv" / "bin" / "python", "-m", "pip", "install", "--quiet"]
     # Together, so that chipzen-mcp gets this chipzen-bot and not a published one. A
     # chipzen-mcp that needs a newer chipzen-bot than the one in this repo fails here.
     run([*pip, *sorted((work / "dist").glob("*.whl"))], work)
+    if "mcp" in packages:  # and once with the oldest versions it says it works with
+        pyproject = (REPO / "packages" / "mcp" / "pyproject.toml").read_text("utf-8")
+        oldest = re.findall(r'^ *"(chipzen-bot|mcp)>=([\d.]+)', pyproject, re.MULTILINE)
+        run([interpreter, "-m", "venv", "oldest"], work)
+        pip[0] = work / "oldest" / "bin" / "python"
+        (wheel,) = (work / "dist").glob("chipzen_mcp-*.whl")
+        pins = [f"{name}=={version}" for name, version in oldest]
+        run([*pip, "--find-links", work / "dist", wheel, *pins], work)
 
 
 def install_rust(work: Path) -> None:
@@ -350,9 +356,21 @@ async def check_python(work: Path) -> None:
 
 
 async def check_mcp(work: Path) -> None:
+    from importlib.metadata import distribution
+
+    licence = distribution("chipzen-mcp").read_text("licenses/LICENSE")
+    assert licence == (REPO / "LICENSE").read_text("utf-8"), "the wheel has no LICENSE"
+    for venv in ("venv", "oldest"):
+        try:
+            await check_mcp_server(work, work / venv / "bin" / "chipzen-mcp")
+        except AssertionError as exc:
+            raise AssertionError(f"in {venv}: {exc}") from None
+
+
+async def check_mcp_server(work: Path, server: Path) -> None:
     from fake_remote_platform import CHESS_MOVES, TOKEN, ChessMatch, FakeRemotePlatform
 
-    async with mcp_client(work) as call:
+    async with mcp_client(work, server) as call:
         status = await call("get_status")
         assert status["configured"] is False, status
         assert (await call("wait_for_turn"))["error"] == "not_configured"
@@ -366,7 +384,7 @@ async def check_mcp(work: Path) -> None:
             "CHIPZEN_LOBBY_URL": platform.lobby_url,
             "CHIPZEN_SUPPORTED_GAMES": "poker,chess",
         }
-        async with mcp_client(work, **env) as call:
+        async with mcp_client(work, server, **env) as call:
             while not (poker.over.is_set() and chess.over.is_set()):
                 turn = await call("wait_for_turn", timeout_ms=1000)
                 if "request_id" not in turn:
@@ -386,12 +404,14 @@ async def check_mcp(work: Path) -> None:
 
 
 @contextlib.asynccontextmanager
-async def mcp_client(work: Path, **env: str) -> Any:
+async def mcp_client(work: Path, command: Path, **env: str) -> Any:
     """Start the installed server over stdio; yields a function that calls a tool."""
+    from importlib.metadata import version
+
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    server = StdioServerParameters(command=str(work / "venv/bin/chipzen-mcp"), env=env)
+    server = StdioServerParameters(command=str(command), env=env)
     failure: Exception | None = None
     log = (work / "chipzen-mcp.log").open("w+")
     async with (
@@ -408,7 +428,8 @@ async def mcp_client(work: Path, **env: str) -> Any:
 
         try:
             async with asyncio.timeout(MATCH_TIMEOUT_S):
-                await session.initialize()
+                info = (await session.initialize()).serverInfo
+                assert info.version == version("chipzen-mcp"), info
                 yield call
         except (AssertionError, TimeoutError) as exc:
             failure = exc  # raised here, the task groups would wrap it

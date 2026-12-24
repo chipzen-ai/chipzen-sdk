@@ -7,6 +7,7 @@ import time
 import pytest
 from chipzen import Action
 
+from chipzen_mcp import __version__
 from chipzen_mcp.bridge import BridgeBot, ExternalSession, TurnRegistry, TurnSnapshot
 from chipzen_mcp.config import McpConfig
 from chipzen_mcp.housebot import HttpResult
@@ -74,6 +75,12 @@ async def test_build_server_registers_every_tool() -> None:
     server = build_server(TurnRegistry())
     tools = {tool.name for tool in await server.list_tools()}
     assert tools == EXPECTED_TOOLS
+
+
+def test_server_tells_the_host_its_own_version() -> None:
+    options = build_server(TurnRegistry())._mcp_server.create_initialization_options()
+    assert options.server_name == "chipzen"
+    assert options.server_version == __version__
 
 
 def test_get_status_reports_config_and_counts() -> None:
