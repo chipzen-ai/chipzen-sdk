@@ -370,6 +370,11 @@ function _callHook(hookName: string, invoke: () => void, safeMode: boolean): voi
   }
 }
 
+/** The games `bot` declares by its type. `null` for a poker bot, which declares nothing. */
+export function _ownGames(bot: Bot): readonly string[] | null {
+  return bot instanceof BigBadBotsBot ? [BIGBADBOTS_STATE_SHAPE] : null;
+}
+
 /**
  * Drive a single connected session: handshake + message loop until
  * `match_end`. Returns the `match_end` payload on a clean finish, or
@@ -453,10 +458,7 @@ export async function _runSession(
     );
     return null;
   }
-  let supportedGames = ctx.supportedGames ?? null;
-  if (supportedGames === null && bot instanceof BigBadBotsBot) {
-    supportedGames = [BIGBADBOTS_STATE_SHAPE];
-  }
+  const supportedGames = ctx.supportedGames ?? _ownGames(bot);
 
   // `supported_games` is appended LAST and only when the caller declared
   // something, so a bot that declares nothing sends the exact hello it has
