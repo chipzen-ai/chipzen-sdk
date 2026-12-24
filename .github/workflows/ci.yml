@@ -583,7 +583,7 @@ jobs:
     # (the JavaScript poker starter and the Rust starter) and runs the same
     # check. It also starts each image and plays it a hand: an image can build
     # and still hold a bot that cannot start. The jobs above do the same for
-    # the Python, C++ and Big Bad Bots starters.
+    # the Python and C++ poker starters and the JavaScript Big Bad Bots one.
     # (tests/test_starter_setuid_strip.py separately checks every starter
     # Dockerfile has the strip step, so a new starter cannot skip it.)
     name: Starter image has no setuid files (${{ matrix.starter }})
