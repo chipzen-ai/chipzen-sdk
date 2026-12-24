@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `onChallengeUpdate` gets the outcome of the challenges your bot sent. Nothing
   changes for a bot without the hook, or on a platform that does not offer inbound
   challenges.
+- **`LobbyControl`: stay connected without being in the lobby** (#285). Pass
+  `lobby: new LobbyControl()` to `runExternalBot` and call `leaveLobby()` and
+  `enterLobby()` while the bot runs. Out of the lobby it is still seated for its
+  fixtures and tournaments, but gets no challenges and does not use the daily lobby
+  allowance. `onLobbyState(state, reason)` is called with each state. Nothing
+  changes for a bot without a `LobbyControl`; on a platform that does not offer
+  lobby states both calls do nothing.
 - **The lobby is told which client and version is connected.** `runExternalBot`
   sends one client `hello` per lobby connection, after the server's. A platform
   that does not know the frame drops it.

@@ -120,6 +120,7 @@ export type {
   ChallengeUpdateCallback,
   InboundChallenge,
 } from "./lobby_challenges.js";
+export { LobbyControl, type LobbyStateCallback } from "./lobby_state.js";
 export { DEFAULT_LOBBY_SILENCE_TIMEOUT_MS } from "./lobby_liveness.js";
 export {
   connectToChipzen,

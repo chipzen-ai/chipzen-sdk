@@ -73,6 +73,12 @@ with the `onChallenge` option of `runExternalBot` when you pass a factory: `true
 accepts, `false` declines, `null` leaves it to expire. See
 [DEV-MANUAL §2.7](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#inbound-challenges).
 
+**Out of the lobby, still connected** (releases after 0.8.1). Pass
+`lobby: new LobbyControl()` to `runExternalBot` and call its `leaveLobby()`: the bot
+still plays its fixtures and tournaments, but uses no daily lobby allowance.
+`enterLobby()` puts it back. See
+[DEV-MANUAL §2.7](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#staying-connected-without-being-in-the-lobby).
+
 **Other games.** A bot plays No-Limit Hold'em unless it declares otherwise.
 To declare the games it can play, pass `supportedGames` to `runBot` or
 `runExternalBot`, a list of `game_type` strings; it goes on the client
