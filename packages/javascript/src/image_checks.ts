@@ -10,7 +10,7 @@
  *   compile, it is the entry point `validate` checked.
  * - `entry_main`: the entry point starts the bot when it runs as the program.
  *   The starter defines `main()` and calls it from
- *   `if (import.meta.main || ...) { await main(); }`; `bun build --compile`
+ *   `if (isProgram) { await main(); }`; `bun build --compile`
  *   runs the file as the entry module, so without that call the binary
  *   defines the bot class and exits. A top-level `runBot(...)` call counts too.
  *
@@ -41,8 +41,52 @@ const CALLS_MAIN = /(?:^|[\s;{(])(?:await\s+|void\s+)?main\s*\(\s*\)\s*(?:;|\.|$
 // indented inside a function body.
 const TOP_LEVEL_RUN_BOT = /^(?:await\s+|void\s+)?runBot\s*\(/m;
 
-function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+/** Where a comment, a string, a template or a regular expression starts. */
+const LITERAL_START = /\/\*|\/\/|["'`]|\/(?<=(?:^|[(,=:[!&|?{;>]|\breturn)\s*\/)/gm;
+
+/** What the literal may hold, by its mark. In pieces: the stack is too small for a long one. */
+const LITERAL_BODY: Record<string, RegExp> = {
+  '"': /(?:[^"\\\n]|\\[\s\S]){1,50000}/y,
+  "'": /(?:[^'\\\n]|\\[\s\S]){1,50000}/y,
+  "`": /(?:[^`\\]|\\[\s\S]){1,50000}/y,
+  "/": /(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.){0,5000}\]){1,5000}/y,
+};
+
+/** Where the literal that starts at `start` ends, or -1 if it does not. */
+function literalEnd(source: string, start: number, mark: string): number {
+  if (mark === "//") {
+    const end = source.indexOf("\n", start);
+    return end < 0 ? source.length : end;
+  }
+  if (mark === "/*") {
+    const end = source.indexOf("*/", start + 2);
+    return end < 0 ? -1 : end + 2;
+  }
+  const body = new RegExp(LITERAL_BODY[mark]!);
+  let end = start + 1;
+  for (body.lastIndex = end; body.test(source); ) end = body.lastIndex;
+  return source[end] === mark ? end + 1 : -1;
+}
+
+/** `source` without its comments. `onString` can replace each string and template. */
+export function stripComments(
+  source: string,
+  onString: (literal: string) => string = (literal) => literal,
+): string {
+  const starts = new RegExp(LITERAL_START);
+  let out = "";
+  let from = 0;
+  for (let found = starts.exec(source); found; found = starts.exec(source)) {
+    const [mark] = found;
+    const end = literalEnd(source, found.index, mark);
+    if (end < 0) continue;
+    const literal = source.slice(found.index, end);
+    out += source.slice(from, found.index);
+    if (mark === "/") out += literal;
+    else if (mark.length === 1) out += onString(literal);
+    from = starts.lastIndex = end;
+  }
+  return out + source.slice(from);
 }
 
 function commandWords(args: string): string[] {
@@ -159,7 +203,7 @@ export async function checkImageStart(
         `${missing}. The image runs ${entryName} as its program (the starter compiles it ` +
         "with `bun build --compile`), so it must connect when run: keep the starter's " +
         "`main()`, which reads CHIPZEN_WS_URL and calls runBot, and its " +
-        "`if (import.meta.main || ...) { await main(); }` block. Without them the image " +
+        "`if (isProgram) { await main(); }` block. Without them the image " +
         `builds but the bot never plays after upload. ${starterHint}`,
     });
   }

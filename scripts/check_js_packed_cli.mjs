@@ -10,6 +10,10 @@
  * the installed package: the tests inside the repo load one copy of the source for
  * both, so they did not see that the command and the library each had their own
  * `Bot` class (chipzen-ai/chipzen-sdk#380).
+ *
+ * It also checks what else a new builder meets in the installed package: the
+ * license, the version, the types, and a new project started with `node bot.js` and
+ * given a second file.
  */
 
 import { execFileSync, spawn } from "node:child_process";
@@ -44,6 +48,14 @@ export class MyBot extends BigBadBotsBot {
 }
 `;
 
+const TYPESCRIPT = `import { Action, Bot, type GameState } from "@chipzen-ai/bot";
+export class MyBot extends Bot {
+  decide(state: GameState): Action {
+    return state.validActions.includes("check") ? Action.check() : Action.fold();
+  }
+}
+`;
+
 const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "chipzen-js-packed-")));
 
 /** A clean project with the packed package installed. */
@@ -59,10 +71,12 @@ function install(name, tarball) {
 }
 
 /** Run the installed command, and return its exit code and output. */
-function command(dir, args, cwd) {
-  const bin = path.join(dir, "node_modules/.bin/chipzen-sdk");
+const command = (dir, args, cwd) => run(path.join(dir, "node_modules/.bin/chipzen-sdk"), args, cwd);
+
+/** Run a program, and return its exit code and output. */
+function run(program, args, cwd) {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { cwd, timeout: TIMEOUT_MS });
+    const child = spawn(program, args, { cwd, timeout: TIMEOUT_MS });
     let output = "";
     child.stdout.on("data", (data) => (output += data));
     child.stderr.on("data", (data) => (output += data));
@@ -173,7 +187,7 @@ try {
     const url = `ws://127.0.0.1:${server.address().port}/ws/external/bot/b1`;
     fs.writeFileSync(path.join(dir, "chipzen.toml"), `[external_api]\nurl = "${url}"\n`);
     const args = ["run-external", file, "--token", "cz_extbot_test", "--max-matches", "1"];
-    const run = await command(installed, args, dir);
+    const played = await command(installed, args, dir);
     server.close();
     for (const ws of server.clients) ws.terminate();
 
@@ -181,12 +195,12 @@ try {
     if (game === null) {
       const answer = received.find((f) => f.type === "turn_action");
       if (answer?.action !== "raise") problem = `the bot's raise did not arrive (${answer?.action})`;
-      else if (run.code !== 0) problem = `exit code ${run.code}`;
+      else if (played.code !== 0) problem = `exit code ${played.code}`;
     } else {
       const hello = received.find((f) => f.where === "match" && f.type === "hello");
       if (!hello?.supported_games?.includes(game)) problem = `it did not declare ${game}`;
     }
-    report(`run-external: ${name}`, problem, run.output);
+    report(`run-external: ${name}`, problem, played.output);
 
     fs.rmSync(path.join(dir, "chipzen.toml"));
     // `--check-connectivity` plays inside the command, so only a bot that shares its
@@ -203,6 +217,48 @@ try {
     const missing = passed.filter((line) => !line.test(validate.output));
     report(`validate: ${name}`, missing.length ? `no line like ${missing[0]}` : "", validate.output);
   }
+
+  const license = path.join(project, "node_modules/@chipzen-ai/bot/LICENSE");
+  const original = fs.readFileSync(path.join(PACKAGE, "../../LICENSE"), "utf-8");
+  const same = fs.existsSync(license) && fs.readFileSync(license, "utf-8") === original;
+  report("LICENSE", same ? "" : "the package does not have the repo's LICENSE", "");
+
+  const { version } = JSON.parse(fs.readFileSync(path.join(PACKAGE, "package.json"), "utf-8"));
+  const asked = await command(project, ["--version"], project);
+  const right = asked.code === 0 && asked.output === `@chipzen-ai/bot ${version}\n`;
+  report("--version", right ? "" : `not ${version}`, asked.output);
+
+  const tsc = path.join(PACKAGE, "node_modules/typescript/bin/tsc");
+  for (const [name, file, module, resolution] of [
+    ["ESM, node16", "bot.mts", "node16", "node16"],
+    ["CommonJS, node16", "bot.cts", "node16", "node16"],
+    ["ESM, nodenext", "bot.mts", "nodenext", "nodenext"],
+    ["CommonJS, nodenext", "bot.cts", "nodenext", "nodenext"],
+    ["bundler", "bot.ts", "esnext", "bundler"],
+    ["CommonJS, node10", "bot.ts", "commonjs", "node10"],
+  ]) {
+    fs.writeFileSync(path.join(project, file), TYPESCRIPT);
+    const options = ["--noEmit", "--strict", "--target", "es2022"];
+    options.push("--module", module, "--moduleResolution", resolution);
+    const check = await run(process.execPath, [tsc, ...options, file], project);
+    report(`types: ${name}`, check.code === 0 ? "" : `exit code ${check.code}`, check.output);
+  }
+
+  const parent = path.join(project, "a folder with spaces");
+  const bot = path.join(parent, "starter");
+  fs.mkdirSync(parent);
+  await command(project, ["init", "starter"], parent);
+  // Without a server address, main() says so and stops.
+  const start = await run(process.execPath, ["bot.js"], bot);
+  const started = start.output.includes("CHIPZEN_WS_URL not set");
+  report("node bot.js in a folder with spaces", started ? "" : "main() did not run", start.output);
+
+  fs.writeFileSync(path.join(bot, "strategy.js"), "export const raiseTo = 40;\n");
+  const source = fs.readFileSync(path.join(bot, "bot.js"), "utf-8");
+  fs.writeFileSync(path.join(bot, "bot.js"), `import "./strategy.js";\n${source}`);
+  const second = await command(project, ["validate", bot, "--no-color", "--no-package-check"], bot);
+  const caught = second.code === 0 && /\[WARN\] image_files: .*strategy\.js/.test(second.output);
+  report("validate: a file the Dockerfile lacks", caught ? "" : "no warning, or refused", second.output);
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

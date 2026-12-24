@@ -27,6 +27,7 @@ import {
   DEFAULT_TIMEOUT_WARN_MS,
   VALIDATE_GAMES,
 } from "./validate.js";
+import { VERSION } from "./version.js";
 
 const COMMANDS = {
   init: "Scaffold a new bot project from a starter template",
@@ -39,6 +40,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   if (argv.length === 0 || argv[0] === "--help" || argv[0] === "-h") {
     printHelp();
     process.exit(argv.length === 0 ? 1 : 0);
+  }
+
+  if (argv[0] === "--version") {
+    console.log(`@chipzen-ai/bot ${VERSION}`);
+    return;
   }
 
   const [command, ...rest] = argv;
@@ -84,6 +90,7 @@ function printHelp(): void {
   }
   console.log("");
   console.log("Run 'chipzen-sdk <command> --help' for details on a specific command.");
+  console.log("Run 'chipzen-sdk --version' for the installed version.");
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +196,8 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  decide_method   Bot class implements decide()");
     console.log("  dockerfile      A Dockerfile whose ENTRYPOINT/CMD starts the bot");
     console.log("  entry_main      The entry point calls main() (the starter's entry block)");
-    console.log("  image_data      Every file the bot reads is copied into the image");
+    console.log("  image_files     The image seems to get every local file the bot imports (warns only)");
+    console.log("  image_data      The image seems to get every file the bot reads (warns only)");
     console.log("  smoke_test      Bot can be instantiated; decide() returns an Action preflop");
     console.log("                  and on the flop, turn and river");
     console.log("  timeout         Every decide() completes within the time limit");
