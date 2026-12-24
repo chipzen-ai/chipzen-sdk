@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`validate` says plainly when it could not test your chess engine.** Windows
+  and macOS cannot run the Linux engine your image needs. That failed the check,
+  so the package check never ran. It is now one warning (`chess_engine`, exit code
+  0) that says what was not checked and what to do, and the last line says that
+  your engine was not tested. A missing, non-executable or crashing engine, or one
+  for another system or processor, still fails, each with its own reason.
+- **The package check runs a chess engine that `validate` did not run here** inside
+  the image, as `chess-pack` does. A bot with a dead engine passed it before,
+  because the SDK answered with its fallback moves.
+- `docs/CHESS-BOTS.md` says how to put its two example bots into the starter: the
+  class name in `main()` changes too.
+- `init --template chess-uci` says where the engine goes, and the links in the
+  chess and Fog of War starters' READMEs work in a new project.
+
 ## [0.10.0] — 2026-12-24
 
 Minor release. One command packages a chess engine for upload. Nothing else
@@ -24,22 +40,6 @@ changes. Upgrade with `pip install -U chipzen-bot`.
   folder, `--no-build` stops at the bot folder and `--force` replaces what an
   earlier run wrote. It needs Docker, and works in any Windows terminal. No
   engine is bundled. See `docs/CHESS-BOTS.md` section 5.
-
-### Fixed
-
-- **`validate` says plainly when it could not test your chess engine.** Windows
-  and macOS cannot run the Linux engine your image needs. That failed the check,
-  so the package check never ran. It is now one warning (`chess_engine`, exit code
-  0) that says what was not checked and what to do, and the last line says that
-  your engine was not tested. A missing, non-executable or crashing engine, or one
-  for another system or processor, still fails, each with its own reason.
-- **The package check runs a chess engine that `validate` did not run here** inside
-  the image, as `chess-pack` does. A bot with a dead engine passed it before,
-  because the SDK answered with its fallback moves.
-- `docs/CHESS-BOTS.md` says how to put its two example bots into the starter: the
-  class name in `main()` changes too.
-- `init --template chess-uci` says where the engine goes, and the links in the
-  chess and Fog of War starters' READMEs work in a new project.
 
 ## [0.9.0] — 2026-12-24
 
