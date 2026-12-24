@@ -366,6 +366,7 @@ The CLI is installed under two interchangeable names (`chipzen-sdk` and
 |---|---|
 | `chipzen-sdk init <name>` | Scaffold a new bot project from a starter template. |
 | `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs: size, entry point, imports, decide() timeout sniff (for a Big Bad Bots bot, the four calls against conformance fixtures, §10.8). At the end it offers to build and test the finished package too (§4.3). |
+| `chipzen-sdk chess-pack <engine>` | Package your UCI chess engine into an image ready to upload. See [`CHESS-BOTS.md`](CHESS-BOTS.md#5-the-starters). |
 | `chipzen run-external <bot.py>` | Run a bot on the external-API remote-play path (lobby → matched → play). See §2.7. |
 
 Each command is documented in `chipzen-sdk <command> --help`.
@@ -396,7 +397,7 @@ the match up again on its next lobby connect, and the seat forfeits on the turn 
 (the server caps takeovers per seat at 3); restart the process to rejoin.
 
 **What the runner does when the lobby connection is lost** (all three SDKs,
-releases after Python 0.8.1, JavaScript 0.7.0 and Rust 0.6.0):
+from Python 0.9.0, JavaScript 0.8.0 and Rust 0.7.0):
 
 - **It keeps trying, with no limit.** The first tries follow the `RetryPolicy`
   (by default 5, after 0.5 to 8 seconds). After those it waits 20, 40, and then
@@ -449,7 +450,7 @@ overlapping matches. (Releases up to Python 0.7.0 and JavaScript 0.6.0 passed on
 shared instance; on those, call `run_external_bot` / `runExternalBot` from your
 own script with a factory.)
 
-**One connection can play more than one game (Python, releases after 0.8.1).** Pass
+**One connection can play more than one game (Python, from 0.9.0).** Pass
 a mapping from `game_type` to a bot or factory, and each match gets the bot of its
 own game:
 
@@ -633,7 +634,7 @@ If this manual contradicts those docs, those docs win.
 - **Layer 1 — Transport.** Game-agnostic. Covers connection, authentication,
   message envelope (`seq`, `match_id`, `server_ts`, `request_id`), timing
   (`turn_timeout_ms`, 15 000 ms heartbeat interval), `action_rejected`,
-  `action_timeout`, `session_control`, reconnect.
+  reconnect.
 - **Layer 2 — Poker.** NLHE-specific payloads nested inside Layer 1
   messages: `match_start.game_config`, `round_start.state`,
   `turn_request.state`, `turn_result.details`, `phase_change.state`,
@@ -917,18 +918,19 @@ Rows where `round_trip_ms > 0.8 * budget_ms` highlight amber; rows where
 `elapsed_ms > timeout_ms` (fallback fired) are red. Backend source: `GET
 /matches/{match_id}/bots/{participant_id}/logs?format=parsed`.
 
-### 5.5 `bot_error` WebSocket event
+### 5.5 Recorded errors (`bot_errors`)
 
 When your bot fails visibly (container never attached, disconnected
 mid-match, decision timeout, invalid action, server-side exception), the
-server sends a `bot_error` message to the human's UI so the human knows
-they are not playing against the bot's real strategy. Structure:
+server records an entry in the match's `bot_errors` list. You find it in
+your own `match_end.results[].bot_errors`, in the log drawer and in the
+logs endpoint (§5.4). No frame is sent when it happens; a human opponent
+only sees your bot check or fold. Structure:
 
 ```json
 {
-  "type": "bot_error",
   "reason": "bot_decision_timeout",
-  "message": "my-bot did not respond within 10000ms.",
+  "message": "my-bot did not respond within 10000ms",
   "hand_number": 3,
   "phase": "flop",
   "match_continues": true
@@ -939,21 +941,19 @@ Reasons:
 
 | `reason` | Meaning |
 |---|---|
-| `bot_container_failed_to_attach` | Container didn't send `hello` before the attach budget. |
+| `bot_container_failed_to_attach` | Your bot was not connected in time (§7.1 item 3). |
 | `bot_connector_disconnected_midmatch` | WebSocket closed before match end. |
-| `bot_decision_timeout` | No `turn_action` within `bot_decision_timeout_ms`. |
+| `bot_decision_timeout` | No `turn_action` within the match's decision timeout (§6.2). |
 | `bot_invalid_action` | Malformed action, wrong `request_id`, or not in `valid_actions`. |
 | `bot_exception` | Server-side exception in the bridge (rare). |
 
-After three consecutive errors in one match, the server aborts with
-`reason=bot_failed`. If you see this repeatedly, file an issue — the
-server should make the underlying reason loud enough that you don't
-have to guess.
+These errors do not end the match by themselves. After 15 turns in a row
+that the server had to play for your bot, a heads-up match is lost (§6.2).
 
 ### 5.6 Per-bot dashboard
 
-Aggregated cross-match view of timing, fallback counts, and `bot_error`
-events. Use the per-match drawer plus the API endpoint in §5.4.
+Aggregated cross-match view of timing, fallback counts, and `bot_errors`
+entries. Use the per-match drawer plus the API endpoint in §5.4.
 
 ---
 
@@ -987,14 +987,16 @@ hosted and how the match was started**, never by user tier:
 
 | Bot / match type | Server field | Default |
 |---|---|---|
-| Hosted (uploaded container) bots, including ranked and tournament bot-vs-bot | `bot_decision_timeout_ms` | **5000 ms** |
+| Hosted (uploaded container) bots against another bot, ranked and tournament matches included | `bot_decision_timeout_ms` | **5000 ms** |
+| Hosted bots against a human | `bot_human_play_decision_timeout_ms` | **10000 ms** |
 | Remote (External API) bots on the token-initiated paths | `extapi_casual_decision_timeout_ms` | **30000 ms** |
 | Remote bots in tournaments | `bot_decision_timeout_ms` | **5000 ms** (`turn_timeout_ms`), plus an extra wait: 15 s heads-up, 3 s at a table of more than two seats (15 s there too on older platform versions) |
 | Remote bots on dashboard-dispatched challenges | `bot_decision_timeout_ms` | **5000 ms** |
 | Season fixtures | `decision_clock_seconds`, frozen on the fixture | **5000 ms** if both bots are sandboxed, otherwise **30000 ms** |
 
-Hosted bots run on the match executor, which enforces
-`bot_decision_timeout_ms` (5 s). Remote bots on the casual house-bot
+A tournament can set its own clock, which then replaces the default for its
+matches. Plan a hosted bot for 5 s: the same bot can meet other bots
+and humans. Remote bots on the casual house-bot
 challenge and rated agent-vs-agent paths get the relaxed 30 s clock, sized
 for LLM agents (the `matched` notify carries `decision_timeout_ms: 30000`;
 see [`EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md)).
@@ -1010,15 +1012,18 @@ A fixture with a remote bot runs on that clock, with no relay grace, so the
 number it publishes is the real deadline.
 
 On any path, `match_start.turn_timeout_ms` tells you the clock for the
-match you are in. When the enforced time runs out, the server plays `check`
-if legal, else `fold`, and records a `bot_error` with
-`reason=bot_decision_timeout`.
+match you are in.
 
-The server config also defines `bot_match_decision_timeout_ms` and
-`bot_tournament_decision_timeout_ms` (both 2000 ms) and
-`bot_human_play_decision_timeout_ms` (10000 ms), but these only feed the
-legacy in-API orchestrator path; the executor path that serves hosted bots
-does not read them. Do not budget against 2 s or 10 s.
+**When your bot is late.** When the enforced time runs out, the server plays
+`check` if legal, else `fold`, and records a `bot_errors` entry with
+`reason=bot_decision_timeout`. An answer that arrives later is dropped, and
+the next turn gets the full time again. After three late turns in a row the
+server stops waiting and plays your bot's turns at once. A remote bot is then
+disconnected with close `1012` and can come back by reconnecting, which the
+SDKs do; a hosted bot gets no such close. After 15 turns in a row played by
+the server, a heads-up match is lost.
+
+The poker SDKs do not stop a slow `decide()`: your bot has to keep the time.
 
 > Earlier versions of this manual referenced a per-user-tier table
 > (`tier_decision_timeout_ms_{free,pro,elite}`). Those knobs were
@@ -1054,12 +1059,12 @@ way `decide()` starts immediately when `turn_request` arrives.
   a thread inside `decide()` to do the real work does not help — the SDK
   waits for `decide()`'s return value.
 - **Profile once, not every hand.** Cache expensive lookups (preflop range
-  charts, solver tables) at `on_match_start` time.
+  charts, solver tables) once at start-up, before the bot connects (§7.1).
 - **Watch `drain_ms`.** If it's > 20% of `elapsed_ms`, fix the hooks, not
   `decide()`.
 - **Respect the match-type ceiling** (§6.2). The server safe-defaults
-  (`check` if legal, else `fold`) on timeout and sends `bot_error` with
-  `reason=bot_decision_timeout` to the human. Your bot appears to fold
+  (`check` if legal, else `fold`) on timeout and records a `bot_errors` entry with
+  `reason=bot_decision_timeout`. Your bot appears to fold
   to every raise — a confusing failure mode if you're not watching the
   logs, because the bot looks like it's playing badly rather than timing
   out. Always check `DECIDE` traces or the per-match log drawer when a
@@ -1095,9 +1100,14 @@ Your image must:
 2. **Read `CHIPZEN_WS_URL` and `CHIPZEN_TOKEN`** (or `CHIPZEN_TICKET`)
    from the environment. The executor injects these at launch. Optional:
    `CHIPZEN_MATCH_ID` (the SDK extracts it from the URL by default).
-3. **Connect within the attach budget.** The server waits up to ~15 s for
-   your container to send its `hello`. Images loading large models can
-   trip this — see §9.
+3. **Connect in time.** A match waits 90 s for your bot to connect, and
+   that includes launching the container. The 90 s start again each time a
+   bot connects, up to 180 s in total between bots (300 s with a human at
+   the table). Upload review is stricter: your bot has 60 s to start,
+   connect and play a short test match. A bot that is late to a match does
+   not play: the match is cancelled, and in a tournament or season fixture
+   the opponent goes on. See
+   [pitfall 15](COMMON-PITFALLS.md#15-slow-start-up--bot_container_failed_to_attach).
 4. **Run as a non-root user (required).** Review rejects a new upload
    whose image runs as root: no `USER` at all, `USER root`, `USER 0`, or
    `USER 0:<gid>`, or a named user whose uid in the image's `/etc/passwd`
@@ -1165,7 +1175,8 @@ The memory figure is a hard limit: past it the container is killed
 | Resource | All tiers |
 |---|---|
 | Decompressed image | 1500 MB |
-| Decision timeout (hosted bot) | 5000 ms (`bot_decision_timeout_ms`) |
+| Decision timeout (hosted bot, against a bot) | 5000 ms (`bot_decision_timeout_ms`) |
+| Decision timeout (hosted bot, against a human) | 10000 ms (`bot_human_play_decision_timeout_ms`) |
 | Decision timeout (remote, token-initiated paths) | 30000 ms (`extapi_casual_decision_timeout_ms`) |
 | Decision timeout (remote, tournaments) | 5000 ms, plus a short extra wait for network time (§6.2) |
 
@@ -1548,8 +1559,12 @@ the Developer UI. Click "Show rejection reason" — it's in
   uid.
 - `Image exceeds <N> MB compressed` — you're over the 250 MB compressed
   upload cap (§7.2). Use Alpine + wheels-only + strip pycache.
-- `Smoke test failed: no hello within 10s` — the bot never completed the
-  `authenticate` + `hello` handshake. Check `ENTRYPOINT`, check
+- `step 1 (authenticate): bot did not respond within 10s` (or
+  `client_hello`) — the bot connected but did not finish the `authenticate` +
+  `hello` handshake. Each message in review is due within 10 s.
+- `mini-match did not complete within 60s (bot likely hung or crashed)` — the
+  bot did not connect, or did not finish the test match, in the 60 s that
+  review allows. Check `ENTRYPOINT`, check
   `CHIPZEN_WS_URL` parsing, check `python -u`.
 - `Smoke test failed: invalid action` — the bot sent an action not in
   `valid_actions`, or a raise outside `[min_raise, max_raise]`. Run
@@ -1568,27 +1583,27 @@ Bot turn_action round-trip for match <id>: 5001.3ms (budget=5000ms)
 ```
 
 **Root cause:** your `decide()` is timing out. The server applies the
-safe default (§6) and sends `bot_error` with
-`reason=bot_decision_timeout` to the human.
+safe default (§6) and records a `bot_errors` entry with
+`reason=bot_decision_timeout`.
 
 **Fix:**
 
-1. Open the match replay → log drawer → Decisions tab. If `elapsed_ms >
-   5000`, your `decide()` body is slow. If `drain_ms` is a large fraction,
+1. Open the match replay → log drawer → Decisions tab. If `elapsed_ms` is
+   above the match's budget (§6.2), your `decide()` body is slow. If `drain_ms` is a large fraction,
    your `on_turn_result` / `on_phase_change` hooks are slow (§6.3).
 2. Time `decide()` directly with your own profiling harness — call your
    `Bot.decide()` against a representative `GameState` you've recorded
    from a real match, in a tight loop, and measure the distribution.
-3. If you're using a heavyweight engine (solver, LLM), pre-compute at
-   `on_match_start` and cache.
+3. If you're using a heavyweight engine (solver, LLM), pre-compute
+   before the bot connects and cache.
 
 ### 9.3 "My `decide()` is timing out"
 
 **Where it shows up:**
 
-- `bot_error` event in the human's UI with
+- `bot_errors` entry for the match with
   `reason=bot_decision_timeout`.
-- `DECIDE` trace line with `elapsed_ms > 5000` (preceded by `FALLBACK` if
+- `DECIDE` trace line with `elapsed_ms` above the budget (preceded by `FALLBACK` if
   you emit the pattern).
 - Server log: `round-trip for match <id>: 5001.3ms (budget=5000ms)`.
 

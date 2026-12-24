@@ -212,10 +212,11 @@ In all three: per-bot state mutations from `decide` and any lifecycle hook
 are safe — the SDK guarantees serial execution. You do not need locks,
 mutexes, or `asyncio.Lock` for per-bot state.
 
-The `decide` timeout (default 5000 ms, announced in
-`match_start.turn_timeout_ms`) is enforced server-side. If your bot misses
-the deadline the server folds on your behalf and emits a `bot_error` event
-to the human's UI. Spending nontrivial work in lifecycle hooks instead of
+The `decide` timeout (5000 ms for an uploaded bot against another bot,
+10000 ms against a human, announced in `match_start.turn_timeout_ms`) is
+enforced server-side. If your bot misses the deadline the server checks if
+that is legal, else folds, on your behalf and records it in the match's
+`bot_errors` list. Spending nontrivial work in lifecycle hooks instead of
 `decide` (e.g. precomputing equity in `on_phase_change`) is encouraged —
 that work runs *between* turns and doesn't eat into your decide budget.
 

@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 authors = [
-    { name = "Chipzen, Inc.", email = "support@chipzen.ai" },
+    { name = "Chipzen Ltd", email = "support@chipzen.ai" },
 ]
 keywords = ["poker", "bot", "ai", "agent", "mcp", "model-context-protocol", "chipzen"]
 classifiers = [
@@ -79,6 +79,7 @@ dev = [
 
 [project.urls]
 Homepage = "https://chipzen.ai"
+Documentation = "https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/mcp/QUICKSTART.md"
 Repository = "https://github.com/chipzen-ai/chipzen-sdk"
 Issues = "https://github.com/chipzen-ai/chipzen-sdk/issues"
 Changelog = "https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/mcp/CHANGELOG.md"

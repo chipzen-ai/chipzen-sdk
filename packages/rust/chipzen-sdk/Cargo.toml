@@ -28,4 +28,4 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3"
 toml = { workspace = true }
-chipzen-bot = { version = "0.6", path = "../chipzen-bot" }
+chipzen-bot = { version = "0.7", path = "../chipzen-bot" }
