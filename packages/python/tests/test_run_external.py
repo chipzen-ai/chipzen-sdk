@@ -347,16 +347,17 @@ class TestLoadBotModule:
         monkeypatch.chdir(folder / "rx_engine")
         assert module.MyBot().decide(None).amount == 801
 
-    def test_bot_folder_is_first_on_the_path(self, tmp_path, monkeypatch):
-        """The bot's own file wins over an installed module, as with ``python bot.py``."""
+    def test_installed_module_wins_over_a_file_beside_the_bot(self, tmp_path, monkeypatch):
+        """A bot named ``chess.py`` still gets python-chess, and the SDK its own imports."""
         installed, folder = tmp_path / "installed", tmp_path / "my-bot"
         for where in (installed, folder):
             where.mkdir()
-            (where / "rx_shared_name.py").write_text(f"WHERE = {where.name!r}\n")
-        (folder / "first_bot.py").write_text("from rx_shared_name import WHERE\n")
+        (installed / "rx_shared_name.py").write_text("WHERE = 'installed'\n")
+        (folder / "rx_shared_name.py").write_text("import rx_shared_name\n")
         monkeypatch.setattr(sys, "path", [str(installed), *sys.path])
 
-        assert _load_bot_module(folder / "first_bot.py").WHERE == "my-bot"
+        module = _load_bot_module(folder / "rx_shared_name.py")
+        assert module.rx_shared_name.WHERE == "installed"
 
     def test_validate_reads_its_own_bot_after_others_were_loaded(self, tmp_path, monkeypatch):
         """Both folders stay on the path, and ``validate`` still puts its own first."""

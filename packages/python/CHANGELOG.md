@@ -12,9 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`run-external` finds the files beside your bot.** A bot that imports a helper file
   or a package from its own folder stopped with "No module named ...", although
-  `validate` and `python bot.py` ran it. It also works from another directory.
-- **`validate` always loads the bot in the folder you name.** A script that called it for
-  two folders could test the first folder's `bot.py` twice.
+  `validate` and `python bot.py` ran it. It also works from another directory. An installed or
+  standard module with the same name wins over the file.
 - **`chipzen.toml` works on Python 3.10 after a plain install.** `tomli`, which reads
   it there, is now installed with the package.
 - **The package contains its licence**, the repo's `LICENSE` file.
