@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from poker_session import Agent  # also puts the SDK's tests on the path
 
-from chipzen_mcp import rated_wait
+from chipzen_mcp import rated_wait, server
 from chipzen_mcp.bridge import ExternalSession, TurnRegistry
 from chipzen_mcp.config import McpConfig
 from chipzen_mcp.housebot import HttpResult
@@ -625,6 +625,19 @@ def test_the_queues_are_left_while_a_tool_call_still_hangs(
         on_eof=on_eof,
     )
     assert left.is_set() and queue.entries == {}
+
+
+def test_the_program_leaves_the_queues_when_stdin_closes(
+    session: ExternalSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[Any] = []
+    monkeypatch.setattr(session, "start", lambda: None)
+    monkeypatch.setattr(server, "_configure_logging", lambda: None)
+    monkeypatch.setattr(server, "load_config", lambda: CONFIG)
+    monkeypatch.setattr(server, "ExternalSession", lambda *_args: session)
+    monkeypatch.setattr(server, "run_guarded_stdio", lambda _server, on_eof: given.append(on_eof))
+    assert server.main() == 0
+    assert given == [session.leave_queues]
 
 
 def test_stopping_the_session_leaves_every_queue(session: ExternalSession, queue: _Queue) -> None:

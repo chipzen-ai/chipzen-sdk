@@ -22,8 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tries once more. If the check takes longer than about half a minute, the reply is
   `check_running`: the check goes on, and nothing is joined or accepted without a new
   call. Nor is it after a cancel or `leave_rated_queue`. A failed check is told with the
-  platform's reason and is not run again by these tools for 15 minutes. A pass says that the program can play the game, and nothing about how the agent
-  plays. Needs `CHIPZEN_BOT_ID`.
+  platform's reason and is not run again by these tools for 15 minutes. A pass says
+  that the program can play the game, and nothing about how the agent plays. Needs
+  `CHIPZEN_BOT_ID`.
 - **`check_my_bot(game_type)`** runs that check and joins nothing, for example before
   `challenge_remote` or after a failed check. It asks the platform every time, unless a
   check is running or the platform has said when to ask again. It is listed only if the

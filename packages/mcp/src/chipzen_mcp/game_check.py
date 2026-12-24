@@ -217,6 +217,8 @@ class GameCheck:
                         f"they are used up. Try again in {seconds} seconds (retry_after_s), "
                         "not earlier.",
                     }
+                # However this one ends, the platform's own record may change with it.
+                self._verdicts.pop(game, None)
                 run = self._run = _Run(game)
                 # Only a verdict ends this early. After any other answer the match of
                 # the check could still arrive.

@@ -685,6 +685,38 @@ def test_check_my_bot_has_the_answers_of_the_check(
     assert http.sent == ["verify", "verify"]
 
 
+@pytest.mark.parametrize("before", [VERIFIED, FAILED])
+def test_a_check_that_lost_its_connection_clears_the_earlier_verdict(
+    session: ExternalSession, before: HttpResult
+) -> None:
+    """The platform has stored the lost check as a failed one."""
+    detail = {"error": "step 3: handler exception: received 1011"}
+    lost = HttpResult(200, {"status": "failed", "detail": detail})
+
+    class Lost(_Http):
+        def __call__(self, method: str, url: str, headers: Any, body: Any) -> HttpResult:
+            reply = super().__call__(method, url, headers, body)
+            if reply is lost:
+                session.game_check.expect("m-check")
+                session.game_check.connection_lost("m-check")
+            return reply
+
+    http = Lost(join=[UNVERIFIED, QUEUED], remote=[UNVERIFIED], verify=[before, lost, VERIFIED])
+    check(session, http)
+    assert check(session, http)["error"] == "check_connection_lost"
+    assert "Call check_my_bot for chess" in _challenge(session, http)["note"]
+    assert join(session, http)["status"] == "queued"
+    assert http.sent.count("verify") == 3
+
+
+def test_the_outcome_of_one_game_is_not_told_for_another(session: ExternalSession) -> None:
+    http = _Slow(verify=[FAILED, VERIFIED])
+    session.game_check.run(CONFIG, "chess", http, wait_s=0)
+    http.finish.set()
+    _check_is_over(session)
+    assert check(session, http, "fogofwar")["status"] == "passed"
+
+
 def test_an_old_outcome_that_nobody_fetched_is_not_told(session: ExternalSession) -> None:
     now = [0.0]
     session.game_check = GameCheck(lambda: now[0])
