@@ -11,10 +11,7 @@ import enum
 import math
 
 import pytest
-
-from chipzen import Action, BigBadBotsBot
-from chipzen.client import BotDecisionError
-from tests.test_bigbadbots_bot import (
+from test_bigbadbots_bot import (
     ScriptedFighter,
     _bbb_session,
     _fight,
@@ -22,6 +19,9 @@ from tests.test_bigbadbots_bot import (
     _raise,
     _request,
 )
+
+from chipzen import Action, BigBadBotsBot
+from chipzen.client import BotDecisionError
 
 DEFAULTS = {
     "choose_body": {"body": "warden"},  # the first on the offer
