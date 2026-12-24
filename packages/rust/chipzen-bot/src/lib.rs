@@ -31,7 +31,7 @@
 //! ```
 //!
 //! For **Big Bad Bots** (robot fighting), implement [`BigBadBotsBot`] instead: one
-//! method per phase, see [`bigbadbots`].
+//! method per phase, and start it as [`BigBadBots`]`(my_bot)`. See [`bigbadbots`].
 //!
 //! To run a bot on the **external-API remote-play** path (your machine,
 //! the platform matches and dispatches you), use
@@ -70,10 +70,11 @@ mod lobby_challenges;
 mod lobby_liveness;
 mod lobby_retry;
 mod models;
+mod play;
 mod replaced;
 mod retry;
 
-pub use bigbadbots::BigBadBotsBot;
+pub use bigbadbots::{BigBadBots, BigBadBotsBot};
 pub use bot::Bot;
 pub use client::{
     default_user_agent, run_bot, MessageReader, MessageWriter, RunBotOptions, SessionContext,
@@ -100,6 +101,7 @@ pub use models::{
     parse_card, parse_game_state, Action, ActionHistoryEntry, ActionKind, Card, DiscardItem,
     GameState, Placement,
 };
+pub use play::AnyBot;
 pub use retry::{default_retry_policy, RetryPolicy};
 
 // Internals used by the conformance harness + external-API tests. Not part

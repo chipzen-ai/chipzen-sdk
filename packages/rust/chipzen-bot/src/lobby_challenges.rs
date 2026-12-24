@@ -9,8 +9,8 @@
 //!
 //! Mirrors the Python SDK's `chipzen.lobby_challenges`.
 
-use crate::bot::Bot;
 use crate::client::panic_message;
+use crate::play::AnyBot;
 use crate::replaced::log_line;
 use futures_util::future::BoxFuture;
 use futures_util::FutureExt;
@@ -142,7 +142,7 @@ pub(crate) struct ChallengeDesk {
 }
 
 impl ChallengeDesk {
-    pub(crate) fn new<B: Bot>(mut bot: B) -> Self {
+    pub(crate) fn new<B: AnyBot>(mut bot: B) -> Self {
         let (jobs, inbox) = mpsc::channel();
         // Ends when the desk is dropped.
         std::thread::spawn(move || {

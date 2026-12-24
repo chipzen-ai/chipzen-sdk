@@ -39,9 +39,8 @@
 //! reconnected, which catches a half-open socket after the host sleeps
 //! (chipzen-ai/chipzen-sdk#136).
 
-use crate::bot::Bot;
 use crate::client::{
-    default_user_agent, match_over_log, seat_replaced_log, MessageReader, MessageWriter, Player,
+    default_user_agent, match_over_log, seat_replaced_log, MessageReader, MessageWriter,
     SessionContext,
 };
 use crate::close_codes::protocol_close_log;
@@ -54,6 +53,7 @@ use crate::error::Error;
 use crate::lobby_challenges::{ChallengeDesk, INBOUND_CHALLENGES};
 use crate::lobby_liveness::{lobby_silence_log, LobbyLiveness, LobbySilenceTimeout};
 use crate::lobby_retry::{cause_of_error, Cause, LobbyClose, LobbyRetry};
+use crate::play::{AnyBot, Player};
 use crate::replaced::log_line;
 use crate::retry::RetryPolicy;
 use async_trait::async_trait;
@@ -345,7 +345,8 @@ pub async fn run_external_cli<B, F>(
     args: RunExternalArgs,
 ) -> Result<Vec<MatchResult>, Error>
 where
-    B: Bot,
+    // The compiler shows the next line when the type is no bot.
+    B: AnyBot, // a `Bot` (poker), or another game's wrapper: `BigBadBots(my_bot)`
     F: Fn() -> B + Send + Sync + 'static,
 {
     let config = load_chipzen_config(None)?;
@@ -492,7 +493,8 @@ pub async fn run_external_bot<B, F>(
     options: RunExternalOptions,
 ) -> Result<Vec<MatchResult>, Error>
 where
-    B: Bot,
+    // The compiler shows the next line when the type is no bot.
+    B: AnyBot, // a `Bot` (poker), or another game's wrapper: `BigBadBots(my_bot)`
     F: Fn() -> B + Send + Sync + 'static,
 {
     run_external_with_transport(factory, options, Arc::new(WsTransport)).await
@@ -509,7 +511,7 @@ pub async fn run_external_with_transport<B, F, T>(
     transport: Arc<T>,
 ) -> Result<Vec<MatchResult>, Error>
 where
-    B: Bot,
+    B: AnyBot,
     F: Fn() -> B + Send + Sync + 'static,
     T: LobbyTransport,
 {
@@ -584,7 +586,7 @@ where
         max_matches: options.max_matches,
         supported_games: options
             .supported_games
-            .or_else(|| B::_own_game().map(|game| vec![game.to_string()])),
+            .or_else(|| B::GAME.map(|game| vec![game.to_string()])),
         silence_timeout,
     });
 
@@ -776,7 +778,7 @@ async fn run_lobby_once<B, F, T>(
     after_failure: bool,
 ) -> Result<LobbyStatus, Error>
 where
-    B: Bot,
+    B: AnyBot,
     F: Fn() -> B + Send + Sync + 'static,
     T: LobbyTransport,
 {
@@ -1098,7 +1100,7 @@ async fn play_one_match<B, T>(
     session: &SessionParams,
 ) -> Result<Option<Value>, Error>
 where
-    B: Bot,
+    B: AnyBot,
     T: LobbyTransport,
 {
     let ctx = SessionContext {
@@ -1114,13 +1116,14 @@ where
         supported_games: session.supported_games.clone(),
     };
 
-    let mut player = Player::new(bot, session.safe_mode)?;
+    let mut player = bot.sit(session.safe_mode)?;
+    let own_clock = B::Player::OWN_CLOCK;
     let mut attempt: u32 = 0;
     // Connections in a row that brought no new request.
     let mut stalled: u32 = 0;
     loop {
         let (token, user_agent) = (&session.token, &session.user_agent);
-        let connect = if player.has_own_clock() {
+        let connect = if own_clock {
             transport.connect_gateway_keepalive(gateway_url, token, user_agent)
         } else {
             transport.connect_gateway(gateway_url, token, user_agent)
@@ -1170,12 +1173,12 @@ where
 
         attempt += 1;
         if attempt > session.policy.max_reconnect_attempts
-            || (player.has_own_clock() && stalled >= MAX_STALLED_CONNECTIONS)
+            || (own_clock && stalled >= MAX_STALLED_CONNECTIONS)
         {
             return Ok(None); // reconnect budget exhausted — abandon
         }
         let mut delay = session.policy.backoff_ms(attempt);
-        if player.has_own_clock() {
+        if own_clock {
             delay = delay.min(OWN_CLOCK_MAX_BACKOFF_MS);
         }
         tokio::time::sleep(Duration::from_millis(delay)).await;

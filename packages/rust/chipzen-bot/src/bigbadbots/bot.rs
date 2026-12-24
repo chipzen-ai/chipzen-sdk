@@ -1,12 +1,14 @@
 //! The bot trait, and the protocol's default answers.
 
+use super::session::Seat;
 use super::state::{
     AuctionState, BigBadBotsTurnState, BodyShopState, FightAction, FightState, FittingState,
     STATE_SHAPE,
 };
-use crate::bot::Bot;
+use crate::error::Error;
 use crate::lobby_challenges::InboundChallenge;
-use crate::models::{Action, GameState};
+use crate::models::Action;
+use crate::play::Playable;
 use serde_json::Value;
 
 /// The fight actions the server repeats on a missed tick (section 3.5). Any
@@ -23,10 +25,12 @@ pub const REPEATED_ON_MISS: [FightAction; 3] = [
 /// Every step is simultaneous: both seats are asked at the same moment, and
 /// nothing about the opponent's answer reaches you before you answer.
 ///
-/// Every type with this trait is also a [`Bot`], so [`run_bot`](crate::run_bot)
-/// and [`run_external_bot`](crate::run_external_bot) take it as it is. It
-/// declares `supported_games: ["bigbadbots"]` unless you pass your own list,
-/// and it plays Big Bad Bots tables only.
+/// Start it in its wrapper, [`BigBadBots`]`(my_bot)`, with
+/// [`run_bot`](crate::run_bot) or [`run_external_bot`](crate::run_external_bot).
+/// That declares `supported_games: ["bigbadbots"]` unless you pass your own
+/// list, and plays Big Bad Bots tables only. The trait is separate from
+/// [`Bot`](crate::Bot), the one for poker: a type may have both, and the wrapper says which
+/// one plays.
 ///
 /// **Timing.** The bot runs on a thread of its own. The SDK waits for an
 /// answer until just short of the request's `timeout_ms`; past that it sends
@@ -88,30 +92,30 @@ pub trait BigBadBotsBot: Send + 'static {
     /// The SDK reads the rule set for `state.rules` by itself.
     fn on_match_start(&mut self, _msg: &Value) {}
 
-    /// See [`Bot::on_round_start`].
+    /// See [`Bot::on_round_start`](crate::Bot::on_round_start).
     fn on_round_start(&mut self, _msg: &Value) {}
 
-    /// See [`Bot::on_phase_change`].
+    /// See [`Bot::on_phase_change`](crate::Bot::on_phase_change).
     fn on_phase_change(&mut self, _msg: &Value) {}
 
-    /// See [`Bot::on_turn_result`].
+    /// See [`Bot::on_turn_result`](crate::Bot::on_turn_result).
     fn on_turn_result(&mut self, _msg: &Value) {}
 
-    /// See [`Bot::on_round_result`].
+    /// See [`Bot::on_round_result`](crate::Bot::on_round_result).
     fn on_round_result(&mut self, _msg: &Value) {}
 
-    /// See [`Bot::on_match_end`]. When the server ended the match without
+    /// See [`Bot::on_match_end`](crate::Bot::on_match_end). When the server ended the match without
     /// giving a lost seat back, the value carries `"connection_lost": true`
     /// and no result.
     fn on_match_end(&mut self, _results: &Value) {}
 
-    /// See [`Bot::on_reconnected`].
+    /// See [`Bot::on_reconnected`](crate::Bot::on_reconnected).
     fn on_reconnected(&mut self, _msg: &Value) {}
 
-    /// See [`Bot::on_decision_latency`].
+    /// See [`Bot::on_decision_latency`](crate::Bot::on_decision_latency).
     fn on_decision_latency(&mut self, _latency_ms: f64) {}
 
-    /// See [`Bot::answers_challenges`].
+    /// See [`Bot::answers_challenges`](crate::Bot::answers_challenges).
     fn answers_challenges() -> bool
     where
         Self: Sized,
@@ -119,76 +123,67 @@ pub trait BigBadBotsBot: Send + 'static {
         false
     }
 
-    /// See [`Bot::on_challenge`].
+    /// See [`Bot::on_challenge`](crate::Bot::on_challenge).
     fn on_challenge(&mut self, _challenge: &InboundChallenge) -> Option<bool> {
         None
     }
 
-    /// See [`Bot::on_challenge_update`].
+    /// See [`Bot::on_challenge_update`](crate::Bot::on_challenge_update).
     fn on_challenge_update(&mut self, _msg: &Value) {}
 }
 
-impl<T: BigBadBotsBot> Bot for T {
-    /// Never called by a session: this bot is not seated at a poker table.
-    fn decide(&mut self, _state: &GameState) -> Action {
-        panic!("a BigBadBotsBot got a poker turn; it only plays bigbadbots")
-    }
+/// Starts a [`BigBadBotsBot`]: hand `BigBadBots(my_bot)` to
+/// [`run_bot`](crate::run_bot), or a factory of it, `|| BigBadBots(MyBot)`, to
+/// [`run_external_bot`](crate::run_external_bot).
+///
+/// ```no_run
+/// # use chipzen_bot::bigbadbots::{FightAction, FightState};
+/// use chipzen_bot::{run_bot, Action, BigBadBots, BigBadBotsBot, RunBotOptions};
+///
+/// struct MyFighter;
+///
+/// impl BigBadBotsBot for MyFighter {
+///     fn act(&mut self, _state: &FightState) -> Action {
+///         Action::act(FightAction::MoveIn)
+///     }
+/// }
+///
+/// # async fn play(url: &str) -> Result<(), chipzen_bot::Error> {
+/// run_bot(url, BigBadBots(MyFighter), RunBotOptions::default()).await?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BigBadBots<B: BigBadBotsBot>(pub B);
 
-    fn _decide_bigbadbots(&mut self, state: &BigBadBotsTurnState) -> Action {
-        match state {
-            BigBadBotsTurnState::BodyShop(state) => self.choose_body(state),
-            BigBadBotsTurnState::Auction(state) => self.bid(state),
-            BigBadBotsTurnState::Fitting(state) => self.fit(state),
-            BigBadBotsTurnState::Fight(state) => self.act(state),
-        }
-    }
+impl<B: BigBadBotsBot> Playable for BigBadBots<B> {
+    const GAME: Option<&'static str> = Some(STATE_SHAPE);
+    type Player = Seat;
 
-    fn _own_game() -> Option<&'static str> {
-        Some(STATE_SHAPE)
-    }
-
-    fn on_match_start(&mut self, msg: &Value) {
-        BigBadBotsBot::on_match_start(self, msg);
-    }
-
-    fn on_round_start(&mut self, msg: &Value) {
-        BigBadBotsBot::on_round_start(self, msg);
-    }
-
-    fn on_phase_change(&mut self, msg: &Value) {
-        BigBadBotsBot::on_phase_change(self, msg);
-    }
-
-    fn on_turn_result(&mut self, msg: &Value) {
-        BigBadBotsBot::on_turn_result(self, msg);
-    }
-
-    fn on_round_result(&mut self, msg: &Value) {
-        BigBadBotsBot::on_round_result(self, msg);
-    }
-
-    fn on_match_end(&mut self, results: &Value) {
-        BigBadBotsBot::on_match_end(self, results);
-    }
-
-    fn on_reconnected(&mut self, msg: &Value) {
-        BigBadBotsBot::on_reconnected(self, msg);
-    }
-
-    fn on_decision_latency(&mut self, latency_ms: f64) {
-        BigBadBotsBot::on_decision_latency(self, latency_ms);
+    fn sit(self, safe_mode: bool) -> Result<Seat, Error> {
+        Seat::new(self.0, safe_mode)
     }
 
     fn answers_challenges() -> bool {
-        <T as BigBadBotsBot>::answers_challenges()
+        B::answers_challenges()
     }
 
     fn on_challenge(&mut self, challenge: &InboundChallenge) -> Option<bool> {
-        BigBadBotsBot::on_challenge(self, challenge)
+        self.0.on_challenge(challenge)
     }
 
     fn on_challenge_update(&mut self, msg: &Value) {
-        BigBadBotsBot::on_challenge_update(self, msg);
+        self.0.on_challenge_update(msg);
+    }
+}
+
+/// Call the method for this phase.
+pub(super) fn ask<B: BigBadBotsBot>(bot: &mut B, state: &BigBadBotsTurnState) -> Action {
+    match state {
+        BigBadBotsTurnState::BodyShop(state) => bot.choose_body(state),
+        BigBadBotsTurnState::Auction(state) => bot.bid(state),
+        BigBadBotsTurnState::Fitting(state) => bot.fit(state),
+        BigBadBotsTurnState::Fight(state) => bot.act(state),
     }
 }
 
