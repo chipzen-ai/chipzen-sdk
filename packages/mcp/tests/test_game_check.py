@@ -709,6 +709,28 @@ def test_a_check_that_lost_its_connection_clears_the_earlier_verdict(
     assert http.sent.count("verify") == 3
 
 
+LOST = HttpResult(504, {"error_code": "EXTAPI_VERIFY_CONNECTION_LOST", "message": "Lost."})
+
+
+def test_the_platforms_own_code_for_a_lost_connection(session: ExternalSession) -> None:
+    http = _Http(join=[UNVERIFIED], verify=[LOST])
+    first = join(session, http)
+    assert (first["error"], first["detail"]) == ("check_connection_lost", "Lost.")
+    assert "Try once more" in first["note"]
+    # One more try, and no third one: each costs one of the platform's few checks an hour.
+    for _ in range(2):
+        again = join(session, http)
+        assert again["error"] == "check_connection_lost" and "second time" in again["note"]
+    assert http.sent.count("verify") == 2
+
+
+def test_a_passed_check_ends_a_row_of_lost_connections(session: ExternalSession) -> None:
+    http = _Http(verify=[LOST, VERIFIED, LOST])
+    assert check(session, http)["error"] == "check_connection_lost"
+    assert check(session, http)["status"] == "passed"
+    assert "Try once more" in check(session, http)["note"]
+
+
 def test_the_outcome_of_one_game_is_not_told_for_another(session: ExternalSession) -> None:
     http = _Slow(verify=[FAILED, VERIFIED])
     session.game_check.run(CONFIG, "chess", http, wait_s=0)

@@ -4,10 +4,12 @@ The platform drops a queue entry after about a minute (``queue_ttl_seconds``), a
 joining again renews it. :class:`RatedWaits` does that for the agent, in one thread per
 game, until the longest wait the agent asked for is over.
 
-The platform puts a renewed entry behind the bots that joined in the meantime. So an
-entry is renewed only shortly before it ends, and only after a look at the queue: a bot
-that was just paired is not in the queue any more, and joining then could bring it a
-second match.
+At a game with its own clock a renewed entry keeps its place, also while the game is
+full. It is renewed halfway, so that a failed request can be repeated once before the place
+is lost. At poker the platform puts a renewed entry behind the bots that joined in the
+meantime, so it is renewed only shortly before it ends. Either way only after a look at
+the queue: a bot that was just paired is not in the queue any more, and joining then could
+bring it a second match.
 
 All calls about one game's queue are made one after the other, under that game's lock.
 The session's own thread only sets a flag, so it never waits for a request. The end of
@@ -42,7 +44,7 @@ MAX_WAIT_MINUTES = 60
 
 #: Used when the platform does not say how long an entry lasts.
 DEFAULT_ENTRY_S = 60.0
-#: How long before its end an entry is renewed. It covers a slow request.
+#: How long before its end an entry at poker is renewed. It covers a slow request.
 RENEW_MARGIN_S = 10.0
 #: How often to look at a bot that has left the queue without a match yet, and how long
 #: to wait for that match before joining again.
@@ -56,6 +58,10 @@ MAX_FAILURES = 3
 REQUEST_TIMEOUT_S = 10.0
 #: The limit of a leave when the session ends.
 LAST_LEAVE_TIMEOUT_S = 3.0
+
+#: The platform keeps one refusal per game and tells one with each ``status``. How many
+#: about other games are read at once to get to this one's state.
+MAX_OTHER_REFUSALS = 5
 
 _PASSING = ("network", "bot_offline", "platform_unavailable")
 
@@ -231,6 +237,7 @@ class RatedWaits:
             )
             state = result["status"]
             self.seen(result)
+            self._note_lapse(wait, state)
             if state == "refused":
                 with self._lock:
                     if wait.over.is_set():  # it was about this queue
@@ -393,17 +400,23 @@ class RatedWaits:
 
     def _look(self, wait: _Wait) -> float:
         """Renew the entry if it is due; seconds until the next look."""
-        result = request_rated_queue_status(
-            self._config, game_type=wait.sent_game, request=wait.request
-        )
-        state = result["status"]
-        now = self._clock()
-        if state == "error":
-            return self._failed(wait, result)
-        self.seen(result)
-        if wait.over.is_set():
-            return 0.0
-        about = self._is_about(wait, result)
+        for _ in range(1 + MAX_OTHER_REFUSALS):
+            result = request_rated_queue_status(
+                self._config, game_type=wait.sent_game, request=wait.request
+            )
+            state = result["status"]
+            now = self._clock()
+            if state == "error":
+                return self._failed(wait, result)
+            self.seen(result)
+            if wait.over.is_set():
+                return 0.0
+            about = self._is_about(wait, result)
+            if state != "refused":
+                break
+            with self._lock:  # told only once, so it is kept for a question about that game
+                self._ended.setdefault(str(result.get("game_type", POKER)), result)
+        self._note_lapse(wait, state)
         if state == "idle" and wait.entered:
             wait.paired_since = now if wait.paired_since is None else wait.paired_since
             if now - wait.paired_since < PAIRED_MAX_S:
@@ -412,7 +425,8 @@ class RatedWaits:
             wait.paired_since = None
             left = self._until_renewal(wait) if wait.entered else 0.0
             waiting = result.get("waiting_seconds")
-            if state == "queued" and about and isinstance(waiting, int):
+            # Elsewhere it counts from the first join, not from the last.
+            if wait.game == POKER and state == "queued" and about and isinstance(waiting, int):
                 left = self._entry_lasts(wait) - waiting
             if left > 0:
                 return max(1.0, left)
@@ -428,9 +442,12 @@ class RatedWaits:
             self._config, game_type=wait.sent_game, request=wait.request
         )
         wait.joining = False
-        wait.entered = result["status"] != "error"
-        if not wait.entered:
+        if result["status"] == "error":
+            passing = self._is_passing(str(result["error"]))
+            alive = self._clock() < wait.joined + wait.entry_s
+            wait.entered = wait.entered and passing and alive
             return self._failed(wait, result)
+        wait.entered = True
         wait.failures = 0
         if result["status"] == "matched":
             wait.paired_since = self._clock()
@@ -446,7 +463,7 @@ class RatedWaits:
         pause = 0.0
         if error == "game_at_capacity":
             pause = max(RETRY_S, asked or DEFAULT_ENTRY_S)
-        elif error in _PASSING or error.startswith("http_5"):
+        elif self._is_passing(error):
             wait.failures += 1
             if wait.failures < MAX_FAILURES:
                 pause = max(RETRY_S * wait.failures, asked)
@@ -525,13 +542,25 @@ class RatedWaits:
         if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds > 0:
             wait.entry_s = float(seconds)
 
+    def _note_lapse(self, wait: _Wait, state: str) -> None:
+        """A bot in no queue was not paired if its entry had time to end unrenewed."""
+        ended = self._clock() >= wait.joined + wait.entry_s
+        if state == "idle" and wait.failures and wait.paired_since is None and ended:
+            wait.entered = False
+
     def _until_renewal(self, wait: _Wait) -> float:
         return max(0.0, wait.joined + self._entry_lasts(wait) - self._clock())
 
     @staticmethod
     def _entry_lasts(wait: _Wait) -> float:
-        """How old an entry may get. One shorter than the margin is renewed halfway."""
+        """How old an entry may get. One at poker shorter than the margin: half its time."""
+        if wait.game != POKER:
+            return wait.entry_s / 2
         return max(wait.entry_s - RENEW_MARGIN_S, wait.entry_s / 2)
+
+    @staticmethod
+    def _is_passing(error: str) -> bool:
+        return error in _PASSING or error.startswith("http_5")
 
     @staticmethod
     def _is_about(wait: _Wait, status: dict[str, Any]) -> bool:

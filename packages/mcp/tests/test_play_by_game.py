@@ -206,7 +206,7 @@ def test_status_of_another_queue_is_not_passed_off_as_the_one_asked_about() -> N
     ],
 )
 def test_a_refused_pairing_has_a_next_step(code: str, error: str, step: str) -> None:
-    body = {"status": "refused", "game_type": "poker", "error_code": code, "message": HOSTILE}
+    body = {"status": "refused", "game_type": "chess", "error_code": code, "message": HOSTILE}
     reset = {"reset_at": "2030-01-01T00:00:00Z"} if "LIMIT" in code else {}
     platform = _Platform(body={**body, **reset})
     reply = rated_queue_status_impl(CONFIG, game_type="chess", request=platform)
@@ -263,8 +263,8 @@ def test_a_refusal_is_not_lost_when_no_game_was_named(
     body = {"status": "refused", "game_type": "poker", "error_code": code, "message": "No."}
     reply = rated_queue_status_impl(config, game_type=asked, request=_Platform(body=body))
     assert (reply["status"], reply["error"], reply["detail"]) == ("refused", error, "No.")
-    assert "game_type" not in reply  # the platform did not say which
-    assert "poker" not in reply["note"] and "None" not in reply["note"]
+    assert reply["game_type"] == "poker"
+    assert "This is the" not in reply["note"] and "None" not in reply["note"]
 
 
 def test_a_queued_bot_is_not_told_who_the_opponent_will_be() -> None:

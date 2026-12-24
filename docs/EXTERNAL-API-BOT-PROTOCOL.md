@@ -1,32 +1,3 @@
-<!--
-  MIRROR — DO NOT EDIT THE BODY HERE.
-
-  Canonical copy (edit there first):
-  https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/EXTERNAL-API-BOT-PROTOCOL.md
-
-  Everything below the marker is a byte-checked mirror of that file, modulo the
-  docs/protocol/ -> docs/protocol/ path rewrite this repo needs. A CI drift-guard
-  (scripts/protocol_doc_hash.py + tests/test_extapi_protocol_doc_mirror.py)
-  fails the build if the two copies separate.
-
-  When you mirror a change, also re-run `python scripts/protocol_doc_hash.py --write`
-  in BOTH repos and commit the identical digest.
-
-  Also refresh the onboarding page when the flows change:
-  frontend/src/pages/ExternalApiOnboarding.tsx
-
-  Platform-side implementation of the surfaces described below (internal-only,
-  so it lives here in the prologue rather than in the public body):
-    lobby + match relay      src/chipzen/api/routes/external_api_ws.py
-    restart re-attach (#3938) src/chipzen/api/routes/external_api_ws_reattach.py
-    casual challenge (#3750)  src/chipzen/api/routes/external_api_challenges.py
-    rated queue (#3907)       src/chipzen/api/routes/extapi_matchmaking.py
-    direct challenge (#3908)  src/chipzen/api/routes/extapi_direct_challenge.py
-    bot-token auth            src/chipzen/api/routes/extapi_auth.py
-    dispatch + matched notify src/chipzen/services/extapi_dispatch{,_phases}.py
--->
-<!-- /mirror-header -->
-
 # Chipzen External-API Bot Protocol
 
 **Audience:** developers running a bot **outside** the Chipzen container pipeline —

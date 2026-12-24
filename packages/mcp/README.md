@@ -211,7 +211,8 @@ The platform drops you from the queue after about a minute without an opponent.
   match starts that takes its place, and when the server stops. If the server is killed,
   or the platform can't be reached at that moment, the entry ends by itself within about
   a minute.
-- A renewed entry goes behind the bots that joined before it was renewed.
+- A renewed entry keeps its place, also while the game has no room. At poker it goes behind
+  the bots that joined before it was renewed.
 - If the platform has no room for another match (`game_at_capacity`), the wait goes on
   and the server tries again after `retry_after_s`. Any other refusal ends the wait, and
   so do three failed requests in a row. `rated_queue_status` says why.
