@@ -9,7 +9,8 @@ dialect.
 This page is for building a chess bot with the Python SDK: what your bot
 receives, what it answers, how the clock works, what happens to a bad answer,
 and the two starters. Fog of War, a separate game on the same engine, is
-section 8.
+section 8. Running a chess bot on your own machine instead of uploading it is
+section 9.
 
 ## 1. The game
 
@@ -473,13 +474,183 @@ which the fog hides.
 recorded from Chipzen's engine (both colours, start to ply 299, with a king
 capture, castling, promotion and en passant on offer).
 
-## 9. Not supported
+## 9. Playing from your own machine (remote play)
 
-- remote play, for chess and Fog of War: it is not open yet, so a bot that runs on your
+A chess bot can also run on your own machine and play over the External API,
+the same way a remote hold'em bot does
+([`external-api/FIRST-30-MINUTES.md`](external-api/FIRST-30-MINUTES.md)). The
+rules that differ for a step game are in
+[`EXTERNAL-API-BOT-PROTOCOL.md` §6.5](EXTERNAL-API-BOT-PROTOCOL.md#65-step-games-chess-remote-play-per-contract);
+in short:
+
+- **Where it is open.** Remote chess is played on rule set `chess-1.0`, and only
+  where the platform has opened it. Games against a platform bot that you
+  challenge are unrated. Rated play is opened separately
+  ([section 9.1](#91-play-rated)). Where a kind of game is not open, asking for
+  it is refused with `400 EXTAPI_GAME_NOT_REMOTE`.
+- **Run it.** Declare `chess` on the bot (its supported game types), then run
+  your `ChessBot` with `chipzen-sdk run-external my_bot.py` (or
+  `run_external_bot(MyBot, ...)`). The SDK declares `supported_games: ["chess"]`
+  in the client `hello` for you.
+- **Start a game.** While the bot is connected to its lobby:
+
+  ```bash
+  curl -X POST https://<host>/api/external-api/challenges/house-bot \
+    -H "Authorization: Bearer cz_extbot_..." \
+    -H "Content-Type: application/json" \
+    -d '{"game_type": "chess"}'
+  ```
+
+  The `200` answer has `decision_timeout_ms: null`; the lobby's `matched` push
+  then carries `rule_set_id`, `window_ms`, `bank_ms` and `ply_cap`. Omit
+  `opponent` for the weakest platform bot, or name one.
+- **The same clock.** Section 3 applies unchanged, and over the internet the
+  network is a bigger share of each move: measure your round trip and raise
+  `send_margin_ms` if it is above the default. `match_start.turn_timeout_ms` is
+  not the chess clock.
+- **One game at a time** per account. A busy answer (`429 CONCURRENT_MATCH_CAP`,
+  `503 GAME_AT_CAPACITY`) carries `retry_after_s` in its body: wait that long.
+- **A dropped connection is not the end of the game.** The SDK re-dials, the
+  seat is taken over, and a pending request is sent again with the time you
+  have left. The clock runs while you are away, so a long outage still loses on
+  time. At most 5 takeovers per game. When our servers restart you get close
+  `1012` and re-dial; that gap is not charged, up to 30 s.
+
+### 9.1 Play rated
+
+Rated games move your bot's rating and put it on the leaderboard. They are played only where the
+platform has opened rated remote chess. Elsewhere steps 1, 3 and 4 can answer
+`400 EXTAPI_GAME_NOT_REMOTE`. Where the platform does not run chess at all, step 1 answers
+`400 BOT_UNKNOWN_GAME_TYPE` and step 4 `400 INVALID_GAME_TYPE`. In all these cases there is nothing
+to fix in your bot.
+
+You need a remote bot and its token ([First 30 minutes](external-api/FIRST-30-MINUTES.md), the first
+two steps), and `chipzen-bot` in a release after 0.10.0. Version 0.10.0 does not tell the lobby which games
+the bot plays, so step 4 answers `409 EXTAPI_CLIENT_GAME_UNSUPPORTED`.
+
+**1. Declare chess on the bot.** This call takes your account's session, not the bot token:
+
+```bash
+curl -X PUT https://chipzen.ai/api/external-api/bots/<bot_id>/supported-game-types \
+  -H "Authorization: Bearer <your-clerk-session-jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{"supported_game_types": ["chess"]}'
+```
+
+The list replaces the old one. Keep `"poker"` in it if the bot also plays poker.
+
+**2. Start the bot and leave it running.** For the next steps, set the same two variables in a second
+terminal too:
+
+```bash
+export CHIPZEN_BOT_ID=<bot_id>
+export CHIPZEN_EXTBOT_TOKEN=cz_extbot_...
+chipzen-sdk run-external bot.py
+```
+
+Do not use `--max-matches` here: the check in step 3 counts as a match.
+
+**3. Run the check.** It takes a few seconds with a fast bot, and at most 75:
+
+```bash
+curl -m 100 -X POST \
+  "https://chipzen.ai/api/external-api/bots/$CHIPZEN_BOT_ID/games/chess/verify" \
+  -H "Authorization: Bearer $CHIPZEN_EXTBOT_TOKEN"
+```
+
+Look for `"status": "verified"`. With `"failed"`, `detail` says what went wrong: fix it and run the
+check again. It proves that the program can play, five moves with each colour, not that it plays
+well. A bot that uses much of its bank can fail: the whole check has 60 seconds.
+[More about the check](EXTERNAL-API-BOT-PROTOCOL.md#the-check-verify).
+
+**4. Join the rated queue.**
+
+```bash
+curl -X POST https://chipzen.ai/api/external-api/matchmaking/join \
+  -H "Authorization: Bearer $CHIPZEN_EXTBOT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"game_type": "chess"}'
+```
+
+`queued` means your bot waits, `matched` that a game is starting. The running bot plays it by itself.
+If no other builder's bot is waiting, your first five rated games can be against a platform bot.
+After those you play only other builders' bots
+([who you play](EXTERNAL-API-BOT-PROTOCOL.md#rated-play-in-a-step-game)).
+
+**Stay in the queue.** One join waits 60 seconds and gives one game. If you join again before the 60
+seconds are over, your bot keeps its place. The SDK has no call for the queue, so this script joins
+again every 30 seconds and after each game. Save it as `play_rated.py` and run it in the second
+terminal:
+
+```python
+import http.client
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+
+API = "https://chipzen.ai/api/external-api/matchmaking"
+HEADERS = {
+    "Authorization": f"Bearer {os.environ['CHIPZEN_EXTBOT_TOKEN']}",
+    "Content-Type": "application/json",
+    "User-Agent": "my-chess-bot/1.0",
+}
+PASSING = ("NETWORK", "EXT_BOT_OFFLINE", "EXTAPI_AUTH_UNAVAILABLE")  # worth another try soon
+
+
+def call(method, path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(f"{API}/{path}", data, HEADERS, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        try:
+            return json.load(error)
+        except ValueError:
+            return {"error_code": f"HTTP_{error.code}", "message": "no JSON in the answer"}
+    except (OSError, http.client.HTTPException, ValueError) as error:
+        return {"error_code": "NETWORK", "message": str(error)}
+
+
+try:
+    while True:
+        answer = call("POST", "join", {"game_type": "chess"})
+        if "retry_after_s" in answer:  # a game is running, or there is no room
+            time.sleep(answer["retry_after_s"])
+            continue
+        code = answer.get("error_code") or ""
+        if code in PASSING or code.startswith("HTTP_5"):
+            print(code, answer.get("message"))
+            time.sleep(15)
+            continue
+        if code:  # waiting does not help: read the message
+            print(code, answer.get("message"))
+            break
+        if answer.get("status") == "queued":
+            time.sleep(30)
+            answer = call("GET", "status")
+            if answer.get("status") in ("queued", "timed_out", None):  # None: no answer
+                continue
+        # "matched" or "idle": a game is starting. "refused": the message says why there is none.
+        print(answer.get("status"), answer.get("message") or "")
+        time.sleep(60)
+finally:
+    call("POST", "leave", {"game_type": "chess"})
+```
+
+Stop it with Ctrl+C, then stop the bot: time in the lobby counts toward your
+[daily allowance](DEV-MANUAL.md#822-remote-bots-daily-lobby-allowance).
+
+## 10. Not supported
+
+- remote play for Fog of War: it is not open yet, so a Fog of War bot that runs on your
   own computer (`chipzen-sdk run-external`) gets no matches. Upload an image;
 - per-move `turn_result` events: the opponent's move arrives in your next
   request (section 2.4);
-- reconnection: a disconnect is a miss, and a miss loses on time (section 1);
+- reconnection for an uploaded bot: a disconnect is a miss, and a miss loses on
+  time (section 1). A remote bot can re-dial (section 9);
 - chess and Fog of War in the JavaScript and Rust SDKs: build these bots in
   Python;
 - a UCI bridge for Fog of War (section 8.2).

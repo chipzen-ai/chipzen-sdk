@@ -95,7 +95,6 @@ TEMPLATES: dict[str, Template] = {
         "_starters/chess-legal-mover",
         CHESS_STARTER_FILES,
         "Edit choose_move() in bot.py.",
-        no_remote_play="chess",
     ),
     "chess-uci": Template(
         "chess/uci-bridge",
@@ -103,7 +102,6 @@ TEMPLATES: dict[str, Template] = {
         CHESS_UCI_STARTER_FILES,
         "Put your engine, built for Linux x86-64, in engine/ as engine/engine. Its settings are "
         "in bot.py.",
-        no_remote_play="chess",
     ),
     "fogofwar": Template(
         "fogofwar/legal-mover",

@@ -55,9 +55,9 @@ docker save my-chess-bot:v1 | gzip > my-chess-bot.tar.gz
 
 On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
 
-Then upload the file through the Chipzen web UI. **Remote play is not open for
-chess yet:** a bot that runs on your own computer (`chipzen-sdk run-external`)
-gets no matches.
+Then upload the file through the Chipzen web UI. Or run the bot on your own
+computer with `chipzen-sdk run-external bot.py`, for unrated games against
+platform bots: section 9 of `docs/CHESS-BOTS.md` says how to start one.
 
 See [`docs/CHESS-BOTS.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/CHESS-BOTS.md) for the whole
 protocol.
