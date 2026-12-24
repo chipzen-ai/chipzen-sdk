@@ -26,6 +26,7 @@ from fake_remote_platform import (
     TOKEN,
     FakeRemotePlatform,
     FogMatch,
+    _Seat,
 )
 
 from chipzen import FogOfWarBot, RetryPolicy
@@ -137,21 +138,32 @@ def _frame_leaks(frame: dict[str, Any], seat: int, where: str) -> list[str]:
         # The commitment is public. The seed is not, and neither is anything else new.
         config = {**FOG_GAME_CONFIG, "seed_commitment": "0" * 64}
         leaks += _differ(frame["game_config"], config, f"{where} game_config")
-        for s in frame["seats"]:
-            fields = ("seat", "participant_id", "display_name", "is_self")
-            leaks += _names(s, fields, f"{where} seats")
+        seats = [
+            {
+                "seat": s,
+                "participant_id": f"p-{s}",
+                "display_name": f"seat {s}",
+                "is_self": s == seat,
+            }
+            for s in (0, 1)
+        ]
+        leaks += _differ({"seats": frame["seats"]}, {"seats": seats}, where)
     elif kind == "turn_request":
         assert frame["state"]["ply"] % 2 == frame["seat"] == seat
+        leaks += _differ({"valid_actions": frame["valid_actions"]}, {"valid_actions": ["move"]}, at)
         leaks += _state_leaks(frame["state"], where)
     elif kind == "match_end":
-        for result in frame["results"]:
-            fields = ("seat", "participant_id", "rank", "score", "bot_errors")
-            leaks += _names(result, fields, f"{where} results")
+        won, lost = (
+            {"seat": s, "participant_id": f"p-{s}", "rank": s + 1, "score": 1 - s, "bot_errors": []}
+            for s in (0, 1)
+        )
+        end = {"reason": "complete", "results": [won, lost]}
+        leaks += _differ({key: frame[key] for key in end}, end, where)
     return leaks
 
 
 def _wire_leaks(match: FogMatch) -> list[str]:
-    """What the client was sent, on any connection, that it may not see."""
+    """What the client was sent on the match socket, on any connection, that it may not see."""
     return [
         leak
         for number, frames in enumerate(match.told, 1)
@@ -293,6 +305,19 @@ async def test_a_whole_fog_game_with_cuts_in_mid_turn(seat):
 
     assert _wire_leaks(match) == []
     assert _bot_leaks(bot) == []
+    # The lobby's push names the match and its rules, and nothing of the game.
+    rules = {key: FOG_GAME_CONFIG["rule_set"][key] for key in ("window_ms", "bank_ms", "ply_cap")}
+    assert match.matched() == {
+        "type": "matched",
+        "match_id": "m1",
+        "participant_id": "p-m1",
+        "gateway_ws_url": "/ws/external/match/m1/p-m1",
+        "rated": False,
+        "game_type": "fogofwar",
+        "game": FOG_DESCRIPTOR,
+        "rule_set_id": "fogofwar-1.0",
+        **rules,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -311,18 +336,19 @@ def _show_piece(request: dict[str, Any], ply: int) -> None:
 
 
 #: Leaks into a request: the key the checks name, and how it is planted.
-#: The first four are keys the SDK does not know, so it drops them.
+#: The first five are keys the SDK does not know, so it drops them.
 LEAKS: list[tuple[str, Callable[[dict[str, Any], int], None]]] = [
     ("fen", lambda r, ply: r["state"].update(fen=FOG_PLIES[ply]["fen"])),
     ("moves", lambda r, ply: r["state"].update(moves=FOG_MOVES[:ply])),
     ("seed", lambda r, ply: r["state"].update(seed=7)),
     ("seed", lambda r, ply: r.update(seed=7)),
+    ("valid_actions", lambda r, ply: r["valid_actions"].append(FOG_PLIES[ply]["fen"])),
     ("my_moves", lambda r, ply: r["state"].update(my_moves=FOG_MOVES[:ply])),
     ("pieces", _show_piece),
     ("visible", lambda r, ply: r["state"]["visible"].append(_hidden_piece(ply)[0])),
     ("castling", lambda r, ply: r["state"].update(castling="KQkq")),
 ]
-DROPPED = 4
+DROPPED = 5
 
 
 class _LeakyMatch(FogMatch):
@@ -350,6 +376,22 @@ async def test_a_leak_is_seen(monkeypatch, seat):
     start = "game_config: seed"
     assert _wire_leaks(match) == [f"connection 1 {leak}" for leak in (start, *leaks)]
     assert _bot_leaks(bot) == [f"bot {leak}" for leak in (start, *leaks[DROPPED:])]
+
+
+@COLOURS
+async def test_a_leak_at_the_end_is_seen(monkeypatch, seat):
+    send = _Seat.send
+
+    async def leaky(self, frame):
+        if frame["type"] == "match_end":
+            frame["results"][0]["bot_errors"].append({"message": FOG_PLIES[-1]["fen"]})
+        await send(self, frame)
+
+    monkeypatch.setattr(_Seat, "send", leaky)
+    match = FogMatch("m1", seat)
+    bot, _ = await _play(match)
+    assert _wire_leaks(match) == ["connection 1: results"]
+    assert _bot_leaks(bot) == ["bot: results"]
 
 
 @COLOURS
