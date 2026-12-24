@@ -19,7 +19,7 @@ beta. A match is one bot against one bot, in two stages:
 
 This page uses one of the three **starters** in
 [`packages/python/starters/bigbadbots/`](../packages/python/starters/bigbadbots/)
-as the worked example. You copy it, make one change, check it with
+as the worked example. You create a copy of it, make one change, check it with
 `chipzen validate`, build and upload the image, then challenge the platform bots
 and watch the replays.
 
@@ -71,16 +71,28 @@ chipzen --help    # sanity check: lists init, validate, run-external
 The CLI is installed under two names, `chipzen` and `chipzen-sdk`. They are
 the same program.
 
-## 3. Copy a starter
+## 3. Create your bot
+
+```bash
+chipzen-sdk init my-bot --template bigbadbots
+cd my-bot
+ls -A    # .dockerignore  .gitignore  Dockerfile  README.md  bot.py  log_cap.py  requirements.txt
+```
+
+This writes the Rusher starter into `my-bot/`. The template is in `chipzen-bot`
+from the release after 0.10.0. If `init` answers `invalid choice: 'bigbadbots'`,
+your release does not have it: copy the folder instead.
+
+**Or copy a starter folder.** This works with every release, and it is the way to
+start from Zoner or Turtle:
 
 ```bash
 git clone https://github.com/chipzen-ai/chipzen-sdk.git
-cp -r chipzen-sdk/packages/python/starters/bigbadbots/rusher my-bot
+cp -r chipzen-sdk/packages/python/starters/bigbadbots/rusher my-bot    # or zoner, or turtle
 cd my-bot
-ls -A    # .dockerignore  Dockerfile  README.md  bot.py  log_cap.py  requirements.txt
 ```
 
-Pick whichever style you want to build on. They are three of the platform bots
+There are three starters, one per style. They are three of the platform bots
 you will fight on the platform, rewritten as short, commented starters:
 
 | Starter | Style | Good first read for |
