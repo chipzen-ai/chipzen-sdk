@@ -12,7 +12,7 @@
  * `Bot` class (chipzen-ai/chipzen-sdk#380).
  *
  * It also checks what else a new builder meets in the installed package: the
- * version, the types, and a new project started with `node bot.js` and
+ * license, the version, the types, and a new project started with `node bot.js` and
  * given a second file.
  */
 
@@ -217,6 +217,11 @@ try {
     const missing = passed.filter((line) => !line.test(validate.output));
     report(`validate: ${name}`, missing.length ? `no line like ${missing[0]}` : "", validate.output);
   }
+
+  const license = path.join(project, "node_modules/@chipzen-ai/bot/LICENSE");
+  const original = fs.readFileSync(path.join(PACKAGE, "../../LICENSE"), "utf-8");
+  const same = fs.existsSync(license) && fs.readFileSync(license, "utf-8") === original;
+  report("LICENSE", same ? "" : "the package does not have the repo's LICENSE", "");
 
   const { version } = JSON.parse(fs.readFileSync(path.join(PACKAGE, "package.json"), "utf-8"));
   const asked = await command(project, ["--version"], project);
