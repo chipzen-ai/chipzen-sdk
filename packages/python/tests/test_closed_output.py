@@ -17,10 +17,11 @@ import pytest
 import websockets
 
 SRC = Path(__file__).resolve().parents[1] / "src"
+LOG_CAP = Path(__file__).resolve().parents[2] / "common" / "log_cap.py"
 TURNS = 20
 
 BOT = """
-import asyncio, logging, sys
+import asyncio, logging, os, sys
 from chipzen import Action, Bot, run_external_bot
 from chipzen.client import run_bot
 
@@ -31,6 +32,10 @@ class Loud(Bot):
         if how == "print":
             print("thinking", flush=True)
             print("thinking", file=sys.stderr)
+        elif how == "past the limit":
+            # Not through sys.stdout: a closed or full pipe has to show here.
+            for fd in (1, 2):
+                os.write(fd, b"thinking\\n" * 2000)
         else:
             logging.warning("thinking")
         return Action.call()
@@ -43,8 +48,11 @@ else:
 """
 
 
-async def _play(path: str, how: str) -> tuple[int | None, list[str]]:
-    """The bot's exit code and its answers in one poker match."""
+async def _play(path: str, how: str, log: Path | None = None) -> tuple[int | None, list[str]]:
+    """The bot's exit code and its answers in one poker match.
+
+    With ``log`` it runs behind the platform's log limit, and what comes out goes there.
+    """
     answers: list[str] = []
 
     async def server(ws, *_) -> None:
@@ -83,12 +91,18 @@ async def _play(path: str, how: str) -> tuple[int | None, list[str]]:
 
     async with websockets.serve(server, "127.0.0.1", 0) as running:
         port = running.sockets[0].getsockname()[1]
-        read, write = os.pipe()
-        os.close(read)
         env = {**os.environ, "PYTHONPATH": str(SRC)}
+        wrapper = []
+        if log is None:
+            read, write = os.pipe()
+            os.close(read)
+        else:
+            write = os.open(log, os.O_WRONLY | os.O_CREAT)
+            wrapper = [sys.executable, "-I", "-S", "-u", str(LOG_CAP), "--"]
+            env |= {"CHIPZEN_LOG_CAP_LINES": "100", "CHIPZEN_LOG_CAP_BYTES": "0"}
         url = f"ws://127.0.0.1:{port}{path}"
         bot = subprocess.Popen(
-            [sys.executable, "-c", BOT, url, how],
+            [*wrapper, sys.executable, "-c", BOT, url, how],
             stdin=subprocess.DEVNULL,
             stdout=write,
             stderr=write,
@@ -107,4 +121,15 @@ async def _play(path: str, how: str) -> tuple[int | None, list[str]]:
 async def test_a_bot_with_closed_output_plays_its_own_match(path, how):
     code, answers = await _play(path, how)
     assert answers == ["call"] * TURNS  # "check" would be the SDK's answer
+    assert code == 0
+
+
+async def test_a_bot_past_the_platforms_log_limit_plays_its_own_match(tmp_path):
+    """Each turn logs 36 kB, so a pipe that nobody empties would be full in two."""
+    log = tmp_path / "log"
+    code, answers = await _play("/ws/match/m1/bot", "past the limit", log)
+    lines = log.read_text().splitlines()
+    assert len(lines) == 101
+    assert lines[-1].startswith("[chipzen] log capped:")
+    assert answers == ["call"] * TURNS
     assert code == 0
