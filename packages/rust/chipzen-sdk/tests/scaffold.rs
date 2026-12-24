@@ -1,4 +1,6 @@
-use chipzen_sdk::{scaffold_bot, ScaffoldOptions, _DOCKERFILE_TEMPLATE_FOR_TEST};
+use chipzen_sdk::{
+    scaffold_bigbadbots_bot, scaffold_bot, ScaffoldOptions, _DOCKERFILE_TEMPLATE_FOR_TEST,
+};
 use std::fs;
 use std::path::PathBuf;
 use tempfile::tempdir;
@@ -210,4 +212,64 @@ fn cargo_test_works_in_a_new_project() {
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{out}\n{err}");
     assert!(out.contains("1 passed"), "{out}");
+
+    // The bot itself, with a line to log and nobody who reads it.
+    let built = std::process::Command::new(env!("CARGO"))
+        .arg("build")
+        .current_dir(&dir)
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .unwrap();
+    assert!(built.status.success());
+    let name = format!("bot{}", std::env::consts::EXE_SUFFIX);
+    let mut bot = std::process::Command::new(dir.join("target").join("debug").join(name))
+        .args(["run-external", "--unknown-flag"])
+        .current_dir(&dir)
+        .env_clear() // No token, so it ends by itself.
+        .env("HOME", &dir)
+        .stderr(closed_pipe())
+        .spawn()
+        .unwrap();
+    // The error for the missing token, not a panic (101).
+    assert_eq!(bot.wait().unwrap().code(), Some(1));
+}
+
+/// A pipe that nobody reads.
+fn closed_pipe() -> std::process::Stdio {
+    let mut reader = std::process::Command::new(env!("CARGO"))
+        .arg("--version")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pipe = reader.stdin.take().unwrap();
+    reader.wait().unwrap();
+    pipe.into()
+}
+
+/// `eprintln!` and `println!` panic when nobody reads the output any more. What
+/// a builder starts from must not have them, except in its tests.
+#[test]
+fn no_starter_prints_with_a_macro_that_can_panic() {
+    let parent = tempdir().unwrap();
+    let opts = ScaffoldOptions {
+        parent_dir: Some(parent.path().to_path_buf()),
+    };
+    let mut folders = vec![
+        scaffold_bot("poker_bot", &opts).unwrap(),
+        scaffold_bigbadbots_bot("fight_bot", &opts).unwrap(),
+    ];
+    let starters = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../starters");
+    folders.push(starters.join("rust"));
+    folders.push(starters.join("bigbadbots").join("rusher"));
+    for folder in folders {
+        for file in fs::read_dir(folder.join("src")).unwrap() {
+            let path = file.unwrap().path();
+            let source = fs::read_to_string(&path).unwrap();
+            let bot = source.split("#[cfg(test)]").next().unwrap();
+            for macro_name in ["print!", "println!", "dbg!"] {
+                assert!(!bot.contains(macro_name), "{macro_name} in {path:?}");
+            }
+        }
+    }
 }
