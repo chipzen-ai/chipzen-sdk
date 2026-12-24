@@ -11,6 +11,9 @@ except as the mode says:
 - ``slow``: answers only when told ``stop``;
 - ``late``: for the first ``go`` only, answers ``stop`` after 400 ms with
   ``bestmove h7h8``; every later ``go`` is answered at once;
+- ``clock``: reads only the clock, as some small engines do: after a ``go`` without
+  ``wtime`` it reads on until one comes, and answers nothing before that;
+- ``silent``: never answers a ``go``;
 - ``crash``: exits on ``go``;
 - ``mute``: never answers ``uci``.
 
@@ -29,6 +32,7 @@ def main() -> int:
     log = open(sys.argv[3], "a", encoding="utf-8") if len(sys.argv) > 3 else None
     pending = False
     goes = 0
+    wants_clock = False
 
     def say(text: str) -> None:
         sys.stdout.write(text + "\n")
@@ -39,6 +43,9 @@ def main() -> int:
         if log is not None:
             log.write(command + "\n")
             log.flush()
+        if wants_clock and "wtime" not in command.split() and command != "quit":
+            continue
+        wants_clock = False
         if command == "uci":
             if mode == "mute":
                 continue
@@ -51,6 +58,11 @@ def main() -> int:
             goes += 1
             if mode == "crash":
                 return 3
+            if mode == "silent":
+                continue
+            if mode == "clock" and "wtime" not in command.split():
+                wants_clock = True
+                continue
             if mode == "slow" or (mode == "late" and goes == 1):
                 pending = True
                 continue

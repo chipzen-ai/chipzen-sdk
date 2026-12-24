@@ -8,6 +8,7 @@ import copy
 import dataclasses
 import json
 import logging
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -36,6 +37,7 @@ from chipzen.chess_validate import (
 )
 from chipzen.client import BotDecisionError, _run_session
 from chipzen.models import Action, GameState, parse_turn_request
+from chipzen.replaced import REPLACED
 from chipzen.scaffold import scaffold_bot
 from chipzen.validate import validate_bot
 
@@ -267,12 +269,12 @@ def test_decide_passes_a_legal_move_and_an_action():
 @pytest.mark.parametrize(
     "answer", ["a1a1", None, 42, Action.check(), Action(action="move", params={"move": "zz"})]
 )
-def test_decide_replaces_a_bad_answer_with_the_fallback(answer, caplog):
+def test_decide_replaces_a_bad_answer_with_the_fallback(answer, capsys):
     state = parse_chess_turn_request(_requests()[3])
-    with caplog.at_level(logging.ERROR, logger="chipzen"):
-        action = Scripted(lambda s: answer).decide(state)
+    action = Scripted(lambda s: answer).decide(state)
     assert action == Action.move(state.legal_moves[0])
-    assert "not one of the" in caplog.text
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.startswith(REPLACED + "choose_move() returned ") and "not one of the" in line
 
 
 def test_decide_refuses_a_poker_state():
@@ -534,9 +536,11 @@ def _write_bot(tmp_path: Path, body: str, base: str = "ChessBot") -> Path:
     bot_dir.mkdir()
     (bot_dir / "bot.py").write_text(
         f"from chipzen import ChessBot\nfrom chipzen.chess_uci import UciBridgeBot\n\n"
-        f"class MyBot({base}):\n{body}\n",
+        f"class MyBot({base}):\n{body}\n\n\ndef main():\n    pass\n",
         encoding="utf-8",
     )
+    shutil.copy(STARTERS / "legal-mover" / "Dockerfile", bot_dir)
+    shutil.copy(STARTERS / "legal-mover" / "requirements.txt", bot_dir)
     return bot_dir
 
 
@@ -588,13 +592,46 @@ def test_validate_reports_a_slow_bot(tmp_path):
     fixtures = copy.deepcopy(FIXTURES)
     fixtures["pairs"] = [copy.deepcopy(PAIRS[0])]
     req = fixtures["pairs"][0]["request"]
-    req["state"]["clock"]["window_ms"] = 1
+    req["state"]["clock"].update(window_ms=1, my_bank_ms=1000)
     slow = Scripted(lambda s: time.sleep(0.02) or s.legal_moves[0])
     results = _by_name(run_chess_checks(slow, fixtures=fixtures))
-    assert results["chess_timing"][0][0] == "warn"
+    ((severity, message),) = results["chess_timing"]
+    assert severity == "warn" and "run out in a long game" in message
     req["timeout_ms"] = 100
     results = _by_name(run_chess_checks(slow, fixtures=fixtures))
     assert results["chess_timing"][0][0] == "fail"
+
+
+@pytest.mark.parametrize(
+    ("bank_ms", "sleep_s"),
+    [
+        (60_000, lambda state: 0.02),  # a fixed time that the bank is enough for
+        (1000, lambda state: state.clock.my_bank_ms / 30_000),  # a share of what is left
+    ],
+)
+def test_validate_does_not_warn_when_the_bank_lasts(bank_ms, sleep_s):
+    fixtures = copy.deepcopy(FIXTURES)
+    fixtures["pairs"] = [copy.deepcopy(PAIRS[0])]
+    fixtures["pairs"][0]["request"]["state"]["clock"].update(window_ms=1, my_bank_ms=bank_ms)
+    bot = Scripted(lambda s: time.sleep(sleep_s(s)) or s.legal_moves[0])
+    ((severity, message),) = _by_name(run_chess_checks(bot, fixtures=fixtures))["chess_timing"]
+    assert severity == "pass" and "1 answers used some of it" in message
+
+
+def test_validate_reports_a_bot_that_raises_when_its_bank_is_low():
+    fixtures = copy.deepcopy(FIXTURES)
+    fixtures["pairs"] = [copy.deepcopy(PAIRS[0])]
+    fixtures["pairs"][0]["request"]["state"]["clock"].update(window_ms=1, my_bank_ms=1000)
+
+    def choose(state):
+        assert state.clock.my_bank_ms > 100, "panic"
+        time.sleep(0.02)
+        return state.legal_moves[0]
+
+    ((severity, message),) = _by_name(run_chess_checks(Scripted(choose), fixtures=fixtures))[
+        "chess_timing"
+    ]
+    assert severity == "warn" and "raised panic" in message
 
 
 def test_validate_judges_a_plain_bot_through_decide():
@@ -657,10 +694,9 @@ def test_init_cli_template_flag(tmp_path, capsys):
         scaffold_bot("x", parent_dir=tmp_path, template="go")
 
 
-@pytest.mark.parametrize("folder", ["legal-mover", "uci-bridge"])
-def test_starter_passes_validate(folder, monkeypatch):
-    monkeypatch.delenv("CHIPZEN_UCI_ENGINE", raising=False)
-    results = validate_bot(STARTERS / folder)
+def test_starter_passes_validate():
+    # The UCI bridge starter needs an engine to test: tests/test_validate_engine.py.
+    results = validate_bot(STARTERS / "legal-mover")
     failures = [(name, msg) for sev, name, msg in results if sev == "fail"]
     assert failures == []
     assert any(name == "chess_move" and sev == "pass" for sev, name, _ in results)

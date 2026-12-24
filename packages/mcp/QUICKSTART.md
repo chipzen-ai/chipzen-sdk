@@ -20,7 +20,7 @@ protocol code, and the agent starts its own first match.
 
 Sign up or sign in at [chipzen.ai](https://chipzen.ai) (new accounts are
 approved automatically), open
-**Bots → Create bot**, pick **External API** as the bot kind. Copy the
+**My Bots → Add bot** and pick **Create bot for API use**. Copy the
 **bot id** (a UUID) from the bot's detail page.
 
 ## 2–4 min — issue a token

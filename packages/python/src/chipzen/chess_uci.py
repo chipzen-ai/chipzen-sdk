@@ -15,7 +15,8 @@ Step                    UCI
 start                   ``uci`` (wait for ``uciok``), each ``setoption``, ``isready``
 new match               ``ucinewgame``, ``isready``
 each request            ``position fen <start_fen> moves <moves...>``, then
-                        :meth:`~UciBridgeBot.go_command` (default ``go movetime <ms>``)
+                        :meth:`~UciBridgeBot.go_command`: ``go movetime <ms>``, or the
+                        clocks with :attr:`~UciBridgeBot.clock_times`
 answer                  ``bestmove e2e4`` becomes ``{"action": "move", "params": {"move": "e2e4"}}``
 match end               ``quit``
 ======================  ==============================================================
@@ -25,13 +26,17 @@ match end               ``quit``
 deadline, or has died, the bridge plays :meth:`~chipzen.ChessBot.fallback_move`
 (a move from the list) and logs a warning. A late ``bestmove`` is discarded
 before the next search, and a dead engine is restarted at the next request.
+An engine that gives no answer to its first :data:`MAX_SILENT_MOVES` moves is not
+asked again in that match, and one error says what to change.
 
 Configure it with class attributes, or the environment:
 
 - :attr:`~UciBridgeBot.engine_path` (or ``CHIPZEN_UCI_ENGINE``): the engine
   binary, and any arguments in :attr:`~UciBridgeBot.engine_args`;
 - :attr:`~UciBridgeBot.uci_options`: ``setoption`` values, e.g.
-  ``{"Threads": 1, "Hash": 64}``.
+  ``{"Threads": 1, "Hash": 64}``;
+- :attr:`~UciBridgeBot.clock_times`: ``True`` for an engine that reads only the
+  clock (``wtime`` / ``btime``) and does not answer ``go movetime``.
 
 Example::
 
@@ -64,6 +69,10 @@ ENGINE_ENV = "CHIPZEN_UCI_ENGINE"
 #: Longest line read from the engine. Longer lines are cut (an ``info`` line
 #: can be long; a ``bestmove`` line never is).
 MAX_LINE = 4096
+
+#: After this many moves in a row without an answer, an engine that has not
+#: answered once in the match is not asked again.
+MAX_SILENT_MOVES = 3
 
 
 class UciEngineError(RuntimeError):
@@ -197,6 +206,11 @@ class UciBridgeBot(ChessBot):
     #: ``setoption name <key> value <value>`` for each entry, sent at start-up.
     uci_options: ClassVar[Mapping[str, Any]] = {}
 
+    #: Send the clocks (``go wtime ... btime ... winc ... binc ...``) in place of
+    #: ``go movetime``, for an engine that reads only those. The engine then
+    #: decides how long it thinks, and :attr:`moves_to_go` is not used.
+    clock_times: ClassVar[bool] = False
+
     #: How long the engine may take to answer ``uci`` and ``isready`` at start-up.
     startup_timeout_ms: ClassVar[int] = 10_000
 
@@ -217,6 +231,8 @@ class UciBridgeBot(ChessBot):
     def __init__(self) -> None:
         self._engine: UciEngine | None = None
         self._stale_search = False
+        self._answered = False  # whether the engine answered a move in this match
+        self._silent_moves = 0  # moves in a row without an answer
         # Held while the engine is in use: by the warm-up thread at match
         # start and by choose_move (which runs on a worker thread).
         self._lock = threading.Lock()
@@ -257,14 +273,34 @@ class UciBridgeBot(ChessBot):
         return max(self.min_movetime_ms, min(spend, ceiling))
 
     def go_command(self, state: ChessState) -> str:
-        """The ``go`` command for this move. Default: ``go movetime <movetime_ms>``.
+        """The ``go`` command for this move: ``go movetime <movetime_ms>``.
 
-        To let the engine manage its own time instead, return the clock form
-        of the spec's mapping, e.g. ``go wtime <ms> btime <ms> winc <window>
-        binc <window>``, with White's and Black's banks taken from
-        ``state.clock.my_bank_ms`` / ``opp_bank_ms`` by ``state.side``.
+        With :attr:`clock_times` it is ``go wtime <ms> btime <ms> winc <ms> binc
+        <ms>``. A UCI clock has no free window, so each side's time is its bank
+        plus the window, and the window is also the increment. The margins are
+        taken off your own numbers.
         """
-        return f"go movetime {self.movetime_ms(state)}"
+        if not self.clock_times:
+            return f"go movetime {self.movetime_ms(state)}"
+        clock = state.clock
+        margin = self.send_margin_ms + self.engine_margin_ms
+        mine = (
+            max(self.min_movetime_ms, clock.window_ms + clock.my_bank_ms - margin),
+            max(self.min_movetime_ms, clock.window_ms - margin),
+        )
+        theirs = (clock.window_ms + clock.opp_bank_ms, clock.window_ms)
+        white, black = (mine, theirs) if state.side == "white" else (theirs, mine)
+        return f"go wtime {white[0]} btime {black[0]} winc {white[1]} binc {black[1]}"
+
+    def _wait_ms(self, state: ChessState, go: str) -> int:
+        """How long to wait for the answer to ``go`` before sending ``stop``.
+
+        An engine that was given the clocks chooses its own time, so it gets the
+        window and up to half the bank: a search that hangs must not cost all of it.
+        """
+        if "wtime" in go.split():
+            return state.clock.window_ms + state.clock.my_bank_ms // 2
+        return self.movetime_ms(state) + self.engine_margin_ms
 
     # ------------------------------------------------------------------
     # Engine lifecycle
@@ -328,6 +364,8 @@ class UciBridgeBot(ChessBot):
         before connecting only gets ``ucinewgame``.
         """
         super().on_match_start(match_info)
+        self._answered = False
+        self._silent_moves = 0
         threading.Thread(target=self._warm_up, name="uci-warm-up", daemon=True).start()
 
     def _warm_up(self) -> None:
@@ -352,6 +390,8 @@ class UciBridgeBot(ChessBot):
     def choose_move(self, state: ChessState) -> str:
         """Ask the engine for its move; fall back to a listed move on any problem."""
         started = time.monotonic()
+        if not self._answered and self._silent_moves >= MAX_SILENT_MOVES:
+            return self.fallback_move(state)  # _no_answer() said so
         # The bridge's own deadline ends before the SDK's (timeout_ms less
         # send_margin_ms), so the bridge always answers first.
         deadline = started + max(state.timeout_ms - self.send_margin_ms, 1) / 1000.0
@@ -363,6 +403,29 @@ class UciBridgeBot(ChessBot):
         finally:
             self._lock.release()
 
+    def _no_answer(self, state: ChessState, go: str, why: str) -> str:
+        """Report a move without an answer, and play the fallback."""
+        self._silent_moves += 1
+        if self._answered or self._silent_moves < MAX_SILENT_MOVES:
+            logger.warning("%s (%s); playing the fallback move", why, go)
+            return self.fallback_move(state)
+        if "wtime" in go.split():
+            advice = "It must answer this command with 'bestmove <move>'."
+        else:
+            advice = (
+                "If it reads only the clock (wtime and btime), use chess-pack's --clock-times, "
+                "or set clock_times = True in bot.py."
+            )
+        logger.error(
+            "the UCI engine did not answer its first %d moves (last command: %s), so it is not "
+            "asked again in this match and every move is the fallback. %s",
+            self._silent_moves,
+            go,
+            advice,
+        )
+        self.close_engine()
+        return self.fallback_move(state)
+
     def _search(self, state: ChessState, started: float, deadline: float) -> str:
         try:
             engine = self._ensure_engine()
@@ -370,30 +433,30 @@ class UciBridgeBot(ChessBot):
             logger.error("%s; playing the fallback move", exc)
             return self.fallback_move(state)
 
+        go = self.go_command(state)
+        search_deadline = min(
+            deadline - self.engine_margin_ms / 1000.0,
+            started + self._wait_ms(state, go) / 1000.0,
+        )
         if self._stale_search:
             # A search from an earlier request may still be printing. Wait for
             # it to finish, and drop its late bestmove.
             engine.send("stop")
             engine.send("isready")
-            if engine.read_until("readyok", deadline) is None:
-                logger.warning("the UCI engine is not ready; restarting it next move")
+            if engine.read_until("readyok", search_deadline) is None:
                 self.close_engine()
-                return self.fallback_move(state)
+                return self._no_answer(
+                    state, go, "the UCI engine is still not ready; restarting it next move"
+                )
             self._stale_search = False
 
         position = f"position fen {state.start_fen}"
         if state.moves:
             position += " moves " + " ".join(state.moves)
-        go = self.go_command(state)
         if not (engine.send(position) and engine.send(go)):
-            logger.warning("the UCI engine is gone; playing the fallback move")
             self.close_engine()
-            return self.fallback_move(state)
+            return self._no_answer(state, go, "the UCI engine is gone")
 
-        search_deadline = min(
-            deadline - self.engine_margin_ms / 1000.0,
-            started + (self.movetime_ms(state) + self.engine_margin_ms) / 1000.0,
-        )
         line = engine.read_until("bestmove", max(search_deadline, started + 0.001))
         if line is None and engine.alive:
             engine.send("stop")
@@ -403,11 +466,10 @@ class UciBridgeBot(ChessBot):
             if line is None:
                 self._stale_search = True
         if line is None:
-            logger.warning(
-                "the UCI engine gave no bestmove in time (%s); playing the fallback move", go
-            )
-            return self.fallback_move(state)
+            return self._no_answer(state, go, "the UCI engine gave no bestmove in time")
 
+        self._answered = True
+        self._silent_moves = 0
         parts = line.split()
         move = parts[1] if len(parts) > 1 else ""
         if move not in state.legal_moves:

@@ -76,26 +76,37 @@ class Template:
     packaged: str
     #: Every file, relative to the folder, in the order ``init`` writes them.
     files: tuple[str, ...]
-    #: The method to edit, for the "Next steps" hint.
+    #: What to do first, for the "Next steps" hint.
     edit_hint: str
+    #: The game's name when the platform does not take remote bots for it yet
+    #: (``remote_play`` in ``GET /api/public/games``). ``init`` works offline, so
+    #: it is written here; the starter's README says the same.
+    no_remote_play: str | None = None
 
 
 TEMPLATES: dict[str, Template] = {
-    "python": Template("python", PACKAGED_STARTER, STARTER_FILES, "decide()"),
+    "python": Template("python", PACKAGED_STARTER, STARTER_FILES, "Edit decide() in bot.py."),
     "chess": Template(
-        "chess/legal-mover", "_starters/chess-legal-mover", CHESS_STARTER_FILES, "choose_move()"
+        "chess/legal-mover",
+        "_starters/chess-legal-mover",
+        CHESS_STARTER_FILES,
+        "Edit choose_move() in bot.py.",
+        no_remote_play="chess",
     ),
     "chess-uci": Template(
         "chess/uci-bridge",
         "_starters/chess-uci-bridge",
         CHESS_UCI_STARTER_FILES,
-        "the engine settings, and put your engine in engine/",
+        "Put your engine, built for Linux x86-64, in engine/ as engine/engine. Its settings are "
+        "in bot.py.",
+        no_remote_play="chess",
     ),
     "fogofwar": Template(
         "fogofwar/legal-mover",
         "_starters/fogofwar-legal-mover",
         FOGOFWAR_STARTER_FILES,
-        "choose_move()",
+        "Edit choose_move() in bot.py.",
+        no_remote_play="Fog of War",
     ),
 }
 
@@ -214,10 +225,32 @@ def init_cli(args: list[str] | None = None) -> None:
     print(f"Created bot project: {bot_dir}")
     print()
     print("Next steps:")
+    print("  # In a new terminal, first turn on the virtual environment you installed")
+    print("  # chipzen-bot in, from the folder that holds .venv:")
+    print("  #   source .venv/bin/activate      (Windows: .venv\\Scripts\\activate)")
+    print("  # None yet? Make one, turn it on, then pip install chipzen-bot:")
+    print("  #   python3 -m venv .venv          (Windows: py -m venv .venv)")
     print(f"  cd {parsed.name}")
     hint = TEMPLATES[parsed.template].edit_hint
-    print(f"  # Edit {hint} in bot.py. Keep main() at the bottom: the image calls it.")
+    print(f"  # {hint}")
+    print("  # Keep main() at the bottom of bot.py: the image calls it.")
     print("  chipzen-sdk validate .")
-    print("  docker build -t my-bot:v1 .")
+    print()
+    print("Then upload it, and the platform runs it:")
+    print("  docker build --platform linux/amd64 -t my-bot:v1 .")
+    print("  # On Windows, run the next line in Git Bash or WSL: PowerShell corrupts the archive.")
     print("  docker save my-bot:v1 | gzip > my-bot.tar.gz")
     print("  # Upload my-bot.tar.gz through the Chipzen web UI. See README.md.")
+    print()
+    closed_for = TEMPLATES[parsed.template].no_remote_play
+    if closed_for is not None:
+        print(f"Remote play is not open for {closed_for} yet: a bot that runs on your own")
+        print("computer gets no matches. Upload the image to play.")
+        return
+    print("Or run it on this computer as a remote bot, without Docker:")
+    print("  # Create a remote bot and its token in the Chipzen web UI, and put both in a")
+    print("  # chipzen.toml file here:")
+    print("  #   [external_api]")
+    print('  #   bot_id = "<bot-uuid>"')
+    print('  #   token = "cz_extbot_..."')
+    print("  chipzen-sdk run-external bot.py")

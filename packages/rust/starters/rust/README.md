@@ -33,16 +33,23 @@ cargo test
 chipzen-sdk validate .
 
 # 4. Build the image.
-docker build -t my-bot:v1 .
+docker build --platform linux/amd64 -t my-bot:v1 .
 
-# 5. Export the upload tarball.
+# 5. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
 docker save my-bot:v1 | gzip > my-bot.tar.gz
 
 # 6. Upload via the Chipzen platform UI.
 ```
 
-Hard upload cap: **250 MB compressed** (the built image is separately
-capped at **200 MB**); the upload endpoint rejects anything larger.
+At the end `validate` offers to test the finished package: it builds the image,
+starts it the way the platform does and plays one recorded hand to it. Say yes, or
+pass `--package-check`; it needs Docker.
+
+Added a file outside `src/`? Add a `COPY` line for it in the `Dockerfile`: a file
+that is not copied is not in the image.
+
+Hard upload cap: **250 MB compressed** and 1500 MB unpacked; the upload is
+rejected above either.
 Smaller images cold-start faster. The starter image (no extra deps beyond
 the SDK) typically lands at
 ~30 MB compressed — most of that is the libssl3 + ca-certs runtime

@@ -11,6 +11,8 @@
  * The flow:
  *
  *     lobby WS  /ws/external/bot/{botId}      (token in authenticate frame)
+ *         -> one optional client hello after the server's hello
+ *            (client_name, client_version, capabilities)
  *         -> "matched" notify (carries matchId + gatewayWsUrl)
  *         -> per-match gateway WS /ws/external/match/{mid}/{pid}
  *                                  (token in Sec-WebSocket-Protocol header)
@@ -31,7 +33,9 @@
  * The lobby also watches its own liveness (see `lobby_liveness.ts`): a lobby
  * that hears nothing at all for `lobbySilenceTimeoutMs` is dropped and
  * reconnected, which catches a half-open socket after the host sleeps
- * (chipzen-ai/chipzen-sdk#136).
+ * (chipzen-ai/chipzen-sdk#136). A lobby that was reached once is tried again
+ * for as long as the process runs, so that a bot comes back after an outage of
+ * the platform (see `lobby_retry.ts`).
  *
  * Mirrors the Python SDK's `chipzen.external`, including the reconnect
  * fix: a dropped gateway socket RECONNECTS and resumes; match-task
@@ -58,10 +62,25 @@ import {
 } from "./config.js";
 import { connectToChipzen, type EnvName } from "./connect.js";
 import {
+  ChallengeDesk,
+  type ChallengeHook,
+  type ChallengeUpdateCallback,
+  INBOUND_CHALLENGES,
+  ownChallengeHook,
+} from "./lobby_challenges.js";
+import {
+  LOBBY_STATE,
+  type LobbyControl,
+  type LobbyStateCallback,
+  REASON_CONNECTED,
+  reportState,
+} from "./lobby_state.js";
+import {
   _lobbySilenceLog,
   LobbyLiveness,
   resolveLobbySilenceTimeoutMs,
 } from "./lobby_liveness.js";
+import { causeOfError, LobbyClose, LobbyRetry } from "./lobby_retry.js";
 import { DEFAULT_RETRY_POLICY, RetryPolicy } from "./retry.js";
 import { VERSION } from "./version.js";
 
@@ -159,6 +178,49 @@ function loads(raw: string): Record<string, unknown> {
   }
 }
 
+/** Whether the server's lobby `hello` lists `capability`. */
+function offers(serverHello: Record<string, unknown>, capability: string): boolean {
+  return Array.isArray(serverHello.capabilities) && serverHello.capabilities.includes(capability);
+}
+
+/**
+ * Send the optional client `hello` on the lobby socket, best effort.
+ *
+ * Sent once per lobby connection, after the server `hello`
+ * (`docs/EXTERNAL-API-BOT-PROTOCOL.md` section 3, step 4). It tells the platform
+ * which client and version is connected and which lobby capabilities it supports.
+ * A server that predates it drops the frame, so it never changes how the bot is
+ * matched. Declaring a capability tells the server it may send frames that depend
+ * on it, so `capabilities` holds only what this session handles and the server
+ * offered.
+ *
+ * It is NOT part of the `authenticate` frame: that frame's strict field check
+ * closes the socket with 4001 on a server that does not know a field.
+ *
+ * The server may already have closed the socket right after its own `hello` (an
+ * `evict` and a close, for example). That must not change how the session ends, so
+ * a failed send is ignored: the next read still delivers what arrived before it.
+ */
+async function sendLobbyClientHello(
+  conn: ExternalConnection,
+  clientName: string,
+  clientVersion: string,
+  capabilities: readonly string[],
+): Promise<void> {
+  try {
+    await conn.send(
+      JSON.stringify({
+        type: "hello",
+        client_name: clientName,
+        client_version: clientVersion,
+        capabilities,
+      }),
+    );
+  } catch {
+    // Read on.
+  }
+}
+
 /** A factory that produces a fresh {@link Bot} per match (or returns the same one). */
 export type BotFactory = () => Bot;
 
@@ -238,6 +300,9 @@ const defaultTransport: Transport = async (url, options) => {
     headers: { "User-Agent": options.userAgent },
     maxPayload: MAX_WS_PAYLOAD,
   });
+  // Before waiting for `open`: the server's first frame can arrive with the
+  // upgrade, and nobody would be listening yet (chipzen-ai/chipzen-sdk#383).
+  const reader = new _NodeWebSocketReader(ws);
   await new Promise<void>((resolve, reject) => {
     const onOpen = (): void => {
       ws.removeListener("error", onError);
@@ -252,7 +317,7 @@ const defaultTransport: Transport = async (url, options) => {
   });
   return {
     send: (data: string) => ws.send(data),
-    reader: new _NodeWebSocketReader(ws),
+    reader,
     close: () => {
       if (ws.readyState !== WebSocket.CLOSED && ws.readyState !== WebSocket.CLOSING) {
         ws.close();
@@ -277,6 +342,20 @@ export function _setSleep(fn: (ms: number) => Promise<void>): void {
 /** Test hook: restore the default real backoff sleep. */
 export function _resetSleep(): void {
   sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+}
+
+/** The longest single sleep between two lobby tries. */
+const LOBBY_WAIT_SLICE_MS = 1000;
+
+/**
+ * Wait before the next lobby try, in slices: a session that is over (its last
+ * match just ended) does not wait it out, and leaves no long timer behind that
+ * would keep the process alive.
+ */
+async function waitUnlessStopped(ms: number, stop: { value: boolean }): Promise<void> {
+  for (let left = ms; left > 0 && !stop.value; left -= LOBBY_WAIT_SLICE_MS) {
+    await sleep(Math.min(left, LOBBY_WAIT_SLICE_MS));
+  }
 }
 
 /**
@@ -457,6 +536,18 @@ interface LobbyOnceParams {
   transport: Transport;
   /** Silence that counts as a dead lobby, or `null` for no check. */
   silenceTimeoutMs: number | null;
+  /** Takes whether the lobby let us in and how the socket closed. */
+  close: LobbyClose;
+  /** Called when the lobby lets us in. */
+  onConnected: () => void;
+  /**
+   * Answers inbound challenges. Caller-owned, so it outlives a lobby reconnect.
+   * `null` when the bot has no hook for them: the capability is not declared.
+   */
+  challenges: ChallengeDesk | null;
+  /** The caller's `lobby` and `onLobbyState` options, or `null`. */
+  lobby: LobbyControl | null;
+  onLobbyState: LobbyStateCallback | null;
 }
 
 /**
@@ -466,6 +557,8 @@ interface LobbyOnceParams {
  *
  * - `"stopped"`  — the stop signal fired, or `maxMatches` was reached.
  * - `"evicted"`  — the lobby evicted us (a newer connection replaced this).
+ *   The `evict` frame says so, and so does the reason of the `4000` close
+ *   behind it.
  * - `"closed"`   — the lobby connection closed unexpectedly, or no frame
  *   arrived for `silenceTimeoutMs` (a half-open socket, for example after
  *   the host slept). The caller may reconnect per the retry policy.
@@ -515,6 +608,9 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
   try {
     await conn.send(JSON.stringify({ type: "authenticate", token: p.token }));
     const liveness = new LobbyLiveness(p.silenceTimeoutMs);
+    let helloSent = false; // one client hello per lobby connection
+    let hasStates = false; // this connection opted in to lobby states
+    let takesChallenges = false; // this connection opted in to inbound challenges
     // One read stays pending across timeouts; see recvWithTimeout.
     let read: Promise<string | null> | null = null;
     while (!p.stop.value) {
@@ -536,7 +632,11 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
       read = null;
       if (raw === null) {
         // Socket closed.
-        return "closed";
+        p.close.code = conn.reader.closeCode?.();
+        p.close.reason = conn.reader.closeReason?.() ?? "";
+        // The `evict` frame got lost. Reconnecting would throw the other
+        // connection out, which would then do the same to us.
+        return p.close.replaced ? "evicted" : "closed";
       }
 
       liveness.mark();
@@ -545,7 +645,25 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
       if (mtype === "ping") {
         await conn.send(JSON.stringify({ type: "pong" }));
       } else if (mtype === "hello") {
-        // Lobby server hello — informational; the client does NOT reply.
+        // The lobby let us in.
+        if (!p.close.established) {
+          p.close.markEstablished();
+          p.onConnected();
+        }
+        if (!helloSent) {
+          helloSent = true;
+          // Only with a LobbyControl: once the daily lobby allowance is there
+          // again, the server puts a session that did not declare this back in
+          // the lobby, and leaves one that did to ask for it.
+          hasStates = p.lobby !== null && offers(msg, LOBBY_STATE);
+          takesChallenges = p.challenges !== null && offers(msg, INBOUND_CHALLENGES);
+          const declared: string[] = [];
+          if (hasStates) declared.push(LOBBY_STATE);
+          if (takesChallenges) declared.push(INBOUND_CHALLENGES);
+          await sendLobbyClientHello(conn, p.clientName, p.clientVersion, declared);
+          p.lobby?._attach(conn, hasStates);
+          if (hasStates) reportState(p.onLobbyState, "IN_LOBBY", REASON_CONNECTED);
+        }
       } else if (mtype === "matched") {
         let gatewayUrl: string;
         try {
@@ -614,6 +732,11 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
         p.matchTasks.push(task);
       } else if (mtype === "evict") {
         return "evicted";
+      } else if (msg.type === LOBBY_STATE && hasStates && typeof msg.state === "string") {
+        reportState(p.onLobbyState, msg.state, String(msg.reason || ""));
+      } else if (takesChallenges) {
+        // The hook runs beside this loop, so the pongs keep going.
+        p.challenges?.handle(conn, msg);
       }
       // else: ignore unknown frame types (forward-compat).
     }
@@ -648,6 +771,21 @@ async function drainMatches(
   await all;
 }
 
+/** Build the error for a lobby that is not tried again. */
+function lobbyGiveup(retry: LobbyRetry, close: LobbyClose, error: Error | null): Error {
+  if (error !== null) return error;
+  if (retry.connected) {
+    // Only with maxReconnectAttempts=0.
+    return new Error(
+      "the lobby connection was lost, and maxReconnectAttempts=0 turns reconnecting off",
+    );
+  }
+  const why = close.cause() === "token" ? "is the token valid and not revoked?" : close.text();
+  return new Error(
+    `the lobby refused the connection before its hello ${retry.failures} times in a row: ${why}`,
+  );
+}
+
 /** Options for {@link runExternalBot}. */
 export interface RunExternalBotOptions {
   /** External-API bot UUID. Used to build the lobby URL when `url` is absent. */
@@ -660,9 +798,20 @@ export interface RunExternalBotOptions {
   token?: string | null;
   /** Pre-loaded config, to avoid a second filesystem stat. `undefined` triggers discovery. */
   config?: ChipzenConfig | null;
-  /** Reconnect-pacing policy. Defaults to {@link DEFAULT_RETRY_POLICY}. */
+  /**
+   * Reconnect-pacing policy for both lobby drops and mid-match drops. Defaults
+   * to {@link DEFAULT_RETRY_POLICY}. For the lobby, `maxReconnectAttempts` is a
+   * limit only until the lobby has let this process in once. After that it is
+   * the number of tries at the policy's pace; then the waits grow from 20 to 60
+   * seconds, without a limit. `0` turns reconnecting off. Lobby waits are
+   * shortened at random by up to a quarter.
+   */
   retryPolicy?: RetryPolicy;
-  /** Client software name sent in the per-match `hello`. */
+  /**
+   * Client software name, sent in the per-match `hello` and in the client `hello`
+   * sent once per lobby connection after the server's lobby `hello` (with the
+   * `capabilities` in use, normally none).
+   */
   clientName?: string;
   /** Client software version. Defaults to the SDK version. */
   clientVersion?: string;
@@ -676,7 +825,7 @@ export interface RunExternalBotOptions {
    * `RunBotOptions.supportedGames`.
    */
   supportedGames?: readonly string[] | null;
-  /** Stop after this many matches complete. `undefined` runs until the lobby closes / evict. */
+  /** Stop after this many matches complete. `undefined` runs until the bot is evicted. */
   maxMatches?: number | null;
   /** Override the WS `User-Agent`. Defaults to `chipzen-sdk-js/<version>`. */
   userAgent?: string;
@@ -690,6 +839,36 @@ export interface RunExternalBotOptions {
    * Sends nothing new on the wire.
    */
   lobbySilenceTimeoutMs?: number | null;
+  /**
+   * A `LobbyControl`, to take the bot out of the lobby and back in while it stays
+   * connected. Without one the bot is in the lobby for as long as it is connected,
+   * unless an account limit takes it out. With one, a bot that a limit took out
+   * stays out until you call `enterLobby()` after the limit has reset.
+   */
+  lobby?: LobbyControl | null;
+  /**
+   * Called as `onLobbyState(state, reason)` with `"IN_LOBBY"` or `"CONNECTED"`
+   * when a connection starts (always in the lobby, reason `"connected"`), as the
+   * answer to a `LobbyControl` request (`"requested"`), and when the server changes
+   * the state itself (another reason; more may be added). Not called on a server
+   * that does not offer lobby states. Only with a `lobby`.
+   */
+  onLobbyState?: LobbyStateCallback | null;
+  /**
+   * Answers direct challenges from other bots: called with an `InboundChallenge`,
+   * returns `true` to accept, `false` to decline or `null` to leave it unanswered.
+   * May be `async`. Wins over the bot's own `Bot.onChallenge`, which describes the
+   * rules. Needed here when `bot` is a factory function, because its bot is not
+   * known before a match. Without a hook, or on a server that does not offer
+   * `inbound_challenges`, nothing changes on the wire.
+   */
+  onChallenge?: ChallengeHook | null;
+  /**
+   * Called with each `challenge_update` message: the outcome (`status`, `detail`)
+   * of a challenge this bot sent. Only with an `onChallenge` hook, because the
+   * server offers both under one capability.
+   */
+  onChallengeUpdate?: ChallengeUpdateCallback | null;
   /** Injectable transport (tests). Defaults to a real `ws.WebSocket`. */
   transport?: Transport;
 }
@@ -698,13 +877,20 @@ export interface RunExternalBotOptions {
  * Run a bot on the Chipzen external-API remote-play path.
  *
  * Connects to the lobby, then plays every match the platform dispatches to
- * this bot (a single challenge, or every round of a tournament) until the
- * lobby closes, the bot is evicted, or `maxMatches` matches complete.
+ * this bot (a single challenge, or every round of a tournament) until the bot
+ * is evicted (a newer connection of the same bot took over) or `maxMatches`
+ * matches complete. When the lobby connection is lost it keeps trying to get
+ * back, however long that takes; see `retryPolicy`.
  *
  * @returns A list of per-match result objects (`{matchId, end}`), one per
  *   match played this session.
  * @throws Error if no token can be resolved, or neither `url` nor a
- *   `botId` is available to build the lobby URL.
+ *   `botId` is available to build the lobby URL, or `onLobbyState` is given
+ *   without a `lobby`, or `onChallengeUpdate` without an `onChallenge` hook.
+ * @throws Error if the lobby could not be reached, or refused the token, until
+ *   the retry budget ran out; if the server ended a session with a final close,
+ *   such as 4002 (token revoked); or if the connection was lost and
+ *   `maxReconnectAttempts` is 0.
  * @throws BotDecisionError if `safeMode` is `false` and `bot.decide()` throws.
  */
 export async function runExternalBot(
@@ -754,7 +940,25 @@ export async function runExternalBot(
   const silenceTimeoutMs = resolveLobbySilenceTimeoutMs(options.lobbySilenceTimeoutMs);
 
   const userAgent = options.userAgent ?? `chipzen-sdk-js/${clientVersion}`;
+  const lobby = options.lobby ?? null;
+  const onLobbyState = options.onLobbyState ?? null;
+  if (onLobbyState !== null && lobby === null) {
+    throw new Error(
+      "runExternalBot({ onLobbyState }) needs lobby: new LobbyControl() too: without it the " +
+        "bot could not ask to be back in the lobby",
+    );
+  }
+
   const factory = asFactory(bot);
+  const hook = options.onChallenge ?? ownChallengeHook(bot);
+  const onChallengeUpdate = options.onChallengeUpdate ?? null;
+  if (hook === null && onChallengeUpdate !== null) {
+    throw new Error(
+      "runExternalBot({ onChallengeUpdate }) needs an onChallenge hook too: pass " +
+        "onChallenge, or override Bot.onChallenge",
+    );
+  }
+  const challenges = hook === null ? null : new ChallengeDesk(hook, onChallengeUpdate);
   const results: MatchResult[] = [];
   const stop = { value: false };
   const fatal: Error[] = [];
@@ -765,8 +969,7 @@ export async function runExternalBot(
   const replaced = new Set<string>();
 
   // --- Lobby session loop with reconnect/backoff -------------------------
-  let consecutiveFailures = 0;
-  let everConnected = false;
+  const retry = new LobbyRetry(policy);
   let giveupExc: Error | null = null;
 
   const dropDoneTasks = (): void => {
@@ -778,7 +981,9 @@ export async function runExternalBot(
   };
 
   while (!stop.value) {
-    let status: "stopped" | "evicted" | "closed" | null = null;
+    const close = new LobbyClose();
+    let error: Error | null = null;
+    let status: "stopped" | "evicted" | "closed" = "closed";
     try {
       status = await runLobbyOnce({
         lobbyUrl,
@@ -799,40 +1004,53 @@ export async function runExternalBot(
         fatal,
         transport,
         silenceTimeoutMs,
+        close,
+        onConnected: () => {
+          if (retry.failures > 0) console.warn("chipzen-sdk: lobby: connected again");
+        },
+        challenges,
+        lobby,
+        onLobbyState,
       });
-      everConnected = true;
     } catch (err) {
-      // connect() itself failed — count it as a reconnect attempt.
-      consecutiveFailures += 1;
-      if (consecutiveFailures > policy.maxReconnectAttempts) {
-        // Only a hard error if we NEVER reached the lobby (bad URL / token /
-        // network). If we connected and played, give up quietly.
-        if (!everConnected) {
-          giveupExc = err instanceof Error ? err : new Error(String(err));
-        }
-        break;
-      }
-      await sleep(policy.backoffMs(consecutiveFailures));
-      dropDoneTasks();
-      continue;
+      // connect() itself failed.
+      error = err instanceof Error ? err : new Error(String(err));
+    } finally {
+      lobby?._detach();
+    }
+    if (status === "evicted") {
+      console.warn("chipzen-sdk: lobby: evicted (replaced by a newer connection)");
+      break;
+    }
+    if (status === "stopped" || stop.value || fatal.length > 0) {
+      break;
     }
 
-    // A live lobby session ran; reset the backoff counter.
-    consecutiveFailures = 0;
-    if (status === "stopped" || status === "evicted" || fatal.length > 0) {
+    // The lobby is gone. In-flight matches keep playing on their own sockets;
+    // what happens next is up to LobbyRetry.
+    if (close.established) retry.sessionEnded(close.lastedMs());
+    if (close.final) {
+      giveupExc = new Error(`the lobby ended the session: ${close.text()}`);
       break;
     }
-    // status === "closed": the lobby dropped. In-flight matches keep playing
-    // on their own sockets; reconnect the lobby per the policy.
-    consecutiveFailures += 1;
-    if (consecutiveFailures > policy.maxReconnectAttempts) {
+    const waitMs = retry.nextWaitMs(error !== null ? causeOfError(error) : close.cause());
+    if (waitMs === null) {
+      giveupExc = lobbyGiveup(retry, close, error);
       break;
     }
-    await sleep(policy.backoffMs(consecutiveFailures));
+    const why = close.established && close.code === undefined
+      ? "the connection was lost"
+      : (error?.message ?? close.text());
+    console.warn(
+      `chipzen-sdk: lobby: not connected (${why}); trying again in ` +
+        `${(waitMs / 1000).toFixed(1)}s (attempt ${retry.failures})`,
+    );
+    await waitUnlessStopped(waitMs, stop);
     dropDoneTasks();
   }
 
   // --- Teardown: never orphan an in-flight match task --------------------
+  challenges?.close();
   await drainMatches(matchTasks);
   if (fatal.length > 0) {
     // A bot.decide() error under safeMode=false — re-raise so the process

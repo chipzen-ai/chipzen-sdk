@@ -58,7 +58,7 @@ export function dockerfileInstructions(text: string): Instruction[] {
   return out;
 }
 
-function copyOperands(args: string): { flags: string[]; operands: string[] } {
+export function copyOperands(args: string): { flags: string[]; operands: string[] } {
   const words = args.split(/\s+/).filter(Boolean);
   const flags: string[] = [];
   while (words.length > 0 && words[0]!.startsWith("--")) flags.push(words.shift()!);

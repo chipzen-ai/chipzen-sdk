@@ -30,6 +30,7 @@ WHOLE_LINES: frozenset[str] = frozenset(
         "slept, or the connection is half-open); reconnecting",
         "lobby: the server refused the connection %d times in a row "
         "(is the token valid and not revoked?); giving up",
+        "lobby: %s; giving up",
         "match %s: game %s, rule set %s",
         "Handshake complete: version=%s game_type=%s",
         "Sequence gap detected: expected %d, got %d",
@@ -50,7 +51,8 @@ WHOLE_LINES: frozenset[str] = frozenset(
 #: at these positions are written.
 PARTIAL_LINES: dict[str, tuple[int, ...]] = {
     "%s request %s: %s; sending %s": (0, 1, 2),  # not the move
-    "%s request %s: %s": (0, 1),  # not the bad answer
+    # Not the reason, which can quote the state or the bad answer, and not the move.
+    "chipzen-sdk: your bot's answer was replaced: %s. Sent %s instead.%s": (2,),
     "%s answer rejected (%s): %s -- %sms remaining": (0, 3),  # not the reason
     "Server error [%s]: %s": (0,),  # not the message
 }

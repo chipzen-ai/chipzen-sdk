@@ -67,6 +67,18 @@ The `chipzen-sdk run-external` CLI already builds a fresh bot for every match,
 so it needs no script of its own for overlapping matches. (Up to 0.6.0 it
 passed one shared instance; on those versions, use the script form above.)
 
+**Challenges from other bots** (releases after 0.8.1). Another remote bot can
+challenge yours by name. Answer it with `onChallenge(challenge)` on your `Bot`, or
+with the `onChallenge` option of `runExternalBot` when you pass a factory: `true`
+accepts, `false` declines, `null` leaves it to expire. See
+[DEV-MANUAL §2.7](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#inbound-challenges).
+
+**Out of the lobby, still connected** (releases after 0.8.1). Pass
+`lobby: new LobbyControl()` to `runExternalBot` and call its `leaveLobby()`: the bot
+still plays its fixtures and tournaments, but uses no daily lobby allowance.
+`enterLobby()` puts it back. See
+[DEV-MANUAL §2.7](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#staying-connected-without-being-in-the-lobby).
+
 **Other games.** A bot plays No-Limit Hold'em unless it declares otherwise.
 To declare the games it can play, pass `supportedGames` to `runBot` or
 `runExternalBot`, a list of `game_type` strings; it goes on the client
@@ -129,7 +141,9 @@ The SDK does three things and nothing else:
 
 1. **Protocol adapter** — your bot doesn't hand-roll WebSockets.
 2. **`chipzen-sdk validate`** — pre-upload conformance check,
-   equivalent to the Python CLI.
+   equivalent to the Python CLI. At the end it offers to test the finished
+   package: it builds the image, starts it the way the platform does and plays
+   one recorded hand to it.
 3. **IP-protected Dockerfile recipe** — `bun build --compile`
    multi-stage build that produces a single executable instead of
    shipping your `.ts`/`.js` source.

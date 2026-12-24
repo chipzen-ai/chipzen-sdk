@@ -141,28 +141,108 @@ export function _turnRequest(): Record<string, unknown> {
   return turnRequest();
 }
 
-function turnRequest(): Record<string, unknown> {
-  return {
-    type: "turn_request",
-    match_id: MATCH_ID,
-    seq: 4,
-    server_ts: "2026-04-13T14:30:07.500Z",
-    seat: 0,
-    request_id: "req_1",
-    timeout_ms: 5000,
-    valid_actions: ["fold", "call", "raise"],
+/**
+ * The decisions `validate` asks for: what changes in `turn_request` from one to
+ * the next. First one heads-up hand, street by street: you post the small blind on
+ * the button and call; the flop is checked to you, the opponent bets the turn, the
+ * river is checked to you. The last one is preflop at a table of three, where there
+ * are two opponents: the question a real match server sent, the same as in the
+ * package check's recording. All are those of the Python SDK's `conformance.STREETS`.
+ */
+export const STREETS = {
+  preflop: {
+    validActions: ["fold", "call", "raise"],
     state: {
-      hand_number: 1,
-      phase: "preflop",
-      board: [],
-      your_hole_cards: ["Ah", "Kd"],
+      board: [] as string[],
       pot: 15,
       your_stack: 995,
       opponent_stacks: [990],
       to_call: 5,
       min_raise: 20,
       max_raise: 995,
+    },
+  },
+  flop: {
+    validActions: ["check", "raise"],
+    state: {
+      board: ["2s", "7d", "Tc"],
+      pot: 20,
+      your_stack: 990,
+      opponent_stacks: [990],
+      to_call: 0,
+      min_raise: 10,
+      max_raise: 990,
+    },
+  },
+  turn: {
+    validActions: ["fold", "call", "raise"],
+    state: {
+      board: ["2s", "7d", "Tc", "Kh"],
+      pot: 30,
+      your_stack: 990,
+      opponent_stacks: [980],
+      to_call: 10,
+      min_raise: 20,
+      max_raise: 990,
+    },
+  },
+  river: {
+    validActions: ["check", "raise"],
+    state: {
+      board: ["2s", "7d", "Tc", "Kh", "3c"],
+      pot: 40,
+      your_stack: 980,
+      opponent_stacks: [980],
+      to_call: 0,
+      min_raise: 10,
+      max_raise: 980,
+    },
+  },
+  "three players": {
+    seat: 1,
+    validActions: ["fold", "call", "raise"],
+    state: {
+      phase: "preflop",
+      your_hole_cards: ["3h", "Ah"],
+      board: [],
+      pot: 250,
+      your_stack: 9950,
+      opponent_stacks: [9900, 9900],
+      to_call: 50,
+      min_raise: 200,
+      max_raise: 10000,
+      action_history: [
+        { seat: 1, action: "post_small_blind", amount: 50, phase: "preflop", is_timeout: false },
+        { seat: 2, action: "post_big_blind", amount: 100, phase: "preflop", is_timeout: false },
+        { seat: 0, action: "call", amount: 100, phase: "preflop", is_timeout: false },
+      ],
+    },
+  },
+};
+export type Street = keyof typeof STREETS;
+
+/** The `turn_request` for one decision of {@link STREETS}. */
+export function streetTurnRequest(street: Street): Record<string, unknown> {
+  return turnRequest(street);
+}
+
+function turnRequest(street: Street = "preflop"): Record<string, unknown> {
+  const asked = STREETS[street];
+  return {
+    type: "turn_request",
+    match_id: MATCH_ID,
+    seq: 4,
+    server_ts: "2026-04-13T14:30:07.500Z",
+    seat: "seat" in asked ? asked.seat : 0,
+    request_id: "req_1",
+    timeout_ms: 5000,
+    valid_actions: [...asked.validActions],
+    state: {
+      hand_number: 1,
+      phase: street,
+      your_hole_cards: ["Ah", "Kd"],
       action_history: [],
+      ...structuredClone(asked.state),
     },
   };
 }
@@ -214,8 +294,12 @@ function matchEnd(seq = 7): Record<string, unknown> {
   };
 }
 
-function turnRequestN(seq: number, requestId: string): Record<string, unknown> {
-  return { ...turnRequest(), seq, request_id: requestId };
+function turnRequestN(
+  seq: number,
+  requestId: string,
+  street: Street = "preflop",
+): Record<string, unknown> {
+  return { ...turnRequest(street), seq, request_id: requestId };
 }
 
 function turnResultN(seq: number): Record<string, unknown> {
@@ -781,11 +865,11 @@ function multiTurnScript(): string[] {
     roundStart(),
     turnRequestN(4, "req_1"),
     turnResultN(5),
-    phaseChange(6, "flop", ["2s", "7d", "Tc"]),
-    turnRequestN(7, "req_2"),
+    phaseChange(6, "flop", STREETS.flop.state.board),
+    turnRequestN(7, "req_2", "flop"),
     turnResultN(8),
-    phaseChange(9, "turn", ["2s", "7d", "Tc", "Kh"]),
-    turnRequestN(10, "req_3"),
+    phaseChange(9, "turn", STREETS.turn.state.board),
+    turnRequestN(10, "req_3", "turn"),
     turnResultN(11),
     roundResultN(12),
     matchEnd(13),

@@ -8,6 +8,127 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The package check fails a bot whose `decide()` crashes** (#367). The SDK
+  answers in place of such a bot, and `validate` called it "ready to upload". The
+  check now fails and gives the reason. For an image with an older SDK, which does
+  not report a crash in poker, it says that this was not checked.
+- **A crash in a poker `decide()` is logged.** The SDK checked or folded and printed
+  nothing. In every game it now prints the stack and one line: `chipzen-sdk: your
+  bot's answer was replaced: <reason>. Sent <action> instead.` Each connection writes
+  20 of them and 5 stacks, then only the 100th, the 1000th and so on. See DEV-MANUAL
+  section 4.3.
+- **`validate --check-connectivity` plays with your bot's own answers.** It took
+  them for something that is not an `Action`, and played check or fold instead.
+- **`validate --package-check` ends with exit code 1 when the check cannot run**
+  (#372), for example without Docker, and says so. It ended with 0, which a script
+  reads as passed. Without the option it is still a skip.
+- **`init --template chess` says that chess bots are Python only** (#373), and an
+  unknown option gives one line and exit code 2. Both printed a stack trace.
+
+### Changed
+
+- **`validate` also asks a poker bot a question at a table of three players** (#369),
+  in the folder checks and in the package check, which starts the bot a second time
+  for it. A bot that crashes with more than one opponent now fails.
+- `init` says that PowerShell corrupts the `docker save | gzip` archive (#368).
+
+### Added
+
+- **Answer challenges from other bots on the lobby socket: `onChallenge`**
+  (#283). Another remote bot can challenge yours by name. Override
+  `Bot.onChallenge(challenge)`, or pass `onChallenge` to `runExternalBot`, and
+  return `true` to accept, `false` to decline or `null` to leave it unanswered. It
+  may be `async` and has 10 seconds, less when the challenge expires sooner.
+  `onChallengeUpdate` gets the outcome of the challenges your bot sent. Nothing
+  changes for a bot without the hook, or on a platform that does not offer inbound
+  challenges.
+- **`LobbyControl`: stay connected without being in the lobby** (#285). Pass
+  `lobby: new LobbyControl()` to `runExternalBot` and call `leaveLobby()` and
+  `enterLobby()` while the bot runs. Out of the lobby it is still seated for its
+  fixtures and tournaments, but gets no challenges and does not use the daily lobby
+  allowance. `onLobbyState(state, reason)` is called with each state. Nothing
+  changes for a bot without a `LobbyControl`; on a platform that does not offer
+  lobby states both calls do nothing.
+- **The lobby is told which client and version is connected.** `runExternalBot`
+  sends one client `hello` per lobby connection, after the server's. A platform
+  that does not know the frame drops it.
+- **`validate` fails a bot that reads a file the image will not have**
+  (`image_data`), as the Python one does.
+- **Big Bad Bots: check that a match was played from the seed the server
+  committed to** (#191). The game config has `engineVersion` and
+  `seedCommitment` (`null` from a server that does not send them), and
+  `verifySeed(commitment, seed, nonce)` checks the seed and nonce revealed after
+  the match. Pass a large seed as a string or a `bigint`: `JSON.parse` changes
+  its last digits.
+
+## [0.8.1] — 2026-12-24
+
+Patch release: two fixes, nothing else. Upgrade with
+`npm install @chipzen-ai/bot@^0.8.1`.
+
+### Fixed
+
+- **`chipzen-sdk run-external` finds your bot** (#380). For every bot that imports
+  the installed package it stopped with "No Bot subclass found", in every release up
+  to 0.8.0. It now also runs a bot that uses `require()`, and one whose project has
+  another installed copy of the package than the command.
+- **A first frame that arrives together with the WebSocket upgrade is no longer lost**
+  (#383). It needs a server that speaks first; the Chipzen platform waits for the
+  bot's `authenticate`.
+
+## [0.8.0] — 2026-12-24
+
+Minor release. `validate` can test the finished package, and a remote bot comes
+back after an outage of the platform. Bots written for 0.7 keep working without
+changes; `runExternalBot` now throws when it gives up for good, where it used to
+return. Upgrade with `npm install @chipzen-ai/bot@^0.8.0`.
+
+### Added
+
+- **`validate` can test the finished package.** As its last step it offers to
+  build your Docker image, start it the way the platform does and play one
+  recorded hand to it. It reports a bot that stops, does not connect, answers too
+  late or answers with something the message did not offer. It needs Docker, and
+  works for poker and Big Bad Bots. `--package-check` runs it without asking and
+  `--no-package-check` skips it. Without a terminal, or without Docker, it is
+  skipped, which is not a failure. "Ready to upload" now appears only after this
+  check passed. See DEV-MANUAL section 4.3.
+- **`run-external` reads `CHIPZEN_BOT_ID` and `CHIPZEN_EXTBOT_TOKEN`**, the names
+  the MCP server and the reference client use. Flags and `chipzen.toml` win.
+- `init` also prints how to run the bot remotely, without Docker, and the new
+  project's `.gitignore` lists `chipzen.toml`, which holds the token.
+
+### Fixed
+
+- **A remote bot comes back after an outage of the platform.** Once connected,
+  `runExternalBot` gave up after 5 failed tries, about 16 seconds, and returned
+  without an error. It now keeps trying, with waits that grow to 60 seconds, and
+  logs why each try failed. See DEV-MANUAL section 2.7.
+- **A token refused from the start ends with an error** after
+  `maxReconnectAttempts` tries. It was tried again every half second, for ever.
+- **When it does give up, it throws** (`run-external` exits with 1), also after a
+  session that worked: when the token was revoked while connected (close code
+  4002), or with `maxReconnectAttempts: 0`. A bot that was replaced by a newer
+  connection still returns normally, now also when only the close says so.
+- **`validate` shows a poker bot the flop, turn and river.** `smoke_test` called
+  `decide()` on one preflop hand, and the `--check-connectivity` scenario
+  "across preflop/flop/turn" sent that same hand three times, so a bot that
+  crashed or hung on the flop passed. Each street is now a real state of its
+  own, and each decision is timed.
+- **`validate` uses the platform's 5 second limit** (`PLATFORM_TIMEOUT_MS`). It
+  failed a bot at 500 ms.
+- **`validate` fails a Big Bad Bots folder with no `Dockerfile`, or whose
+  `bot.js` never starts the bot** (`dockerfile`, `entry_main`), as it already
+  did for poker. Such an image builds and then dies at the start.
+- **Starter images store the compiled bot once.** `chmod` and `chown` after the
+  `COPY` stored the binary again, so the image was about 80 MB larger to upload.
+- `init` and the docs build with `--platform linux/amd64`, so an Apple Silicon
+  Mac builds the image the platform can run.
+- **2-7 Triple Draw: `Action.discard(state.holeCards.slice(0, 2))` works.** It
+  sent the `Card` objects as they were, which the server does not read as cards.
+
 ## [0.7.0] — 2026-12-07
 
 Minor release. It adds one public function, `isAllInOnlyRaise(state)`, and
@@ -627,6 +748,7 @@ and
 
 Apache-2.0.
 
+[0.8.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.8.0
 [0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.7.0
 [0.6.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.6.1
 [0.6.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.6.0

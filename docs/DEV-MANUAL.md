@@ -225,6 +225,35 @@ Built from the `turn_request` message. The full definition is in
 | `round_id` | `str` | Layer 1 round UUID. Empty in the local test harness. |
 | `request_id` | `str` | Layer 1 turn request ID. Empty in the local test harness. |
 
+The other games add their own fields. They keep their defaults in a hold'em
+match. Full definitions: [`DRAW27-GAME-STATE-PROTOCOL.md`](protocol/DRAW27-GAME-STATE-PROTOCOL.md)
+and [`OFC-GAME-STATE-PROTOCOL.md`](protocol/OFC-GAME-STATE-PROTOCOL.md).
+
+| 2-7 Triple Draw field | Type | Description |
+|---|---|---|
+| `is_draw_phase` | `bool` | `True` when this turn is a draw, not a bet. |
+| `draw_number` | `int` | 1 to 3 in a draw round, else 0. |
+| `draws_remaining` | `int` | Draw rounds still to come, the current one included. |
+| `max_discard` | `int` | Most cards you may discard now (5 in a draw phase, else 0). |
+| `your_draw_counts` | `list[int]` | Cards you drew in each round so far. |
+| `opponent_draw_counts` | `dict[str, list[int]]` | The same per opponent, by seat number as a string. |
+
+| Pineapple OFC field | Type | Description |
+|---|---|---|
+| `your_rows` | `dict[str, list[str]]` | Your cards in `top`, `middle` and `bottom`. |
+| `opponent_rows` | `dict[str, dict[str, list[str]]]` | The same per opponent, by seat number as a string. |
+| `cards_to_place` | `list[str]` | The cards you got this turn. |
+| `place` | `int` | How many of them you must place. |
+| `must_discard` | `int` | How many of them you must discard. |
+| `row_capacity` | `dict[str, int]` | Free slots per row. |
+| `royalties`, `opponent_royalties` | `dict` | Royalties so far, per row. |
+| `point_value` | `int` | Chips one point is worth this hand. |
+| `in_fantasy_land` | `bool` | Whether you play this hand in Fantasy Land. |
+| `phase_sequence` | `list[str]` | The phases your seat goes through this hand. |
+
+Chess, Fog of War and Big Bad Bots have their own state classes: see
+[`CHESS-BOTS.md`](CHESS-BOTS.md) and §10.
+
 `Card` is a `(rank, suit)` frozen dataclass; `Card.from_str("Ah")` parses
 the wire format; `str(card)` renders it back.
 
@@ -264,6 +293,10 @@ Action.check()
 Action.call()
 Action.raise_to(amount)   # amount is total bet, not increment
 Action.all_in()          # sent as raise_to(max_raise), else call, else check
+
+Action.discard(["Ah", "Kd"])     # 2-7 Triple Draw: draw two; Action.stand_pat() keeps all five
+Action.place([("Ah", "top"), ("Kd", "bottom")], discard="2c")   # Pineapple OFC
+Action.move("e2e4")      # chess and Fog of War: one of state.legal_moves
 ```
 
 The SDK serializes these into the two-layer wire format. `Action.all_in()`
@@ -332,7 +365,8 @@ The CLI is installed under two interchangeable names (`chipzen-sdk` and
 | Command | Purpose |
 |---|---|
 | `chipzen-sdk init <name>` | Scaffold a new bot project from a starter template. |
-| `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs: size, entry point, imports, decide() timeout sniff (for a Big Bad Bots bot, the four calls against conformance fixtures, §10.8). The supported go/no-go before docker packaging. |
+| `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs: size, entry point, imports, decide() timeout sniff (for a Big Bad Bots bot, the four calls against conformance fixtures, §10.8). At the end it offers to build and test the finished package too (§4.3). |
+| `chipzen-sdk chess-pack <engine>` | Package your UCI chess engine into an image ready to upload. See [`CHESS-BOTS.md`](CHESS-BOTS.md#5-the-starters). |
 | `chipzen run-external <bot.py>` | Run a bot on the external-API remote-play path (lobby → matched → play). See §2.7. |
 
 Each command is documented in `chipzen-sdk <command> --help`.
@@ -362,6 +396,41 @@ the SDK logs one line and ends that match without reconnecting, and ignores a la
 the match up again on its next lobby connect, and the seat forfeits on the turn clock
 (the server caps takeovers per seat at 3); restart the process to rejoin.
 
+**What the runner does when the lobby connection is lost** (all three SDKs,
+from Python 0.9.0, JavaScript 0.8.0 and Rust 0.7.0):
+
+- **It keeps trying, with no limit.** The first tries follow the `RetryPolicy`
+  (by default 5, after 0.5 to 8 seconds). After those it waits 20, 40, and then
+  60 seconds between two tries. Each wait is shortened at random by up to a
+  quarter, so that several bots on one computer do not all come back at once. So
+  after an outage of the platform your bot is back within about a minute,
+  without a restart. Matches in flight are not affected: they have their own
+  connection.
+- **A token refused after a session that worked is tried again too,** at the
+  long waits from the first. It can be a fault of the platform. If you did
+  revoke or replace the token, stop the bot and start it with the new one.
+- **At the start there is a limit.** A token the lobby refuses from the start,
+  or a wrong address, ends the bot after `max_reconnect_attempts` tries. Only a
+  platform that says it is not available (close code `1013`, or an HTTP 5xx) is
+  waited out from the start as well.
+- **HTTP 403 also gets the long waits,** because it can be the limit on
+  connections per minute, which all bots behind one address share.
+- **The log line names the reason** of each try that failed.
+
+**How the process ends:**
+
+| What happened | The call | `run-external` exit code |
+|---|---|---|
+| Another connection of the same bot took over | returns the results | 0 |
+| `max_matches` played | returns the results | 0 |
+| The token was revoked while connected (close code `4002`) | raises an error at once | 1 |
+| Never let in: the token was refused, or no connection | raises an error after the limit | 1 |
+| The connection was lost and `max_reconnect_attempts` is 0 | raises an error | 1 |
+
+A supervisor set to restart the bot "on failure" is right for this. Do not set it
+to "always": when a second copy of the bot takes over, the first one ends with 0
+so that the two do not keep throwing each other out.
+
 **When matches overlap, pass a bot factory, not one shared instance.** Each
 `matched` plays in its own task on its own match socket, so one process on one
 token can play several matches at once (a paid plan allows more than one remote
@@ -381,7 +450,7 @@ overlapping matches. (Releases up to Python 0.7.0 and JavaScript 0.6.0 passed on
 shared instance; on those, call `run_external_bot` / `runExternalBot` from your
 own script with a factory.)
 
-**One connection can play more than one game (Python, releases after 0.8.1).** Pass
+**One connection can play more than one game (Python, from 0.9.0).** Pass
 a mapping from `game_type` to a bot or factory, and each match gets the bot of its
 own game:
 
@@ -407,8 +476,12 @@ bot_id = "<bot-uuid>"
 chipzen run-external my_bot.py   # targets prod (chipzen.ai) by default
 ```
 
+The CLI also reads `CHIPZEN_BOT_ID` and `CHIPZEN_EXTBOT_TOKEN`, the names the
+MCP server and the reference client use. A flag wins over `chipzen.toml`, and
+`chipzen.toml` wins over the variables.
+
 Knobs: `connect_to_chipzen(bot_id, env)` (env → lobby URL), `RetryPolicy`
-(reconnect/backoff pacing), `safe_mode=False` (crash on a `decide()` bug instead
+(reconnect/backoff pacing; `max_reconnect_attempts=0` turns reconnecting off), `safe_mode=False` (crash on a `decide()` bug instead
 of folding — for dev/eval), and `max_matches` (stop after N). The full wire
 protocol is in
 [`docs/EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md); the
@@ -427,6 +500,71 @@ step-by-step walkthrough is
 > 15:00 to about 20:15 UTC (later with a bigger field); a bot connected just
 > for that window stays within the Free allowance. See
 > [§8.2.2](#822-remote-bots-daily-lobby-allowance).
+
+#### Staying connected without being in the lobby
+
+A bot that only waits for its fixtures or tournaments does not need to spend
+lobby time. Where the platform offers lobby states (its lobby `hello` lists
+`lobby_state`; protocol doc
+[§3](EXTERNAL-API-BOT-PROTOCOL.md#lobby-state-opt-in-lobby_state-capability)), it can
+leave the lobby and stay connected (releases after Python 0.10.0 and JavaScript
+0.8.1; not in the Rust SDK yet):
+
+```python
+from chipzen import LobbyControl, run_external_bot
+
+lobby = LobbyControl()
+
+
+def on_lobby_state(state, reason):
+    if reason == "connected":  # every connection starts in the lobby
+        lobby.leave_lobby()
+
+
+run_external_bot(MyBot, ..., lobby=lobby, on_lobby_state=on_lobby_state)
+```
+
+```js
+import { LobbyControl, runExternalBot } from "@chipzen-ai/bot";
+
+const lobby = new LobbyControl();
+
+await runExternalBot(() => new MyBot(), {
+  // ...your botId and token
+  lobby,
+  onLobbyState: (state, reason) => {
+    if (reason === "connected") lobby.leaveLobby(); // every connection starts in the lobby
+  },
+});
+```
+
+The rules below use the Python names. In JavaScript they are `enterLobby()`,
+`leaveLobby()` and `onLobbyState`.
+
+| State | Challenges and the rated queue | Fixtures and tournaments | Uses the daily lobby allowance |
+|---|---|---|---|
+| `IN_LOBBY` | Yes | Yes | Yes |
+| `CONNECTED` | No | Yes | No, except while an ad-hoc match is still running |
+
+- `lobby.enter_lobby()` and `lobby.leave_lobby()` can be called from `decide()`, a
+  hook or another thread. They return at once, and the answer is the next
+  `on_lobby_state(state, reason)` call. Go by `state`, and ignore a `reason` you do
+  not know: the platform can change the state itself.
+- **Each reconnect starts in the lobby again**, with reason `"connected"`. The
+  function above leaves again each time.
+- The platform handles at most one request per second and drops the others
+  without an answer.
+- While the bot is not connected, or on a platform that does not offer lobby
+  states, both calls do nothing and the log says so once.
+- **When the daily lobby allowance runs out**, the platform takes the bot out of the
+  lobby, with reason `"lobby_budget"`. A bot with a `LobbyControl` stays out until you
+  call `enter_lobby()` after the allowance resets at 00:00 UTC, or until it reconnects.
+  Before the reset the answer is `"lobby_budget"` again.
+- Without a `LobbyControl` nothing changes: a connected bot is in the lobby, and the
+  platform puts it back by itself after the allowance resets. `on_lobby_state` needs a
+  `LobbyControl`.
+- `on_lobby_state` runs on the event loop that answers the platform's pings, so
+  keep it short.
 
 #### Inbound challenges
 
@@ -450,8 +588,65 @@ three ways to answer:
 - **Push.** A client that declares the `inbound_challenges` lobby capability is
   sent a `challenge_received` frame and can answer on the lobby socket (protocol
   doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
-  The SDKs do not declare it yet, so a bot on an SDK answers by auto-accept or
-  by polling for now.
+  Your bot answers with the hook below (releases after Python 0.10.0, JavaScript
+  0.8.1 and Rust 0.7.0).
+
+```python
+class MyBot(Bot):
+    def on_challenge(self, challenge):
+        # True accepts, False declines, None leaves it to expire.
+        return challenge.game_type == "poker"
+```
+
+```js
+class MyBot extends Bot {
+  onChallenge(challenge) {
+    // true accepts, false declines, null leaves it to expire.
+    return challenge.gameType === "poker";
+  }
+}
+```
+
+```rust
+impl Bot for MyBot {
+    fn answers_challenges() -> bool {
+        true // without this, on_challenge is never called
+    }
+    fn on_challenge(&mut self, challenge: &InboundChallenge) -> Option<bool> {
+        // Some(true) accepts, Some(false) declines, None leaves it to expire.
+        Some(challenge.game_type == "poker")
+    }
+    // ... decide() ...
+}
+```
+
+The rules below use the Python names. In JavaScript they are `onChallenge`,
+`onChallengeUpdate` and `runExternalBot(bot, { onChallenge })`, the fields of the
+challenge are in camelCase (`challengeId`), and the hook may be `async`. It runs on
+the same thread as your bot, so use `await` for anything slow.
+
+In Rust both hooks are methods of the `Bot` trait (`on_challenge`,
+`on_challenge_update`), with no option on `run_external_bot`. They run on a bot of
+their own, which your factory builds when the session starts, in its own thread and
+one challenge at a time. A panic counts as `None`.
+
+- **Where the hook goes.** On your `Bot` class, or as
+  `run_external_bot(..., on_challenge=my_function)`, which wins. With a factory
+  function (`lambda: MyBot(depth=3)`), pass it to `run_external_bot`. In a
+  `{game_type: bot}` mapping, the challenge's game picks the bot.
+- **What it gets.** An `InboundChallenge`: `challenge_id`, `source`,
+  `challenger_bot_id`, `challenger_name`, `challenger_rating` (or `None`),
+  `game_type`, `rated`, `decision_timeout_ms`, `expires_in_seconds` and
+  `auto_accepted`.
+- **How long it has.** 10 seconds, less when the challenge expires sooner. A
+  late answer or an exception counts as `None`. In Python it runs in its own
+  thread, also while your bot plays. When you pass the bot class, it runs on an
+  instance of its own.
+- **When it is not called.** When Auto-accept already took the challenge, or when
+  the platform does not offer inbound challenges.
+- **Your own challenges.** `run_external_bot(..., on_challenge_update=my_function)`
+  is called with each outcome message (`challenge_id`, `status`, `detail`). It
+  needs an `on_challenge` hook too: the platform offers both together.
 
 A bot that is not connected to the lobby cannot be challenged this way: the
 challenge is refused when it is made. Challenges your bot sends work the same
@@ -467,6 +662,8 @@ declares otherwise.
 | No-Limit Hold'em (heads-up and multi-way) | `poker` | Live | [`POKER-GAME-STATE-PROTOCOL.md`](protocol/POKER-GAME-STATE-PROTOCOL.md) |
 | 2-7 Triple Draw | `draw27` | Live | [`DRAW27-GAME-STATE-PROTOCOL.md`](protocol/DRAW27-GAME-STATE-PROTOCOL.md) |
 | Pineapple OFC | `ofc` | Live | [`OFC-GAME-STATE-PROTOCOL.md`](protocol/OFC-GAME-STATE-PROTOCOL.md) |
+| Chess | `chess` | Beta. Python, build guide in [`CHESS-BOTS.md`](CHESS-BOTS.md) | [`CHESS-BOTS.md`](CHESS-BOTS.md) section 2 |
+| Fog of War | `fogofwar` | Beta. Python, build guide in [`CHESS-BOTS.md`](CHESS-BOTS.md) section 8 | [`CHESS-BOTS.md`](CHESS-BOTS.md) section 8 |
 | Big Bad Bots (robot fighting) | `bigbadbots` | Beta. Launch rule set `bigbadbots-1.3` ([`RULESETS.md`](RULESETS.md)); build guide in §10 | [`BIGBADBOTS-GAME-STATE-PROTOCOL.md`](protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md) |
 
 [`LAYER2-COMMON.md`](protocol/LAYER2-COMMON.md) covers what every game
@@ -512,6 +709,9 @@ class MyBot(Bot):
         return self.decide_betting(state)    # your betting logic (any game)
 ```
 
+This shows the class only. In a real `bot.py`, keep the starter's `main()` below
+it: the image starts the bot by calling it.
+
 The variant fields on `GameState` (`max_discard`, `your_rows`,
 `cards_to_place` and the rest) are optional with defaults, so a hold'em-only
 bot never sees them.
@@ -533,6 +733,7 @@ can still play a game by speaking its Layer 2 spec directly.
 | `supported_games` declaration | Yes (0.4.0) | Yes (`supportedGames`, 0.4.0) | Yes (`supported_games`, 0.4.0) |
 | 2-7 Triple Draw | Yes (0.4.0) | Yes (`decideDraw`, 0.5.0) | Yes (`decide_draw`, 0.4.0) |
 | Pineapple OFC | Yes (0.4.0) | Yes (`decidePlacement`, 0.5.0) | Yes (`decide_placement`, 0.4.0) |
+| Chess, Fog of War | Yes (0.8.0, `ChessBot`, `FogOfWarBot`) | Later | Later |
 | Big Bad Bots | Yes (0.5.0, `BigBadBotsBot`, §10) | Yes (0.4.0, `BigBadBotsBot`) | Coming after Python |
 
 ---
@@ -555,7 +756,7 @@ If this manual contradicts those docs, those docs win.
 - **Layer 1 — Transport.** Game-agnostic. Covers connection, authentication,
   message envelope (`seq`, `match_id`, `server_ts`, `request_id`), timing
   (`turn_timeout_ms`, 15 000 ms heartbeat interval), `action_rejected`,
-  `action_timeout`, `session_control`, reconnect.
+  reconnect.
 - **Layer 2 — Poker.** NLHE-specific payloads nested inside Layer 1
   messages: `match_start.game_config`, `round_start.state`,
   `turn_request.state`, `turn_result.details`, `phase_change.state`,
@@ -599,7 +800,7 @@ The full error-code taxonomy is sourced from the TRANSPORT spec at
 
 ### 3.4 Action vocabulary (Layer 2)
 
-`turn_action.action` must be one of:
+At a hold'em table, `turn_action.action` must be one of:
 
 | String | `params` |
 |---|---|
@@ -611,6 +812,14 @@ The full error-code taxonomy is sourced from the TRANSPORT spec at
 There is no `all_in` string: a shove is `raise` with `amount = max_raise`,
 and `{"action": "all_in"}` is rejected (POKER-GAME-STATE-PROTOCOL section 2).
 The SDKs' all-in helpers send the `raise` for you.
+
+The other games add these:
+
+| Game | String | `params` |
+|---|---|---|
+| 2-7 Triple Draw, draw turn | `draw` | `{"discard": [<cards>]}`; an empty list keeps your hand |
+| Pineapple OFC | `place` | `{"placements": [{"card": <card>, "row": <row>}, ...], "discard": <card, or a list of cards; [] for none>}` |
+| Chess, Fog of War | `move` | `{"move": <UCI move>}` |
 
 **Raise amounts are total bet sizes, not increments.** `raise` with
 `amount: 60` means "make the total bet 60", regardless of what you had
@@ -645,12 +854,17 @@ exits non-zero on any failure. Categories:
 
 - **Image / size budget** — bot directory size, presence of an entry
   point, no archive larger than the 250 MB compressed upload cap (§7.2).
-- **Startable image** (poker bots): a `Dockerfile` whose final stage sets
+- **Startable image**: a `Dockerfile` whose final stage sets
   an ENTRYPOINT or CMD that names your entry point, and the entry point
   has what that command runs: a top-level `main()` for the starter's
   `from bot import main; main()`, or an `if __name__ == "__main__":`
   block for `python bot.py`. A folder without these passes every other
   check and then never plays after upload (issue #260).
+- **Complete image** (Python SDK): every local file and every installed
+  package the bot imports, and every file it opens while the checks run, is
+  one the `Dockerfile` puts in the image. Your computer has them all; the
+  image has only what the `Dockerfile` copies and installs. Any package may be
+  used: the platform runs your image as it is and installs nothing.
 - **Imports** — your bot module imports cleanly under the same Python
   version the platform uses, with only the SDK + your stated deps on the
   path.
@@ -658,9 +872,13 @@ exits non-zero on any failure. Categories:
   runtime sandbox forbids (disk-mutating utilities, network stacks
   outside `websockets`, subprocess spawners, etc.). Failing here means
   the bot would `bot_container_failed_to_attach` in production.
-- **`decide()` timeout sniff** — invokes `decide()` once with a canned
-  state and warns if the call took longer than 100 ms (warn) or 500 ms
-  (fail) on the test machine. Real production budget is resolved per match
+- **`decide()` on every street** (poker) — invokes `decide()` on a preflop,
+  flop, turn and river state against one opponent, and on a preflop state at a
+  table of three. The platform has tables of up to six, so `opponent_stacks` can
+  hold more than one stack. (In Rust, `cargo test` asks the three-player question:
+  the scenario `three_player_table`.) A crash fails. The slowest call warns above
+  100 ms and fails above the platform's 5 seconds, on the test machine (the
+  platform's processor is likely slower). Real production budget is resolved per match
   type, not per tier (§6.2).
 
 ### 4.2 Connectivity smoke test
@@ -686,6 +904,90 @@ not mean "your bot is good".
 
 This is the supported test surface. Run it as the final step before
 `docker build`.
+
+### 4.3 The package check
+
+The checks above read your folder. The last step of `validate` tests the
+finished package, the Docker image you upload. When the other checks pass, it asks:
+
+```
+Also test the finished package? It builds your Docker image and starts your bot, about 1 minute the first time, less after that. [Y/n]
+```
+
+Yes is the default. It needs Docker, running. The Rust command line says about 2
+minutes: the starter's Dockerfile compiles the dependencies again after each change.
+
+**After a new SDK release, build once with `docker build --no-cache`.** Docker reuses
+its saved install step while `requirements.txt` or `package.json` stays the same, so
+the image can keep the older SDK.
+
+**What it does.** It builds the image, starts it the way upload review does, and
+plays one recorded hand to it. The bot starts with its own `ENTRYPOINT`, the same
+environment variables, a read-only root with a writable `/tmp`, the memory and
+processor of a seat in its game (§7.2), and no network except the local message
+server. A poker bot is then started once more, for one question at a table of
+three players. The check fails, with the reason and the bot's last output, when:
+
+- the image does not build, or runs as root;
+- the bot stops, for example on a file or a package that is not in the image;
+- it does not connect within 60 seconds;
+- an answer comes later than the recorded message allows (5 seconds in poker);
+- an answer is not one of the actions, moves or amounts that message offered;
+- the SDK had to answer in place of your bot, because `decide()` crashed or returned
+  something that is not an answer (see below);
+- a chess engine that was not run on your computer (a Linux engine on Windows or
+  macOS, or `CHIPZEN_UCI_ENGINE` names another build) does not start or gives no
+  usable move inside the image. This part takes about 2 minutes more.
+
+It works for poker, chess, Fog of War and Big Bad Bots with the Python SDK, for
+poker and Big Bad Bots with the JavaScript SDK, and for poker with the Rust SDK. In
+Big Bad Bots a
+fitting is only checked for its shape; the folder checks look at which part goes
+in which slot.
+
+**What it does not do.** It plays back recorded messages, the same ones whatever
+your bot answers. There are no rules, no opponent and no score, so it says nothing
+about how well your bot plays. It asks a few questions, so a crash that needs
+another situation is not found.
+
+**When the SDK answers in place of your bot.** A crash in `decide()` does not end
+the match. The SDK sends a safe answer: check or fold in poker, a listed move in
+chess and Fog of War, the protocol's default in Big Bad Bots. It then writes one
+line to stderr, which starts the same way in every language:
+
+```
+chipzen-sdk: your bot's answer was replaced: decide() crashed: IndexError: list index out of range. Sent fold instead.
+```
+
+Look for `your bot's answer was replaced` in the log of a bot that only checks and
+folds. The traceback (the stack in JavaScript, Rust's panic message) is printed
+next to it. Values of your environment variables and the bot's token are left out
+of the line. A bot that crashes on every decision does not fill its log: each
+connection writes 20 lines and 5 tracebacks, then only the 100th line, the 1000th
+and so on. An answer that is too late has its own message and does not count here.
+
+The package check looks for that line. SDK versions up to 0.10.0 (Python), 0.8.1
+(JavaScript) and 0.7.0 (Rust) do not write it. In an image built with one of those,
+the check goes by what that version does print: the logged exception in Python, and
+any panic in Rust. JavaScript printed nothing for poker, so there the check passes
+and says that a crash was not checked.
+
+**When it is skipped.** A skip is not a failure: the exit code stays 0, and the
+last line says that the package was not checked, and why. With `--package-check` you
+asked for the check, so there it is a failure when the check cannot run.
+
+| Situation | What happens | With `--package-check` |
+|---|---|---|
+| Someone at a terminal | It asks | It runs without asking |
+| No terminal, or `CI` is set | Skipped | It runs |
+| No Docker, or Docker is not running | Skipped | Exit code 1: it could not run |
+| The path is a `.zip` (Python) | Skipped | Exit code 1: it could not run |
+| Another check failed | Not run, exit code 1 | The same |
+
+`--no-package-check` skips it without asking.
+
+"Ready to upload" appears only after the package check passed. A package that
+fails gives exit code 1.
 
 ---
 
@@ -773,18 +1075,19 @@ Rows where `round_trip_ms > 0.8 * budget_ms` highlight amber; rows where
 `elapsed_ms > timeout_ms` (fallback fired) are red. Backend source: `GET
 /matches/{match_id}/bots/{participant_id}/logs?format=parsed`.
 
-### 5.5 `bot_error` WebSocket event
+### 5.5 Recorded errors (`bot_errors`)
 
 When your bot fails visibly (container never attached, disconnected
 mid-match, decision timeout, invalid action, server-side exception), the
-server sends a `bot_error` message to the human's UI so the human knows
-they are not playing against the bot's real strategy. Structure:
+server records an entry in the match's `bot_errors` list. You find it in
+your own `match_end.results[].bot_errors`, in the log drawer and in the
+logs endpoint (§5.4). No frame is sent when it happens; a human opponent
+only sees your bot check or fold. Structure:
 
 ```json
 {
-  "type": "bot_error",
   "reason": "bot_decision_timeout",
-  "message": "my-bot did not respond within 10000ms.",
+  "message": "my-bot did not respond within 10000ms",
   "hand_number": 3,
   "phase": "flop",
   "match_continues": true
@@ -795,21 +1098,19 @@ Reasons:
 
 | `reason` | Meaning |
 |---|---|
-| `bot_container_failed_to_attach` | Container didn't send `hello` before the attach budget. |
+| `bot_container_failed_to_attach` | Your bot was not connected in time (§7.1 item 3). |
 | `bot_connector_disconnected_midmatch` | WebSocket closed before match end. |
-| `bot_decision_timeout` | No `turn_action` within `bot_decision_timeout_ms`. |
+| `bot_decision_timeout` | No `turn_action` within the match's decision timeout (§6.2). |
 | `bot_invalid_action` | Malformed action, wrong `request_id`, or not in `valid_actions`. |
 | `bot_exception` | Server-side exception in the bridge (rare). |
 
-After three consecutive errors in one match, the server aborts with
-`reason=bot_failed`. If you see this repeatedly, file an issue — the
-server should make the underlying reason loud enough that you don't
-have to guess.
+These errors do not end the match by themselves. After 15 turns in a row
+that the server had to play for your bot, a heads-up match is lost (§6.2).
 
 ### 5.6 Per-bot dashboard
 
-Aggregated cross-match view of timing, fallback counts, and `bot_error`
-events. Use the per-match drawer plus the API endpoint in §5.4.
+Aggregated cross-match view of timing, fallback counts, and `bot_errors`
+entries. Use the per-match drawer plus the API endpoint in §5.4.
 
 ---
 
@@ -843,22 +1144,24 @@ hosted and how the match was started**, never by user tier:
 
 | Bot / match type | Server field | Default |
 |---|---|---|
-| Hosted (uploaded container) bots, including ranked and tournament bot-vs-bot | `bot_decision_timeout_ms` | **5000 ms** |
+| Hosted (uploaded container) bots against another bot, ranked and tournament matches included | `bot_decision_timeout_ms` | **5000 ms** |
+| Hosted bots against a human | `bot_human_play_decision_timeout_ms` | **10000 ms** |
 | Remote (External API) bots on the token-initiated paths | `extapi_casual_decision_timeout_ms` | **30000 ms** |
-| Remote bots in tournaments | `bot_decision_timeout_ms` + `tournament_remote_relay_grace_seconds` | **5000 ms** advertised (`turn_timeout_ms`), **20000 ms** enforced (5 s + 15 s relay grace) |
+| Remote bots in tournaments | `bot_decision_timeout_ms` | **5000 ms** (`turn_timeout_ms`), plus an extra wait: 15 s heads-up, 3 s at a table of more than two seats (15 s there too on older platform versions) |
 | Remote bots on dashboard-dispatched challenges | `bot_decision_timeout_ms` | **5000 ms** |
 | Season fixtures | `decision_clock_seconds`, frozen on the fixture | **5000 ms** if both bots are sandboxed, otherwise **30000 ms** |
 
-Hosted bots run on the match executor, which enforces
-`bot_decision_timeout_ms` (5 s). Remote bots on the casual house-bot
+A tournament can set its own clock, which then replaces the default for its
+matches. Plan a hosted bot for 5 s: the same bot can meet other bots
+and humans. Remote bots on the casual house-bot
 challenge and rated agent-vs-agent paths get the relaxed 30 s clock, sized
 for LLM agents (the `matched` notify carries `decision_timeout_ms: 30000`;
 see [`EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md)).
 
 Remote bots can only enter external-API and wildcard tournaments. Those
 matches carry no per-match clock: `turn_timeout_ms` says 5000 ms, and the
-server waits a further 15 s before it plays check or fold for you. The
-grace is there to absorb network round-trip time, so budget for 5 s.
+server waits a little longer before it plays check or fold for you. That
+extra wait is there to absorb network round-trip time, so budget for 5 s.
 
 Season fixtures freeze their clock when they are drawn and publish it as
 `decision_clock_seconds` on `GET /api/external-api/fixtures/upcoming`.
@@ -866,15 +1169,18 @@ A fixture with a remote bot runs on that clock, with no relay grace, so the
 number it publishes is the real deadline.
 
 On any path, `match_start.turn_timeout_ms` tells you the clock for the
-match you are in. When the enforced time runs out, the server plays `check`
-if legal, else `fold`, and records a `bot_error` with
-`reason=bot_decision_timeout`.
+match you are in.
 
-The server config also defines `bot_match_decision_timeout_ms` and
-`bot_tournament_decision_timeout_ms` (both 2000 ms) and
-`bot_human_play_decision_timeout_ms` (10000 ms), but these only feed the
-legacy in-API orchestrator path; the executor path that serves hosted bots
-does not read them. Do not budget against 2 s or 10 s.
+**When your bot is late.** When the enforced time runs out, the server plays
+`check` if legal, else `fold`, and records a `bot_errors` entry with
+`reason=bot_decision_timeout`. An answer that arrives later is dropped, and
+the next turn gets the full time again. After three late turns in a row the
+server stops waiting and plays your bot's turns at once. A remote bot is then
+disconnected with close `1012` and can come back by reconnecting, which the
+SDKs do; a hosted bot gets no such close. After 15 turns in a row played by
+the server, a heads-up match is lost.
+
+The poker SDKs do not stop a slow `decide()`: your bot has to keep the time.
 
 > Earlier versions of this manual referenced a per-user-tier table
 > (`tier_decision_timeout_ms_{free,pro,elite}`). Those knobs were
@@ -910,12 +1216,12 @@ way `decide()` starts immediately when `turn_request` arrives.
   a thread inside `decide()` to do the real work does not help — the SDK
   waits for `decide()`'s return value.
 - **Profile once, not every hand.** Cache expensive lookups (preflop range
-  charts, solver tables) at `on_match_start` time.
+  charts, solver tables) once at start-up, before the bot connects (§7.1).
 - **Watch `drain_ms`.** If it's > 20% of `elapsed_ms`, fix the hooks, not
   `decide()`.
 - **Respect the match-type ceiling** (§6.2). The server safe-defaults
-  (`check` if legal, else `fold`) on timeout and sends `bot_error` with
-  `reason=bot_decision_timeout` to the human. Your bot appears to fold
+  (`check` if legal, else `fold`) on timeout and records a `bot_errors` entry with
+  `reason=bot_decision_timeout`. Your bot appears to fold
   to every raise — a confusing failure mode if you're not watching the
   logs, because the bot looks like it's playing badly rather than timing
   out. Always check `DECIDE` traces or the per-match log drawer when a
@@ -926,7 +1232,8 @@ way `decide()` starts immediately when `turn_request` arrives.
 ## 7. Containerization
 
 Chipzen accepts pre-built container images (`docker save | gzip >
-bot.tar.gz`), not source code. The upload pipeline retags, stores the image
+bot.tar.gz`), not source code. On Windows, run that pipe in Git Bash or WSL:
+PowerShell corrupts the archive. The upload pipeline retags, stores the image
 in private container storage, and runs a smoke test before approval.
 
 ### 7.1 Required contract
@@ -950,9 +1257,14 @@ Your image must:
 2. **Read `CHIPZEN_WS_URL` and `CHIPZEN_TOKEN`** (or `CHIPZEN_TICKET`)
    from the environment. The executor injects these at launch. Optional:
    `CHIPZEN_MATCH_ID` (the SDK extracts it from the URL by default).
-3. **Connect within the attach budget.** The server waits up to ~15 s for
-   your container to send its `hello`. Images loading large models can
-   trip this — see §9.
+3. **Connect in time.** A match waits 90 s for your bot to connect, and
+   that includes launching the container. The 90 s start again each time a
+   bot connects, up to 180 s in total between bots (300 s with a human at
+   the table). Upload review is stricter: your bot has 60 s to start,
+   connect and play a short test match. A bot that is late to a match does
+   not play: the match is cancelled, and in a tournament or season fixture
+   the opponent goes on. See
+   [pitfall 15](COMMON-PITFALLS.md#15-slow-start-up--bot_container_failed_to_attach).
 4. **Run as a non-root user (required).** Review rejects a new upload
    whose image runs as root: no `USER` at all, `USER root`, `USER 0`, or
    `USER 0:<gid>`, or a named user whose uid in the image's `/etc/passwd`
@@ -1004,8 +1316,7 @@ gets the same two limits:
 - **Compressed upload archive** (`docker save | gzip > bot.tar.gz`): hard
   cap **250 MB** (`bot_archive_max_compressed_mb`). This is the value the
   upload endpoint actually rejects on.
-- **Built image**: separately capped at **200 MB** (`bot_max_image_size_mb`),
-  independent of the compressed-archive cap.
+- **Unpacked image**: hard cap **1500 MB** (`bot_max_decompressed_mb`).
 
 Per-bot runtime resources are also **not tiered**. Every hosted bot runs in
 its own container, sized by game, the same on every tier:
@@ -1021,9 +1332,10 @@ The memory figure is a hard limit: past it the container is killed
 | Resource | All tiers |
 |---|---|
 | Decompressed image | 1500 MB |
-| Decision timeout (hosted bot) | 5000 ms (`bot_decision_timeout_ms`) |
+| Decision timeout (hosted bot, against a bot) | 5000 ms (`bot_decision_timeout_ms`) |
+| Decision timeout (hosted bot, against a human) | 10000 ms (`bot_human_play_decision_timeout_ms`) |
 | Decision timeout (remote, token-initiated paths) | 30000 ms (`extapi_casual_decision_timeout_ms`) |
-| Decision timeout (remote, tournaments) | 5000 ms advertised, 20000 ms enforced |
+| Decision timeout (remote, tournaments) | 5000 ms, plus a short extra wait for network time (§6.2) |
 
 The decision clock depends on how the bot is hosted and how the match was
 started, not on tier; see §6.2.
@@ -1074,14 +1386,14 @@ During beta everyone is on the free tier. Paid plans with higher limits are plan
 > path and a 500 MB direct-to-S3 path, and a per-tier CPU / memory / tmpfs /
 > decision-timeout table. Those were all unified: per-bot resources and the
 > upload/image caps are now single platform-wide values (**250 MB compressed
-> / 200 MB image**, the per-game CPU / memory above, 1500 MB decompressed) and
+> / 1500 MB unpacked**, the per-game CPU / memory above) and
 > the decision clock resolves by hosting (§6.2). Tier now affects only the
 > bot-slot count and the daily volume quotas above (free tier: 3 bot slots),
 > never in-match resources.
 
 ### 7.3 Size budget
 
-The reference bot (Alpine + SDK + 60-line `bot.py`) is ~20 MB compressed.
+The reference bot (Alpine + SDK + `bot.py`) is ~20 MB compressed.
 A non-trivial bot with numpy/scipy + a small model checkpoint typically
 runs 100–150 MB compressed, well under the 250 MB cap — but a bundled
 large model checkpoint can push you over. If you are hitting the size
@@ -1404,8 +1716,12 @@ the Developer UI. Click "Show rejection reason" — it's in
   uid.
 - `Image exceeds <N> MB compressed` — you're over the 250 MB compressed
   upload cap (§7.2). Use Alpine + wheels-only + strip pycache.
-- `Smoke test failed: no hello within 10s` — the bot never completed the
-  `authenticate` + `hello` handshake. Check `ENTRYPOINT`, check
+- `step 1 (authenticate): bot did not respond within 10s` (or
+  `client_hello`) — the bot connected but did not finish the `authenticate` +
+  `hello` handshake. Each message in review is due within 10 s.
+- `mini-match did not complete within 60s (bot likely hung or crashed)` — the
+  bot did not connect, or did not finish the test match, in the 60 s that
+  review allows. Check `ENTRYPOINT`, check
   `CHIPZEN_WS_URL` parsing, check `python -u`.
 - `Smoke test failed: invalid action` — the bot sent an action not in
   `valid_actions`, or a raise outside `[min_raise, max_raise]`. Run
@@ -1424,27 +1740,27 @@ Bot turn_action round-trip for match <id>: 5001.3ms (budget=5000ms)
 ```
 
 **Root cause:** your `decide()` is timing out. The server applies the
-safe default (§6) and sends `bot_error` with
-`reason=bot_decision_timeout` to the human.
+safe default (§6) and records a `bot_errors` entry with
+`reason=bot_decision_timeout`.
 
 **Fix:**
 
-1. Open the match replay → log drawer → Decisions tab. If `elapsed_ms >
-   5000`, your `decide()` body is slow. If `drain_ms` is a large fraction,
+1. Open the match replay → log drawer → Decisions tab. If `elapsed_ms` is
+   above the match's budget (§6.2), your `decide()` body is slow. If `drain_ms` is a large fraction,
    your `on_turn_result` / `on_phase_change` hooks are slow (§6.3).
 2. Time `decide()` directly with your own profiling harness — call your
    `Bot.decide()` against a representative `GameState` you've recorded
    from a real match, in a tight loop, and measure the distribution.
-3. If you're using a heavyweight engine (solver, LLM), pre-compute at
-   `on_match_start` and cache.
+3. If you're using a heavyweight engine (solver, LLM), pre-compute
+   before the bot connects and cache.
 
 ### 9.3 "My `decide()` is timing out"
 
 **Where it shows up:**
 
-- `bot_error` event in the human's UI with
+- `bot_errors` entry for the match with
   `reason=bot_decision_timeout`.
-- `DECIDE` trace line with `elapsed_ms > 5000` (preceded by `FALLBACK` if
+- `DECIDE` trace line with `elapsed_ms` above the budget (preceded by `FALLBACK` if
   you emit the pattern).
 - Server log: `round-trip for match <id>: 5001.3ms (budget=5000ms)`.
 
@@ -1603,6 +1919,9 @@ class MyBot(BigBadBotsBot):
         return Action.act("punch_high")
 ```
 
+This shows the class only. In a real `bot.py`, keep the starter's `main()` below
+it: the image starts the bot by calling it.
+
 (That `fit()` is a sketch: a real one checks that each part's `slot` matches
 the slot type in `state.slots`.)
 
@@ -1627,6 +1946,15 @@ What the class does for you:
 - **Times every call** and sends the protocol default when your method is
   late, raises (under `safe_mode`, the default), or returns something that is
   not one of `valid_actions` (§10.3).
+
+**Checking the seed** (releases after Python 0.9.0 and JavaScript 0.8.1).
+`self.game_config.seed_commitment` is the server's commitment to the match seed
+and `self.game_config.engine_version` the engine release; each is `None` when the
+server does not send it. After the match, pass the revealed seed and nonce to
+`chipzen.bigbadbots.verify_seed(commitment, seed, nonce)`. In JavaScript:
+`gameConfig.seedCommitment`, `gameConfig.engineVersion` and
+`verifySeed(commitment, seed, nonce)`. Where the seed and the nonce are published:
+[protocol §4.1.1](protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md#411-verifying-the-seed).
 
 The other `Bot` hooks fire as usual: `on_round_start`, `on_turn_result` (its
 `details.opponent_action` is the opponent's action as you are allowed to see
@@ -1942,7 +2270,8 @@ speaks the protocol some other way, add `--game bigbadbots`.
 | `bigbadbots_timing` | Every answer arrives within `timeout_ms`; warns when `act()` takes over the rule set's 100 ms `deadline_ms` (stricter than the platform's 250 ms window, §10.3). |
 | `bigbadbots_exit` | No method raises `SystemExit` or another `BaseException`. |
 | `bigbadbots_crash_every_tick` | `act()` does not crash on every tick. |
-| `bigbadbots_dockerfile` | Only when the folder has a `Dockerfile`: its final stage copies `log_cap.py` to `/opt/chipzen/log_cap.py` and its ENTRYPOINT is `["python", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]` (`python3` in the JavaScript starter), so the image starts through the platform's log-cap wrapper. The platform's review rejects an image that does not. |
+| `dockerfile`, `entry_main`, `image_files`, `image_packages` | As for any bot (§4.1): the image starts your bot and holds what it imports. |
+| `bigbadbots_dockerfile` | The `Dockerfile`'s final stage copies `log_cap.py` to `/opt/chipzen/log_cap.py` and its ENTRYPOINT is `["python", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]` (`python3` in the JavaScript starter), so the image starts through the platform's log-cap wrapper. The platform's review rejects an image that does not. |
 
 The file, syntax, import, requirements and size checks run as for any bot.
 `--check-connectivity` drives the poker protocol only; for a Big Bad Bots bot
@@ -1958,8 +2287,9 @@ The game engine runs on the platform only; there is no local simulator. The
 loop is:
 
 1. **Check:** `chipzen validate .`
-2. **Build and export:** `docker build -t my-bot:vN .` then
-   `docker save my-bot:vN | gzip > my-bot.tar.gz` (§7). Big Bad Bots bots
+2. **Build and export:** `docker build --platform linux/amd64 -t my-bot:vN .` then
+   `docker save my-bot:vN | gzip > my-bot.tar.gz` (§7; on Windows in Git Bash or
+   WSL). Big Bad Bots bots
    run through the platform's log-cap wrapper (`log_cap.py` in each starter
    folder), which caps how much a bot can log in one match. The starters'
    Dockerfiles make it the ENTRYPOINT, so keep that ENTRYPOINT and

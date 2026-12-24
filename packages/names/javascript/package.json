@@ -1,0 +1,14 @@
+{
+  "name": "chipzen-sdk",
+  "version": "0.0.1",
+  "description": "Runs the chipzen-sdk command of @chipzen-ai/bot, the Chipzen SDK for JavaScript.",
+  "author": "Chipzen Ltd <support@chipzen.ai> (https://chipzen.ai)",
+  "license": "Apache-2.0",
+  "homepage": "https://chipzen.ai",
+  "repository": { "type": "git", "url": "git+https://github.com/chipzen-ai/chipzen-sdk.git" },
+  "type": "module",
+  "bin": { "chipzen-sdk": "./bin.js" },
+  "files": ["bin.js", "README.md", "LICENSE"],
+  "engines": { "node": ">=20" },
+  "dependencies": { "@chipzen-ai/bot": ">=0.8.0" }
+}

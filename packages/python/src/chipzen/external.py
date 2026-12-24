@@ -35,6 +35,9 @@ a lobby that hears nothing at all for ``lobby_silence_timeout`` seconds is
 treated as dead and reconnected with the retry policy's backoff. This catches a
 half-open socket after the host sleeps, where the server has already closed the
 lobby but the local socket still looks open (chipzen-ai/chipzen-sdk#136).
+
+A lobby that was reached once is tried again for as long as the process runs, so
+that a bot comes back after an outage of the platform (:mod:`chipzen.lobby_retry`).
 """
 
 from __future__ import annotations
@@ -43,7 +46,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -66,6 +69,20 @@ from chipzen.client import (
 from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError
 from chipzen.config import ChipzenConfig, load_chipzen_config, resolve_token
 from chipzen.connect import EnvName, connect_to_chipzen
+from chipzen.lobby_challenges import (
+    INBOUND_CHALLENGES,
+    ChallengeDesk,
+    ChallengeHook,
+    challenge_hook_for,
+)
+from chipzen.lobby_retry import Cause, LobbyClose, LobbyRetry, cause_of_error
+from chipzen.lobby_state import (
+    LOBBY_STATE,
+    REASON_CONNECTED,
+    LobbyControl,
+    LobbyStateCallback,
+    report_state,
+)
 from chipzen.retry import DEFAULT_RETRY_POLICY, RetryPolicy
 
 logger = logging.getLogger("chipzen.external")
@@ -109,18 +126,14 @@ _STEP_MAX_BACKOFF_MS = 4_000
 #: before the SDK stops. The server gives a seat back 5 times in a match.
 _STEP_MAX_STALLED_CONNECTIONS = 5
 
-#: Lobby capabilities this SDK declares in its client ``hello``. Empty until the
-#: SDK can handle an inbound challenge push (``inbound_challenges``, the
-#: ``on_challenge`` follow-up, chipzen-ai/chipzen-sdk#280). Declaring a
-#: capability tells the server it may send frames that depend on it.
-_LOBBY_CAPABILITIES: tuple[str, ...] = ()
-
 #: The game of a ``matched`` push that names none
 #: (``docs/protocol/LAYER2-COMMON.md`` section 2: absent means poker).
 _DEFAULT_GAME_TYPE = "poker"
 
 
-def _lobby_client_hello(client_name: str, client_version: str) -> dict:
+def _lobby_client_hello(
+    client_name: str, client_version: str, capabilities: Sequence[str] = ()
+) -> dict:
     """Build the optional client ``hello`` sent on the lobby socket.
 
     Sent once per lobby connection, after the server ``hello``
@@ -130,6 +143,10 @@ def _lobby_client_hello(client_name: str, client_version: str) -> dict:
     that predates it drops the frame, so it never changes how the bot is
     matched.
 
+    Declaring a capability tells the server it may send frames that depend on
+    it, so ``capabilities`` holds only what this session handles and the server
+    ``hello`` offered.
+
     It is deliberately NOT part of the ``authenticate`` frame: that frame's
     strict field check closes the socket with 4001 on a server that does not
     know a field.
@@ -138,11 +155,19 @@ def _lobby_client_hello(client_name: str, client_version: str) -> dict:
         "type": "hello",
         "client_name": client_name,
         "client_version": client_version,
-        "capabilities": list(_LOBBY_CAPABILITIES),
+        "capabilities": list(capabilities),
     }
 
 
-async def _send_lobby_client_hello(ws: Any, client_name: str, client_version: str) -> None:
+def _offers(server_hello: Mapping[str, Any], capability: str) -> bool:
+    """Whether the server's lobby ``hello`` lists ``capability``."""
+    offered = server_hello.get("capabilities")
+    return isinstance(offered, list) and capability in offered
+
+
+async def _send_lobby_client_hello(
+    ws: Any, client_name: str, client_version: str, capabilities: Sequence[str] = ()
+) -> None:
     """Send the lobby client ``hello``, best effort.
 
     The server may already have closed the socket right after its own
@@ -152,7 +177,7 @@ async def _send_lobby_client_hello(ws: Any, client_name: str, client_version: st
     (the ``evict``), or reports the close the same way it did before this
     frame existed.
     """
-    frame = json.dumps(_lobby_client_hello(client_name, client_version))
+    frame = json.dumps(_lobby_client_hello(client_name, client_version, capabilities))
     try:
         await ws.send(frame)
     except (websockets.ConnectionClosed, ConnectionError):
@@ -502,6 +527,10 @@ async def _run_lobby_once(
     replaced: set[str] | None = None,
     refused: set[str] | None = None,
     silence_timeout: float | None = DEFAULT_LOBBY_SILENCE_TIMEOUT_S,
+    close: LobbyClose | None = None,
+    lobby: LobbyControl | None = None,
+    on_lobby_state: LobbyStateCallback | None = None,
+    challenges: ChallengeDesk | None = None,
 ) -> str:
     """Hold ONE lobby connection and dispatch every ``matched`` it delivers.
 
@@ -510,14 +539,19 @@ async def _run_lobby_once(
     * ``"stopped"``   — the caller's stop signal fired, or ``max_matches`` was
       reached (do not reconnect).
     * ``"evicted"``   — the lobby evicted us (a newer connection for the same
-      bot replaced this one; do not reconnect).
+      bot replaced this one; do not reconnect). The ``evict`` frame says so,
+      and so does the reason of the ``4000`` close behind it.
     * ``"closed"``    — the lobby connection closed unexpectedly, or no frame
       arrived for ``silence_timeout`` seconds (a half-open socket, for example
       after the host slept). The caller may reconnect per the retry policy.
-    * ``"refused"``   — the server closed the socket before its ``hello``: it
+    * ``"refused"``   — the socket closed before the server's ``hello``: it
       refused this connection (an invalid or revoked token is closed with
-      4001 right after the ``authenticate`` frame). No session ran, so the
-      caller counts it as a failed attempt, not as a dropped session.
+      4001 right after the ``authenticate`` frame, a fault of the platform
+      with 1013). No session ran, so the caller counts it as a failed attempt,
+      not as a dropped session.
+
+    ``close`` (caller-owned) takes whether the lobby let us in and the close
+    code it ended with, also when this function raises.
 
     Each ``matched`` is played in its own task, appended to ``match_tasks``
     (which the CALLER owns) so the lobby heartbeat is answered during matches
@@ -536,6 +570,12 @@ async def _run_lobby_once(
     step game was refused. Such a match is recorded once as a result with no
     ``end``, and a later ``matched`` for it is ignored.
 
+    ``lobby`` (caller-owned) can send on this connection once the server's
+    ``hello`` has offered lobby states. The caller detaches it afterwards.
+    ``None`` when the bot does not use it: then the capability is not declared.
+    ``challenges`` (caller-owned) answers inbound challenges. ``None`` when the
+    bot has no hook for them: then the capability is not declared.
+
     ``factory`` is one bot factory for every match, or a ``{game_type:
     factory}`` mapping: then the ``matched`` push's ``game_type`` picks it.
     """
@@ -543,6 +583,8 @@ async def _run_lobby_once(
         replaced = set()
     if refused is None:
         refused = set()
+    if close is None:
+        close = LobbyClose()
 
     def _on_match_done(task: asyncio.Task) -> None:
         try:
@@ -605,7 +647,8 @@ async def _run_lobby_once(
         await ws.send(json.dumps({"type": "authenticate", "token": token}))
         liveness = _LobbyLiveness(silence_timeout)
         hello_sent = False  # one client hello per lobby connection
-        established = False  # the server's hello arrived: auth passed
+        has_states = False  # this connection opted in to lobby states
+        takes_challenges = False  # this connection opted in to inbound challenges
         while not stop.is_set():
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=_LOBBY_RECV_TIMEOUT_S)
@@ -623,8 +666,14 @@ async def _run_lobby_once(
                     _abort_socket(ws)
                     return "closed"
                 continue
-            except (websockets.ConnectionClosed, ConnectionError):
-                if not established:
+            except (websockets.ConnectionClosed, ConnectionError) as exc:
+                close.read(exc)
+                if close.replaced:
+                    # The ``evict`` frame got lost. Reconnecting would throw the
+                    # other connection out, which would then do the same to us.
+                    logger.warning("lobby: evicted (replaced by a newer connection)")
+                    return "evicted"
+                if not close.established:
                     return "refused"
                 logger.info("lobby: connection closed")
                 return "closed"
@@ -633,15 +682,32 @@ async def _run_lobby_once(
             msg = _loads(raw)
             mtype = msg.get("type")
             if mtype == "ping":
-                await ws.send(json.dumps({"type": "pong"}))
+                try:
+                    await ws.send(json.dumps({"type": "pong"}))
+                except (websockets.ConnectionClosed, ConnectionError):
+                    # Read on: an ``evict`` may have arrived before the close.
+                    logger.debug("lobby: socket closed before the pong could be sent")
             elif mtype == "hello":
-                established = True
+                close.mark_established()
                 logger.info("lobby: connected (endpoint=%s)", msg.get("endpoint", "lobby"))
                 if not hello_sent:
                     # Optional and additive: a server that predates it drops
                     # the frame and the session carries on unchanged.
                     hello_sent = True
-                    await _send_lobby_client_hello(ws, client_name, client_version)
+                    # Only with a LobbyControl: once the daily lobby allowance
+                    # is there again, the server puts a session that did not
+                    # declare this back in the lobby, and leaves one that did
+                    # to ask for it.
+                    has_states = lobby is not None and _offers(msg, LOBBY_STATE)
+                    takes_challenges = challenges is not None and _offers(msg, INBOUND_CHALLENGES)
+                    declared = [LOBBY_STATE] if has_states else []
+                    if takes_challenges:
+                        declared.append(INBOUND_CHALLENGES)
+                    await _send_lobby_client_hello(ws, client_name, client_version, declared)
+                    if lobby is not None:
+                        lobby._attach(ws, offered=has_states)
+                    if has_states:
+                        report_state(on_lobby_state, "IN_LOBBY", REASON_CONNECTED)
             elif mtype == "matched":
                 try:
                     gateway_url = resolve_gateway_url(lobby_url, msg["gateway_ws_url"])
@@ -727,6 +793,10 @@ async def _run_lobby_once(
             elif mtype == "evict":
                 logger.warning("lobby: evicted (replaced by a newer connection)")
                 return "evicted"
+            elif mtype == LOBBY_STATE and has_states and isinstance(msg.get("state"), str):
+                report_state(on_lobby_state, msg["state"], str(msg.get("reason") or ""))
+            elif takes_challenges and challenges is not None and challenges.handle(ws, msg):
+                pass  # the hook runs beside this loop, so the pongs keep going
             else:
                 logger.debug("lobby: ignoring frame type=%s", mtype)
     return "stopped" if stop.is_set() else "closed"
@@ -769,6 +839,45 @@ async def _one_loop_turn() -> None:
     await turn
 
 
+def _lobby_giveup(
+    retry: LobbyRetry, close: LobbyClose, error: BaseException | None
+) -> BaseException:
+    """Log that the retry budget is used up, and build what to raise for it.
+
+    Always an error: a supervisor that restarts a bot "on failure" must see one.
+    """
+    if retry.connected:  # only with max_reconnect_attempts=0
+        logger.error("lobby: closed and reconnect budget exhausted; done")
+        return error or ConnectionError(
+            "the lobby connection was lost, and max_reconnect_attempts=0 turns reconnecting off"
+        )
+    if error is not None:
+        return error
+    if close.cause() is Cause.TOKEN:
+        logger.error(
+            "lobby: the server refused the connection %d times in a row "
+            "(is the token valid and not revoked?); giving up",
+            retry.failures,
+        )
+        why = "is the token valid and not revoked?"
+    else:
+        logger.error("lobby: %s; giving up", close.text())
+        why = close.text()
+    return ConnectionRefusedError(
+        f"the lobby refused the connection before its hello {retry.failures} times in a row: {why}"
+    )
+
+
+async def _wait_unless_stopped(delay: float, stop: asyncio.Event) -> None:
+    """Sleep, but wake up when the session is over (its last match just ended)."""
+    waits = [asyncio.ensure_future(asyncio.sleep(delay)), asyncio.ensure_future(stop.wait())]
+    try:
+        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for wait in waits:
+            wait.cancel()
+
+
 async def run_external_bot(
     bot: ChipzenBot
     | Callable[[], ChipzenBot]
@@ -787,12 +896,18 @@ async def run_external_bot(
     user_agent: str | None = None,
     supported_games: list[str] | None = None,
     lobby_silence_timeout: float | None = DEFAULT_LOBBY_SILENCE_TIMEOUT_S,
+    lobby: LobbyControl | None = None,
+    on_lobby_state: LobbyStateCallback | None = None,
+    on_challenge: ChallengeHook | None = None,
+    on_challenge_update: Callable[[dict], None] | None = None,
 ) -> list[dict]:
     """Run a bot on the Chipzen external-API remote-play path.
 
     Connects to the lobby, then plays every match the platform dispatches to
-    this bot (a single challenge, or every round of a tournament) until the
-    lobby closes, the bot is evicted, or ``max_matches`` matches complete.
+    this bot (a single challenge, or every round of a tournament) until the bot
+    is evicted (a newer connection of the same bot took over) or ``max_matches``
+    matches complete. When the lobby connection is lost it keeps trying to get
+    back, however long that takes. See ``retry_policy`` and ``Raises``.
 
     Args:
         bot: Your :class:`chipzen.Bot` — either an instance (reused across
@@ -818,21 +933,26 @@ async def run_external_bot(
         retry_policy: Reconnect-pacing policy for both lobby drops and mid-match
             gateway drops (a dropped match reconnects and resumes via the
             server's reconnect-resume). Defaults to
-            :data:`chipzen.retry.DEFAULT_RETRY_POLICY`. At a step game, where
+            :data:`chipzen.retry.DEFAULT_RETRY_POLICY`. For the lobby,
+            ``max_reconnect_attempts`` is a limit only until the lobby has let
+            this process in once. After that it is the number of tries at the
+            policy's pace; then the waits grow from 20 to 60 seconds, without
+            a limit. ``0`` turns reconnecting off. Lobby waits are shortened
+            at random by up to a quarter. At a step game, where
             the bot's clock runs while it is away, the attempts start again
             from zero after each new request, no wait is longer than 4 seconds,
             and 5 connections in a row without a new request are the limit.
         client_name / client_version: Sent in the per-match ``hello``
             handshake, and in the client ``hello`` sent once per lobby
-            connection after the server's lobby ``hello`` (with an empty
-            ``capabilities`` list). ``client_version`` defaults to the
+            connection after the server's lobby ``hello`` (with the
+            ``capabilities`` in use, normally none). ``client_version`` defaults to the
             installed SDK version.
         safe_mode: When ``True`` (default), an exception in ``bot.decide()`` is
             logged and folded — a transient bug won't forfeit a competitive
             match. Set ``False`` for dev/eval so the first exception propagates
             and exits non-zero (see chipzen-ai/chipzen-sdk#52).
         max_matches: Stop after this many matches complete. ``None`` (default)
-            runs until the lobby closes / the bot is evicted — the right
+            runs until the bot is evicted — the right
             behavior for a long-running tournament check-in. Pass ``1`` to play
             a single challenge and return.
         user_agent: Override the WS ``User-Agent`` header. Defaults to
@@ -854,6 +974,30 @@ async def run_external_bot(
             (chipzen-ai/chipzen-sdk#136). In-flight matches are not affected:
             they play on their own sockets. ``None`` turns the check off. Sends
             nothing new on the wire.
+        lobby: A :class:`chipzen.LobbyControl`, to take the bot out of the
+            lobby and back in while it stays connected. Without one the bot is
+            in the lobby for as long as it is connected, unless an account
+            limit takes it out. With one, a bot that a limit took out stays out
+            until you call ``enter_lobby()`` after the limit has reset.
+        on_lobby_state: Called as ``on_lobby_state(state, reason)`` with
+            ``"IN_LOBBY"`` or ``"CONNECTED"`` when a connection starts (always
+            in the lobby, reason ``"connected"``), as the answer to a
+            ``LobbyControl`` request (``"requested"``), and when the server
+            changes the state itself (another reason; more may be added). Not
+            called on a server that does not offer lobby states. It runs on the
+            event loop, so keep it short. Only with a ``lobby``.
+        on_challenge: Answers direct challenges from other bots: called with a
+            :class:`chipzen.InboundChallenge`, returns ``True`` to accept,
+            ``False`` to decline or ``None`` to leave it unanswered. Wins over
+            the bot's own :meth:`chipzen.Bot.on_challenge`, which describes the
+            rules. Needed here when ``bot`` is a factory function, because its
+            bot is not known before a match. Without a hook, or on a server
+            that does not offer ``inbound_challenges``, nothing changes on the
+            wire.
+        on_challenge_update: Called with each ``challenge_update`` message: the
+            outcome (``status``, ``detail``) of a challenge this bot sent. Runs
+            in its own thread. Only with an ``on_challenge`` hook, because the
+            server offers both under one capability.
 
     Returns:
         A list of per-match result dicts (``{"match_id", "end"}``), one per
@@ -869,11 +1013,16 @@ async def run_external_bot(
 
     Raises:
         ValueError: If no token can be resolved, or neither ``url`` nor a
-            ``bot_id`` is available to build the lobby URL.
-        ConnectionRefusedError: If the lobby never let this process in: the
-            server closed every attempt before its ``hello`` (an invalid or
-            revoked token) until the retry budget ran out. A process that had
-            a session earlier gives up quietly instead and returns its results.
+            ``bot_id`` is available to build the lobby URL, or
+            ``on_lobby_state`` is given without a ``lobby``, or
+            ``on_challenge_update`` without an ``on_challenge`` hook.
+        ConnectionRefusedError: If the lobby refused this process for good:
+            every attempt was closed before the server's ``hello`` (an invalid
+            or revoked token) until the retry budget ran out, or the server
+            ended a session with a final close, such as 4002 (token revoked).
+        OSError, websockets.WebSocketException: If the lobby could not be
+            reached at all within the retry budget, or the connection was lost
+            and ``max_reconnect_attempts`` is 0.
     """
     if config is None:
         config = load_chipzen_config()
@@ -905,10 +1054,22 @@ async def run_external_bot(
         raise ValueError(
             f"lobby_silence_timeout must be > 0 seconds or None, got {lobby_silence_timeout}"
         )
+    if on_lobby_state is not None and lobby is None:
+        raise ValueError(
+            "run_external_bot(on_lobby_state=...) needs lobby=LobbyControl() too: without it "
+            "the bot could not ask to be back in the lobby"
+        )
 
     ua = user_agent or f"chipzen-sdk-python/{client_version}"
     factory: Callable[[], ChipzenBot] | dict[str, Callable[[], ChipzenBot]]
     factory = _as_game_factories(bot) if isinstance(bot, Mapping) else _as_factory(bot)
+    hook = on_challenge if on_challenge is not None else challenge_hook_for(bot)
+    if hook is None and on_challenge_update is not None:
+        raise ValueError(
+            "run_external_bot(on_challenge_update=...) needs an on_challenge hook too: pass "
+            "on_challenge=..., or override Bot.on_challenge"
+        )
+    challenges = None if hook is None else ChallengeDesk(hook, on_challenge_update)
     results: list[dict] = []
     stop = asyncio.Event()
     fatal: list[BaseException] = []
@@ -923,10 +1084,11 @@ async def run_external_bot(
     logger.info("external: connecting lobby %s", lobby_url)
 
     # --- Lobby session loop with reconnect/backoff -------------------------
-    consecutive_failures = 0
-    ever_connected = False
+    retry = LobbyRetry(policy)
     giveup_exc: BaseException | None = None
     while not stop.is_set():
+        close = LobbyClose()
+        error: BaseException | None = None
         try:
             status = await _run_lobby_once(
                 lobby_url,
@@ -947,82 +1109,62 @@ async def run_external_bot(
                 replaced=replaced,
                 refused=refused,
                 silence_timeout=lobby_silence_timeout,
+                close=close,
+                lobby=lobby,
+                on_lobby_state=on_lobby_state,
+                challenges=challenges,
             )
-            if status != "refused":
-                ever_connected = True
         except (OSError, websockets.WebSocketException) as exc:
-            # connect() itself failed — count it as a reconnect attempt.
-            consecutive_failures += 1
-            if consecutive_failures > policy.max_reconnect_attempts:
-                # Only a hard error if we NEVER reached the lobby (bad URL /
-                # token / network). If we connected and played, give up quietly
-                # and return what we have.
-                if not ever_connected:
-                    giveup_exc = exc
-                break
-            delay = policy.backoff_ms(consecutive_failures) / 1000.0
+            # connect() itself failed, or a send did.
+            close.read(exc)
+            if close.code is None:
+                error = exc
+            status = "evicted" if close.replaced else "closed"
+        finally:
+            if lobby is not None:
+                lobby._detach()
+        if status in ("stopped", "evicted") or fatal or stop.is_set():
+            break
+
+        # The lobby is gone. In-flight matches keep playing on their own
+        # sockets; what happens next is up to LobbyRetry.
+        if close.established:
+            retry.session_ended(close.lasted())
+        if close.final:
+            logger.error("lobby: %s; giving up", close.text())
+            giveup_exc = ConnectionRefusedError(f"the lobby ended the session: {close.text()}")
+            break
+        cause = cause_of_error(error) if error else close.cause()
+        why = error or close.text()
+        delay = retry.next_wait(cause)
+        if delay is None:
+            giveup_exc = _lobby_giveup(retry, close, error)
+            break
+        if close.established:
+            logger.info("lobby: closed; reconnecting in %.1fs", delay)
+        elif retry.limited(cause):
+            # This template on purpose: the MCP bridge routes on it
+            # (``T_LOBBY_CONNECT_FAILED``), as ``run-external`` does.
             logger.warning(
                 "lobby: connect failed (%s); retrying in %.1fs (attempt %d/%d)",
-                exc,
+                why,
                 delay,
-                consecutive_failures,
+                retry.counted,
                 policy.max_reconnect_attempts,
             )
-            await asyncio.sleep(delay)
-            match_tasks[:] = [t for t in match_tasks if not t.done()]
-            continue
-
-        if status == "refused":
-            # The server closed the lobby before its hello (an invalid or
-            # revoked token). Count it like a failed connect: the backoff keeps
-            # growing and the budget applies. Resetting the counter here, as
-            # for a session that ran, retried a revoked token every ~1.5s
-            # forever, and that burned the per-IP connect budget the bot's
-            # other sockets need (chipzen-ai/Chipzen#7405).
-            consecutive_failures += 1
-            if consecutive_failures > policy.max_reconnect_attempts:
-                logger.error(
-                    "lobby: the server refused the connection %d times in a row "
-                    "(is the token valid and not revoked?); giving up",
-                    consecutive_failures,
-                )
-                if not ever_connected:
-                    giveup_exc = ConnectionRefusedError(
-                        "the lobby refused the connection before its hello "
-                        f"{consecutive_failures} times in a row: is the token "
-                        "valid and not revoked?"
-                    )
-                break
-            delay = policy.backoff_ms(consecutive_failures) / 1000.0
-            # The connect-failed template on purpose: the MCP bridge routes
-            # on it (``T_LOBBY_CONNECT_FAILED``), and this is a failed connect.
+        else:
             logger.warning(
-                "lobby: connect failed (%s); retrying in %.1fs (attempt %d/%d)",
-                "the server closed it before its hello: invalid or revoked token?",
+                "lobby: not connected (%s); trying again in %.1fs (attempt %d)",
+                why,
                 delay,
-                consecutive_failures,
-                policy.max_reconnect_attempts,
+                retry.failures,
             )
-            await asyncio.sleep(delay)
-            match_tasks[:] = [t for t in match_tasks if not t.done()]
-            continue
-
-        # A live lobby session ran; reset the backoff counter.
-        consecutive_failures = 0
-        if status in ("stopped", "evicted") or fatal:
-            break
-        # status == "closed": the lobby dropped. In-flight matches keep playing
-        # on their own sockets; reconnect the lobby per the policy.
-        consecutive_failures += 1
-        if consecutive_failures > policy.max_reconnect_attempts:
-            logger.info("lobby: closed and reconnect budget exhausted; done")
-            break
-        delay = policy.backoff_ms(consecutive_failures) / 1000.0
-        logger.info("lobby: closed; reconnecting in %.1fs", delay)
-        await asyncio.sleep(delay)
+        await _wait_unless_stopped(delay, stop)
         match_tasks[:] = [t for t in match_tasks if not t.done()]
 
     # --- Teardown: never orphan an in-flight match task --------------------
+    if challenges is not None:
+        await challenges.close()
     await _drain_and_cancel(match_tasks)
     if fatal:
         # A bot.decide() error under safe_mode=False — re-raise so the process

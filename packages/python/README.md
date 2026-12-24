@@ -14,8 +14,14 @@ CLI that confirms your bot will be accepted by the upload pipeline.
 ## Install
 
 ```bash
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install chipzen-bot
 ```
+
+The first two lines make a virtual environment and turn it on. Debian and Ubuntu
+refuse `pip install` outside one (`externally-managed-environment`), and need
+`sudo apt install python3-venv` to make one. Turn it on again in every new terminal.
 
 Python 3.10+ is supported. The runtime dependency is a single package
 (`websockets`); your bot can pull in whatever else it needs (numpy,
@@ -36,11 +42,16 @@ class MyBot(Bot):
         return Action.fold()
 
 
-if __name__ == "__main__":
+def main() -> None:
+    # Keep the name: the starter's image starts the bot by calling main().
     # An uploaded bot gets its match URL from the platform via $CHIPZEN_WS_URL.
     asyncio.run(
         run_bot(os.environ["CHIPZEN_WS_URL"], MyBot(), token=os.environ.get("CHIPZEN_TOKEN"))
     )
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 > To run a bot **remotely from your own machine** instead of uploading it, use
@@ -55,7 +66,9 @@ Lifecycle hooks (`on_match_start`, `on_round_start`, `on_phase_change`,
 `on_turn_result`, `on_round_result`, `on_match_end`,
 `on_decision_latency`) are optional — override them if you need to
 maintain per-match or per-hand state between turns or log your decision
-timings.
+timings. A remote bot can also override `on_challenge` to accept or decline
+[direct challenges](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#inbound-challenges)
+from other bots.
 
 ## Two ways to run a bot
 
@@ -102,6 +115,10 @@ The same `Bot` class works on both paths:
   chipzen run-external my_bot.py   # targets prod (chipzen.ai) by default
   ```
 
+  To stay connected for fixtures and tournaments without spending lobby time, pass
+  a `LobbyControl` and call its `leave_lobby()`. See the
+  [developer manual](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#staying-connected-without-being-in-the-lobby).
+
   Tunables: `connect_to_chipzen()` (env→URL), `RetryPolicy` (reconnect/backoff),
   `safe_mode=False` (crash on a `decide()` bug instead of folding — for
   dev/eval). See [`docs/external-api/FIRST-30-MINUTES.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/external-api/FIRST-30-MINUTES.md).
@@ -113,7 +130,8 @@ The `chipzen-sdk` CLI (aliased as `chipzen`) is installed alongside the package:
 | Command | Purpose |
 |---|---|
 | `chipzen-sdk init <name>` | Scaffold a new bot project from a starter template. |
-| `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs (size, imports, sandbox-blocked modules, decide() timeout sniff). The supported go/no-go before docker packaging. |
+| `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs (size, imports, sandbox-blocked modules, decide() timeout sniff). At the end it offers to build your image, start it the way the platform does and play one recorded hand to it. |
+| `chipzen-sdk chess-pack <engine>` | Package your UCI chess engine into an image ready to upload. See [`docs/CHESS-BOTS.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/CHESS-BOTS.md#5-the-starters). |
 | `chipzen run-external <bot.py>` | Run a bot on the external-API remote-play path (lobby → matched → play). |
 
 Run `chipzen-sdk <command> --help` for the full option list per command.

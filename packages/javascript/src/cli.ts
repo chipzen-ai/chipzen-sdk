@@ -8,11 +8,20 @@
 import { parseArgs } from "node:util";
 import path from "node:path";
 
+import {
+  askOnTerminal,
+  lastLine,
+  OFF_FLAG,
+  ON_FLAG,
+  type Outcome,
+  packageCheck,
+  someoneThere,
+} from "./package_check.js";
 import { runExternalCli } from "./run_external.js";
 import { scaffoldBot } from "./scaffold.js";
 import {
   type ValidateGame,
-  type ValidationResult,
+  botGame,
   validateBot,
   DEFAULT_MAX_UPLOAD_BYTES,
   DEFAULT_TIMEOUT_WARN_MS,
@@ -33,6 +42,19 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   }
 
   const [command, ...rest] = argv;
+  try {
+    await runCommand(command, rest);
+  } catch (err) {
+    // An unknown option, or one without its value: say so, without a stack.
+    const code = String((err as NodeJS.ErrnoException | null)?.code);
+    if (!code.startsWith("ERR_PARSE_ARGS_")) throw err;
+    console.error(`error: ${(err as Error).message}`);
+    console.error(`Run 'chipzen-sdk ${command} --help' for the options.`);
+    process.exit(2);
+  }
+}
+
+async function runCommand(command: string | undefined, rest: string[]): Promise<void> {
   switch (command) {
     case "init":
       await initCli(rest);
@@ -68,6 +90,18 @@ function printHelp(): void {
 // init
 // ---------------------------------------------------------------------------
 
+/** Why `init --template <name>`, an option of the Python SDK, does not work here. */
+function noTemplate(name: string): string {
+  if (/^(chess|fogofwar)/.test(name)) {
+    return (
+      "chess and Fog of War bots are Python only. Use the Python SDK: " +
+      "pip install chipzen-bot, then chipzen-sdk init <name> --template " +
+      name
+    );
+  }
+  return "the JavaScript SDK has one starter, for poker. Leave out --template.";
+}
+
 async function initCli(args: string[]): Promise<void> {
   if (args[0] === "--help" || args[0] === "-h") {
     console.log("Usage: chipzen-sdk init <name> [--dir <parent>]");
@@ -79,9 +113,14 @@ async function initCli(args: string[]): Promise<void> {
 
   const { values, positionals } = parseArgs({
     args,
-    options: { dir: { type: "string" } },
+    options: { dir: { type: "string" }, template: { type: "string" } },
     allowPositionals: true,
   });
+
+  if (values.template !== undefined) {
+    console.error(`error: ${noTemplate(values.template)}`);
+    process.exit(2);
+  }
 
   const name = positionals[0];
   if (!name) {
@@ -98,9 +137,20 @@ async function initCli(args: string[]): Promise<void> {
     console.log("  npm install");
     console.log("  # Edit decide() in bot.js. Keep main() and the entry block at the bottom.");
     console.log("  npx chipzen-sdk validate .");
-    console.log("  docker build -t my-bot:v1 .");
+    console.log("");
+    console.log("Then upload it, and the platform runs it:");
+    console.log("  docker build --platform linux/amd64 -t my-bot:v1 .");
+    console.log("  # On Windows, run the next line in Git Bash or WSL: PowerShell corrupts the archive.");
     console.log("  docker save my-bot:v1 | gzip > my-bot.tar.gz");
     console.log("  # Upload my-bot.tar.gz through the Chipzen web UI. See README.md.");
+    console.log("");
+    console.log("Or run it on this computer as a remote bot, without Docker:");
+    console.log("  # Create a remote bot and its token in the Chipzen web UI, and put both in a");
+    console.log("  # chipzen.toml file here:");
+    console.log("  #   [external_api]");
+    console.log('  #   bot_id = "<bot-uuid>"');
+    console.log('  #   token = "cz_extbot_..."');
+    console.log("  npx chipzen-sdk run-external bot.js");
   } catch (err) {
     console.error(`error: ${(err as Error).message}`);
     process.exit(1);
@@ -124,8 +174,10 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  decide_method   Bot class implements decide()");
     console.log("  dockerfile      A Dockerfile whose ENTRYPOINT/CMD starts the bot");
     console.log("  entry_main      The entry point calls main() (the starter's entry block)");
-    console.log("  smoke_test      Bot can be instantiated; decide() returns an Action");
-    console.log("  timeout         decide() completes within time limits");
+    console.log("  image_data      Every file the bot reads is copied into the image");
+    console.log("  smoke_test      Bot can be instantiated; decide() returns an Action preflop");
+    console.log("                  and on the flop, turn and river");
+    console.log("  timeout         Every decide() completes within the time limit");
     console.log("");
     console.log("A Big Bad Bots bot (a BigBadBotsBot subclass, or --game bigbadbots)");
     console.log("gets these instead of decide_method / timeout:");
@@ -150,6 +202,13 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  retry_storm_bounded        Verify reactive response to 3 back-to-back");
     console.log("                             action_rejected messages");
     console.log("");
+    console.log("Last step, the package check: validate offers to build your Docker image,");
+    console.log("start it the way the platform does and play one recorded hand to it. It");
+    console.log("needs Docker. Without a terminal to ask on (CI, scripts) it is skipped,");
+    console.log(`unless ${ON_FLAG} is given. A skip is not a failure; a package that`);
+    console.log(`fails the check is, and so is ${ON_FLAG} when the check cannot`);
+    console.log("run, for example without Docker.");
+    console.log("");
     console.log("The validator is a courtesy linter -- the authoritative gate is");
     console.log("server-side seccomp + cap-drop on the bot container.");
     console.log("");
@@ -163,6 +222,8 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  --game <auto|nlhe|bigbadbots>");
     console.log("                            Which game's checks to run (default: auto, which");
     console.log("                            picks bigbadbots for a BigBadBotsBot subclass)");
+    console.log(`  ${ON_FLAG}           Test the finished package too, without asking`);
+    console.log(`  ${OFF_FLAG}        Do not test the finished package`);
     console.log("  --no-color                Disable colored output");
     return;
   }
@@ -175,6 +236,8 @@ async function validateCli(args: string[]): Promise<void> {
       "timeout-warn-ms": { type: "string" },
       "check-connectivity": { type: "boolean" },
       game: { type: "string" },
+      "package-check": { type: "boolean" },
+      "no-package-check": { type: "boolean" },
       "no-color": { type: "boolean" },
     },
     allowPositionals: true,
@@ -201,44 +264,47 @@ async function validateCli(args: string[]): Promise<void> {
     process.exit(2);
   }
 
-  const results = await validateBot(path.resolve(target), {
-    game: gameArg === "auto" ? undefined : (gameArg as ValidateGame),
+  const wanted = values["no-package-check"] ? false : values["package-check"];
+  const dir = path.resolve(target);
+  const game = gameArg === "auto" ? undefined : (gameArg as ValidateGame);
+  const results = await validateBot(dir, {
+    game,
     entryPoint: values["entry-point"],
     maxUploadBytes: maxBytes,
     timeoutWarnMs: timeoutWarn,
     checkConnectivity: values["check-connectivity"] ?? false,
   });
 
-  printResults(results, !values["no-color"]);
-
-  if (results.some((r) => r.severity === "fail")) process.exit(1);
-}
-
-function printResults(results: ValidationResult[], color: boolean): void {
-  const supportsColor = color && process.stdout.isTTY;
-  const GREEN = supportsColor ? "\x1b[92m" : "";
-  const YELLOW = supportsColor ? "\x1b[93m" : "";
-  const RED = supportsColor ? "\x1b[91m" : "";
-  const RESET = supportsColor ? "\x1b[0m" : "";
-
+  const [green, yellow, red, reset] =
+    !values["no-color"] && process.stdout.isTTY
+      ? ["\x1b[92m", "\x1b[93m", "\x1b[91m", "\x1b[0m"]
+      : ["", "", "", ""];
+  const icons = {
+    pass: `${green}PASS${reset}`,
+    warn: `${yellow}WARN${reset}`,
+    fail: `${red}FAIL${reset}`,
+  };
   console.log("");
   console.log("Chipzen Bot Validation");
   console.log("=".repeat(50));
-  for (const r of results) {
-    const icon =
-      r.severity === "pass"
-        ? `${GREEN}PASS${RESET}`
-        : r.severity === "warn"
-          ? `${YELLOW}WARN${RESET}`
-          : `${RED}FAIL${RESET}`;
-    console.log(`  [${icon}] ${r.name}: ${r.message}`);
-  }
-
+  for (const r of results) console.log(`  [${icons[r.severity]}] ${r.name}: ${r.message}`);
   console.log("");
-  const fails = results.filter((r) => r.severity === "fail").length;
-  if (fails > 0) {
-    console.log(`${RED}${fails} check${fails === 1 ? "" : "s"} failed.${RESET}`);
-  } else {
-    console.log(`${GREEN}All checks passed! Your bot is ready to upload.${RESET}`);
+
+  const failed = results.filter((r) => r.severity === "fail").length;
+  let outcome: Outcome | null = null;
+  if (failed === 0) {
+    outcome = await packageCheck(dir, game ?? (await botGame(dir, values["entry-point"])), {
+      wanted,
+      ask: someoneThere() ? askOnTerminal : undefined,
+    });
+    if (outcome.status !== "skip") {
+      console.log(`  [${icons[outcome.status]}] package: ${outcome.message}`);
+      console.log("");
+    }
   }
+  const notRun = wanted === true && outcome?.status === "skip";
+  const bad = failed > 0 || notRun || outcome?.status === "fail";
+  const color = bad ? red : outcome?.status === "skip" ? yellow : green;
+  console.log(`${color}${lastLine(failed, outcome, notRun)}${reset}`);
+  if (bad) process.exit(1);
 }

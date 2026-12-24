@@ -4,15 +4,17 @@
 //! severity model so a `(severity, name, message)` tuple from any of
 //! the three SDKs renders identically in client tooling.
 //!
-//! Smoke-test / conformance scenarios are deferred to Phase 3 PR 3
-//! (the conformance harness needs the IP-protected starter to land
-//! first so it knows what binary shape to drive).
+//! [`validate_bot`] reads the files; [`check_compiles`] runs `cargo check`
+//! and is separate because it is slow the first time. Neither plays the bot:
+//! a Rust bot is compiled into its own binary, so the conformance scenarios
+//! run from the bot's own tests (`chipzen_bot::run_conformance_checks`).
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -45,8 +47,8 @@ impl Default for ValidateOptions {
 
 // Compressed-archive hard cap enforced by the platform
 // (bot_archive_max_compressed_mb = 250). Single, non-tiered cap; the
-// upload endpoint rejects anything larger. The built image is separately
-// capped at 200 MB.
+// upload endpoint rejects anything larger. The unpacked image is separately
+// capped at 1500 MB.
 pub const DEFAULT_MAX_UPLOAD_BYTES: u64 = 250 * 1024 * 1024;
 
 /// Crates whose presence in `Cargo.toml` indicates a class of bot we
@@ -155,11 +157,11 @@ pub fn validate_bot(path: &Path, opts: &ValidateOptions) -> Result<Vec<Validatio
     results.extend(check_cargo_metadata(&manifest));
     results.extend(check_dependencies(&manifest));
 
-    let entry = if main_rs.is_file() { main_rs } else { lib_rs };
-    let source =
-        fs::read_to_string(&entry).with_context(|| format!("reading {}", entry.display()))?;
-    results.push(check_bot_impl(&source));
-    results.push(check_decide_method(&source));
+    let sources = read_sources(path)?;
+    results.push(check_bot_impl(&sources));
+    results.push(check_decide_method(&sources));
+    results.push(check_dockerfile(path, &manifest)?);
+    results.push(check_entry_main(&sources));
 
     Ok(results)
 }
@@ -214,7 +216,7 @@ fn check_dependencies(manifest: &CargoManifest) -> Vec<ValidationResult> {
     if !deps.contains("chipzen-bot") {
         out.push(fail(
             "imports",
-            "chipzen-bot dependency missing from Cargo.toml — add `chipzen-bot = \"0.6\"`"
+            "chipzen-bot dependency missing from Cargo.toml — add `chipzen-bot = \"0.7\"`"
                 .to_string(),
         ));
         return out;
@@ -246,38 +248,225 @@ fn check_dependencies(manifest: &CargoManifest) -> Vec<ValidationResult> {
     out
 }
 
-fn check_bot_impl(source: &str) -> ValidationResult {
-    // Look for `impl Bot for X` (with or without a path prefix). We
-    // strip line and block comments first so a comment about Bot
-    // doesn't false-match.
-    let stripped = strip_comments(source);
-    let re_present = stripped
-        .lines()
-        .any(|l| l.contains("impl") && l.contains("Bot for"));
-    if re_present {
-        pass("bot_impl", "impl Bot for ... found".to_string())
-    } else {
-        fail(
+/// A `.rs` file under `src/`: its path from the project root (with `/`), and
+/// its text without comments.
+struct SourceFile {
+    name: String,
+    code: String,
+}
+
+/// Every `.rs` file under `src/`, so a bot in `src/lib.rs` (the starter's
+/// layout) or in a module of its own is found as well as one in `src/main.rs`.
+fn read_sources(dir: &Path) -> Result<Vec<SourceFile>> {
+    let mut sources = Vec::new();
+    let mut pending: Vec<PathBuf> = vec![dir.join("src")];
+    while let Some(folder) = pending.pop() {
+        for entry in
+            fs::read_dir(&folder).with_context(|| format!("reading {}", folder.display()))?
+        {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = fs::read_to_string(&path)
+                    .with_context(|| format!("reading {}", path.display()))?;
+                let name = path.strip_prefix(dir).unwrap_or(&path);
+                sources.push(SourceFile {
+                    name: name.to_string_lossy().replace('\\', "/"),
+                    code: strip_comments(&text),
+                });
+            }
+        }
+    }
+    sources.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(sources)
+}
+
+fn check_bot_impl(sources: &[SourceFile]) -> ValidationResult {
+    // `impl Bot for X`, with or without a path prefix or generics.
+    let found = sources.iter().find(|s| {
+        s.code
+            .lines()
+            .any(|l| l.contains("impl") && l.contains("Bot for"))
+    });
+    match found {
+        Some(s) => pass("bot_impl", format!("impl Bot for ... found in {}", s.name)),
+        None => fail(
             "bot_impl",
-            "No `impl Bot for ...` found in entry point".to_string(),
-        )
+            "No `impl Bot for ...` found in src/".to_string(),
+        ),
     }
 }
 
-fn check_decide_method(source: &str) -> ValidationResult {
-    // Imperfect (regex-based) — a smoke test in PR 3 will catch the
-    // actual runtime case via the conformance harness. For now,
-    // verify the symbol appears outside comments.
-    let stripped = strip_comments(source);
-    if stripped.contains("fn decide") {
-        pass("decide_method", "fn decide(...) found".to_string())
-    } else {
-        fail(
+fn check_decide_method(sources: &[SourceFile]) -> ValidationResult {
+    match sources.iter().find(|s| s.code.contains("fn decide")) {
+        Some(s) => pass(
             "decide_method",
-            "Entry point does not implement fn decide(...)".to_string(),
-        )
+            format!("fn decide(...) found in {}", s.name),
+        ),
+        None => fail(
+            "decide_method",
+            "No file in src/ implements fn decide(...)".to_string(),
+        ),
     }
 }
+
+const STARTER_HINT: &str = "Run `chipzen-sdk init <name>` for a fresh project to copy from.";
+
+/// The upload is a Docker image, so there must be a Dockerfile, it must start
+/// something, and a `cargo build --bin` in it must name a binary that exists.
+fn check_dockerfile(dir: &Path, manifest: &CargoManifest) -> Result<ValidationResult> {
+    let path = dir.join("Dockerfile");
+    if !path.is_file() {
+        return Ok(fail(
+            "dockerfile",
+            format!(
+                "No Dockerfile in {}. The platform runs the Docker image you upload \
+                 (docker build, then docker save | gzip), so this folder cannot be packaged. \
+                 Copy Dockerfile and .dockerignore into it. {STARTER_HINT}",
+                dir.display()
+            ),
+        ));
+    }
+    let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let lines: Vec<Vec<&str>> = text
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .filter(|words| words.first().is_some_and(|w| !w.starts_with('#')))
+        .collect();
+
+    let bins = binary_names(dir, manifest);
+    for words in &lines {
+        let wanted = words.iter().enumerate().find_map(|(i, w)| match *w {
+            "--bin" => words.get(i + 1).copied(),
+            _ => w.strip_prefix("--bin="),
+        });
+        let Some(wanted) = wanted else { continue };
+        // `$NAME` is a build argument: not ours to resolve.
+        if !wanted.contains('$') && !bins.iter().any(|b| b == wanted) {
+            return Ok(fail(
+                "dockerfile",
+                format!(
+                    "The Dockerfile builds `--bin {wanted}`, but this project's binary is {}. \
+                     Use the same name in Cargo.toml ([[bin]] name) and in the Dockerfile.",
+                    if bins.is_empty() {
+                        "missing (there is no src/main.rs)".to_string()
+                    } else {
+                        bins.join(", ")
+                    }
+                ),
+            ));
+        }
+    }
+
+    // What counts is the last stage: a stage before it is thrown away.
+    let is = |words: &[&str], name: &str| words[0].eq_ignore_ascii_case(name);
+    let last_stage = lines.iter().rposition(|w| is(w, "FROM")).unwrap_or(0);
+    let start = lines[last_stage.min(lines.len())..]
+        .iter()
+        .find(|w| is(w, "ENTRYPOINT") || is(w, "CMD"));
+    Ok(match start {
+        Some(words) => pass(
+            "dockerfile",
+            format!("Dockerfile starts the bot with: {}", words.join(" ")),
+        ),
+        None => fail(
+            "dockerfile",
+            format!(
+                "The Dockerfile's last stage has no ENTRYPOINT or CMD, so the image starts \
+                 nothing. End it with the starter's `ENTRYPOINT [\"dumb-init\", \"/bot/bot\"]`. \
+                 {STARTER_HINT}"
+            ),
+        ),
+    })
+}
+
+/// The names `cargo build --bin` accepts: each `[[bin]]`, the package itself
+/// when `src/main.rs` has no `[[bin]]` of its own, and `src/bin/*`.
+fn binary_names(dir: &Path, manifest: &CargoManifest) -> Vec<String> {
+    let mut names: Vec<String> = manifest.bin.iter().filter_map(|b| b.name.clone()).collect();
+    let main_is_named = manifest
+        .bin
+        .iter()
+        .any(|b| b.path.as_deref() == Some("src/main.rs"));
+    if !main_is_named && dir.join("src").join("main.rs").is_file() {
+        names.extend(manifest.package.iter().map(|p| p.name.clone()));
+    }
+    if let Ok(entries) = fs::read_dir(dir.join("src").join("bin")) {
+        for path in entries.flatten().map(|e| e.path()) {
+            if path.is_dir() || path.extension().is_some_and(|e| e == "rs") {
+                names.extend(path.file_stem().map(|n| n.to_string_lossy().into_owned()));
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The binary must connect when it starts: some file has to call `run_bot`.
+fn check_entry_main(sources: &[SourceFile]) -> ValidationResult {
+    // A call, `run_bot(` or `run_bot::<..>(`; not `my_run_bot(` or the import.
+    let calls_run_bot = |code: &str| {
+        code.match_indices("run_bot").any(|(i, name)| {
+            let before = code[..i].chars().next_back();
+            let after = code[i + name.len()..].trim_start();
+            !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                && (after.starts_with('(') || after.starts_with("::<"))
+        })
+    };
+    match sources.iter().find(|s| calls_run_bot(&s.code)) {
+        Some(s) => pass("entry_main", format!("{} calls run_bot(...)", s.name)),
+        None => fail(
+            "entry_main",
+            format!(
+                "Nothing in src/ calls run_bot(...), so the image would start and never connect. \
+                 Keep the starter's main(), which reads CHIPZEN_WS_URL and calls run_bot. \
+                 {STARTER_HINT}"
+            ),
+        ),
+    }
+}
+
+/// The `compile` result: does `cargo check` accept the project?
+///
+/// Writes to the project's `target/` like any cargo command, and downloads the
+/// dependencies the first time.
+pub fn check_compiles(dir: &Path) -> ValidationResult {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args(["check", "--quiet", "--message-format", "short"])
+        .current_dir(dir)
+        .output();
+    let output = match output {
+        Ok(output) => output,
+        Err(e) => {
+            return warn(
+                "compile",
+                format!("Could not run cargo ({e}), so nothing checked that this code compiles"),
+            )
+        }
+    };
+    if output.status.success() {
+        return pass("compile", "cargo check succeeded".to_string());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let from_first_error: Vec<&str> = stderr
+        .lines()
+        .skip_while(|l| !l.contains("error"))
+        .filter(|l| !l.trim().is_empty() && !l.contains(": warning: "))
+        .take(MAX_COMPILER_LINES)
+        .collect();
+    fail(
+        "compile",
+        format!(
+            "cargo check failed, so the image cannot be built:\n    {}",
+            from_first_error.join("\n    ")
+        ),
+    )
+}
+
+const MAX_COMPILER_LINES: usize = 12;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -374,6 +563,8 @@ fn dir_total_bytes(dir: &Path) -> Result<u64> {
 struct CargoManifest {
     package: Option<PackageMetadata>,
     #[serde(default)]
+    bin: Vec<BinTarget>,
+    #[serde(default)]
     dependencies: std::collections::BTreeMap<String, toml::Value>,
 }
 
@@ -382,4 +573,10 @@ struct PackageMetadata {
     name: String,
     #[serde(default)]
     version: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct BinTarget {
+    name: Option<String>,
+    path: Option<String>,
 }

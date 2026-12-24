@@ -52,13 +52,23 @@ afterAll(() => {
   rmSync(workDir, { recursive: true, force: true });
 });
 
-/** Write a bot directory whose `@chipzen-ai/bot` import resolves to the in-repo build. */
+/** The starter's way to start: a main() the file calls when it is the program. */
+const MAIN = "\nasync function main() {}\nif (import.meta.main) {\n  await main();\n}\n";
+
+/**
+ * Write a bot directory whose `@chipzen-ai/bot` import resolves to the in-repo
+ * build, with the starter's Dockerfile, log-cap wrapper and (if it has none) a main().
+ */
 async function writeBot(name: string, source: string): Promise<string> {
   const dir = path.join(workDir, name);
   await fs.mkdir(dir, { recursive: true });
+  for (const file of ["Dockerfile", "log_cap.py"]) {
+    await fs.copyFile(path.join(STARTER, file), path.join(dir, file));
+  }
+  const program = /function main\(/.test(source) ? source : source + MAIN;
   await fs.writeFile(
     path.join(dir, "bot.js"),
-    source.replace(/from\s+["']@chipzen-ai\/bot["']/g, `from ${JSON.stringify(SDK_DIST)}`),
+    program.replace(/from\s+["']@chipzen-ai\/bot["']/g, `from ${JSON.stringify(SDK_DIST)}`),
     "utf-8",
   );
   await fs.writeFile(
@@ -385,6 +395,25 @@ export class Idle extends BigBadBotsBot {
     expect(byName(results, "act_method")[0]).toMatchObject({ severity: "fail" });
   });
 
+  it("fails a bot whose image would start nothing: no main(), or no Dockerfile", async () => {
+    const starter = readFileSync(path.join(STARTER, "bot.js"), "utf-8");
+    const noMain = await writeBot("bbb_no_main", starter);
+    const botJs = path.join(noMain, "bot.js");
+    const source = await fs.readFile(botJs, "utf-8");
+    await fs.writeFile(botJs, source.slice(0, source.indexOf("export async function main(")));
+    const results = await validateBot(noMain);
+    expect(byName(results, "entry_main")[0]).toMatchObject({ severity: "fail" });
+
+    const noDockerfile = await writeBot("bbb_no_dockerfile", starter);
+    await fs.rm(path.join(noDockerfile, "Dockerfile"));
+    expect(fails(await validateBot(noDockerfile))).toEqual([
+      expect.objectContaining({
+        name: "dockerfile",
+        message: expect.stringContaining("starters/bigbadbots/rusher"),
+      }),
+    ]);
+  });
+
   it("--game bigbadbots runs the checks on a plain Bot through decide()", async () => {
     const dir = await writeBot(
       "bbb_plain",
@@ -495,11 +524,7 @@ describe("the JavaScript Rusher starter", () => {
   });
 
   it("passes the Dockerfile check with its Dockerfile and wrapper in the folder", async () => {
-    const dir = await starterCopy();
-    for (const name of ["Dockerfile", "log_cap.py"]) {
-      await fs.copyFile(path.join(STARTER, name), path.join(dir, name));
-    }
-    const results = await validateBot(dir);
+    const results = await validateBot(await starterCopy());
     expect(fails(results)).toEqual([]);
     expect(byName(results, "bigbadbots_dockerfile")[0]?.severity).toBe("pass");
   });

@@ -135,3 +135,56 @@ fn scaffolded_cargo_toml_names_binary_bot_for_dockerfile_compatibility() {
         "scaffolded Cargo.toml must name its binary `bot` so the Dockerfile's `cp target/release/bot ...` works"
     );
 }
+
+#[test]
+fn init_prints_both_ways_to_play() {
+    let parent = tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chipzen-sdk"))
+        .args(["init", "next_steps_bot", "--dir"])
+        .arg(parent.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(out.contains("docker build --platform linux/amd64 -t next_steps_bot:v1 ."));
+    assert!(out.contains("pkg-config libssl-dev"));
+    let warned = |text: &str| {
+        text.find("PowerShell corrupts the archive").unwrap()
+            < text.find("docker save next").unwrap()
+    };
+    assert!(warned(&out));
+    let readme = parent.path().join("next_steps_bot").join("README.md");
+    assert!(warned(&fs::read_to_string(readme).unwrap()));
+    assert!(out.contains("run-external"));
+    assert!(out.contains("chipzen.toml") && out.contains("[external_api]"));
+    let ignored =
+        fs::read_to_string(parent.path().join("next_steps_bot").join(".gitignore")).unwrap();
+    assert!(ignored.lines().any(|l| l == "chipzen.toml"));
+}
+
+/// The test `init` writes compiles and passes in the new project.
+#[test]
+fn cargo_test_works_in_a_new_project() {
+    let parent = tempdir().unwrap();
+    let opts = ScaffoldOptions {
+        parent_dir: Some(parent.path().to_path_buf()),
+    };
+    let dir = scaffold_bot("tested_bot", &opts).unwrap();
+    // This repo's chipzen-bot, not the published one.
+    let sdk = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("chipzen-bot");
+    let mut manifest = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+    manifest += &format!("\n[patch.crates-io]\nchipzen-bot = {{ path = {sdk:?} }}\n");
+    fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+    let output = std::process::Command::new(env!("CARGO"))
+        .arg("test")
+        .current_dir(&dir)
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{out}\n{err}");
+    assert!(out.contains("1 passed"), "{out}");
+}

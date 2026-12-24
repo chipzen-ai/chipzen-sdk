@@ -8,6 +8,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The package check fails a bot whose `decide()` panics** (#367). The SDK answers
+  in place of such a bot, and `validate` called it "ready to upload". The check now
+  fails and gives the reason. An image with `chipzen-bot` 0.7.0 or older does not say
+  what happened, so there any panic fails the check.
+- **`validate` no longer links to a test that does not compile in your project**
+  (#368). `init` now writes that test, at the end of `src/main.rs`, and `cargo test`
+  runs it.
+- **`validate --package-check` ends with exit code 1 when the check cannot run**
+  (#372), for example without Docker, and says so. It ended with 0, which a script
+  reads as passed. Without the option it is still a skip.
+
+### Changed
+
+- **The package check also asks a question at a table of three players** (#369). It
+  starts the bot a second time for it. A bot that panics with more than one opponent
+  now fails.
+- `init` and the README it writes say which packages Debian and Ubuntu need, and that
+  PowerShell corrupts the `docker save | gzip` archive (#368).
+
+## [0.7.0] — 2026-12-24
+
+Released in lockstep with `chipzen-bot` 0.7.0, which it now requires
+(`chipzen-bot = "0.7"`). Install with
+`cargo install chipzen-sdk --version 0.7.0`.
+
+### Added
+
+- **`validate` can test the finished package.** As its last step it offers to
+  build your Docker image, start it the way the platform does and play one
+  recorded poker hand to it. It reports a bot that stops, does not connect,
+  answers too late or answers with something the message did not offer. It needs
+  Docker. `--package-check` runs it without asking and `--no-package-check` skips
+  it. Without a terminal, or without Docker, it is skipped, which is not a
+  failure. "Ready to upload" now appears only after this check passed. See
+  DEV-MANUAL section 4.3.
+
+### Changed
+
+- **`chipzen-sdk init` pins `chipzen-bot = "0.7"`**, and the `validate` hint for a
+  missing `chipzen-bot` dependency names `"0.7"` too.
+
 ## [0.6.0] — 2026-12-07
 
 Released in lockstep with `chipzen-bot` 0.6.0, which it now requires
@@ -170,6 +213,7 @@ template.
 
 Apache-2.0.
 
+[0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.7.0
 [0.6.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.6.0
 [0.5.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.1
 [0.5.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.0

@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The log line the SDK writes when it answers in place of the bot (`your bot's answer
+  was replaced`) goes through the log guard. At a chess match it says that it
+  happened, without the reason and the move, which can quote the game state.
+
 ### Added
 
 - **A bridge for chess, beside the poker bridge.** With
@@ -60,6 +66,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "connection_lost"` with `match_end: null` instead of a match end with no
   results. This needs a `chipzen-bot` newer than 0.8.1. Nothing changes at
   Hold'em, 2-7 Triple Draw and OFC tables.
+
+### Fixed
+
+- **The setup steps name the buttons on chipzen.ai as they are today:** My Bots,
+  Add bot, Create bot for API use. The README gives the 5 s decision clock of
+  tournaments (it said 2 s).
+- `get_status` shows `reconnecting` with the attempt while the SDK waits out an
+  outage of the platform (a `chipzen-bot` newer than 0.8.1 keeps trying).
 
 ## [0.3.4] — 2026-12-07
 

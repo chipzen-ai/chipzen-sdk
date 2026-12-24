@@ -29,6 +29,7 @@ spec. Section numbers below refer to it.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -134,6 +135,11 @@ def _opt_str(obj: Mapping[str, Any], key: str, where: str) -> str | None:
     if value is not None and not isinstance(value, str):
         raise _fail(where, key, "a string or null", value)
     return value
+
+
+def _added_str(obj: Mapping[str, Any], key: str, where: str) -> str | None:
+    """A string key added after the first release: ``None`` when an older server leaves it out."""
+    return _opt_str(obj, key, where) if key in obj else None
 
 
 def _bool(obj: Mapping[str, Any], key: str, where: str) -> bool:
@@ -432,12 +438,20 @@ class BigBadBotsGameConfig(_WireModel):
             call, typed and read-only, as ``state.rules``); never hard-code
             them. Rule sets are versioned; see
             https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/RULESETS.md
+        engine_version: The release of the game engine that plays the match,
+            e.g. ``"1.2.0"``. ``None`` from a server that does not send it.
+        seed_commitment: The server's commitment to the match seed, 64
+            lowercase hex characters (section 4.1.1). Keep it, and check it
+            with :func:`verify_seed` after the match. ``None`` from a server
+            that does not send it.
     """
 
     variant: str
     rule_set_id: str
     num_players: int
     rule_set: dict[str, Any]
+    engine_version: str | None = None
+    seed_commitment: str | None = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any], where: str = "game_config") -> BigBadBotsGameConfig:
@@ -449,12 +463,37 @@ class BigBadBotsGameConfig(_WireModel):
             rule_set_id=_str(data, "rule_set_id", where),
             num_players=_int(data, "num_players", where),
             rule_set=_object(data, "rule_set", where),
+            engine_version=_added_str(data, "engine_version", where),
+            seed_commitment=_added_str(data, "seed_commitment", where),
         )
 
     @classmethod
     def from_match_start(cls, message: Mapping[str, Any]) -> BigBadBotsGameConfig:
         """Parse the ``game_config`` of a ``match_start`` message."""
         return cls.from_dict(_object(message, "game_config", "match_start"))
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return this object as its wire JSON object, without the keys the server did not send."""
+        # Not super(): slots=True builds a new class, which breaks it on 3.10.
+        wire = _WireModel.to_dict(self)
+        for key in ("engine_version", "seed_commitment"):
+            if wire[key] is None:
+                del wire[key]
+        return wire
+
+
+def verify_seed(commitment: str, seed: int, nonce: str) -> bool:
+    """Whether ``seed`` and ``nonce`` open a match's ``seed_commitment`` (section 4.1.1).
+
+    ``True`` means the match was played from the seed the server fixed before
+    the first request.
+
+    Args:
+        commitment: ``game_config.seed_commitment`` from ``match_start``.
+        seed: The seed revealed after the match.
+        nonce: The nonce revealed after the match, 64 lowercase hex characters.
+    """
+    return hashlib.sha256(f"{nonce}{seed}".encode()).hexdigest() == commitment
 
 
 # ---------------------------------------------------------------------------

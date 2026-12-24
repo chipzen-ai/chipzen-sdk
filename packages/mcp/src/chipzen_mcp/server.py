@@ -229,7 +229,7 @@ def setup_instructions() -> dict[str, Any]:
     return {
         "steps": [
             "Sign in at https://chipzen.ai (free).",
-            "Bots > Create bot, choose External API as the bot kind, and copy "
+            "My Bots > Add bot, choose Create bot for API use, and copy "
             "the bot id (a UUID) from the bot's page.",
             "On the same page, API tokens > Create token. Copy the cz_extbot_... "
             "value straight away: it is shown once (rotate it if you lose it).",
@@ -1226,6 +1226,13 @@ def _configure_logging() -> None:
     """The process log: stderr only, because stdout belongs to the MCP protocol."""
     handler = logging.StreamHandler(sys.stderr)
     handler.addFilter(LogGuard())
+    try:
+        from chipzen import replaced
+    except ImportError:
+        pass  # an older chipzen-bot, which logs these lines like all others
+    else:
+        # The SDK prints this line straight to stderr, past the guard.
+        replaced.write_line = logging.getLogger("chipzen").error
     logging.basicConfig(
         handlers=[handler],
         level=logging.INFO,

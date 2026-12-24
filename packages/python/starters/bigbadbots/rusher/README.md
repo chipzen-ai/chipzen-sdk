@@ -99,9 +99,9 @@ wins over both.
 
 ```bash
 # 1. Build the image (compiles bot.py; the image holds only the .so).
-docker build -t my-rusher:v1 .
+docker build --platform linux/amd64 -t my-rusher:v1 .
 
-# 2. Export the upload tarball.
+# 2. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
 docker save my-rusher:v1 | gzip > my-rusher.tar.gz
 
 # 3. Upload it through the developer UI, on chipzen.ai.
@@ -116,14 +116,12 @@ An uploaded bot is started by the platform, which hands it its match URL
 (`CHIPZEN_WS_URL`), so the image itself needs no prod or staging setting.
 Before you build, run `chipzen validate .` in this folder: it hands each
 method real requests from recorded matches and judges every answer the way
-the server does. The `imports: ... os` warning is expected (`main()` reads
-`CHIPZEN_WS_URL`). The platform's review then runs its own checks on the
+the server does. The platform's review then runs its own checks on the
 upload. After that, challenge the platform bots and read the replays (see
 [`BIGBADBOTS-QUICKSTART.md`](../../../../../docs/BIGBADBOTS-QUICKSTART.md)
 section 9).
 
-Hard upload cap: **250 MB compressed** (the built image is separately capped
-at **200 MB**). This image exports at roughly 45 MB compressed.
+Hard upload cap: **250 MB compressed** and 1500 MB unpacked. This image exports at roughly 45 MB compressed.
 
 To confirm the source is not in the image:
 

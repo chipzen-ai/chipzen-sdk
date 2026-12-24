@@ -52,6 +52,8 @@ The Python starter has moved to
 now that the Python SDK ships on PyPI. Use it via:
 
 ```bash
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install chipzen-bot
 chipzen-sdk init my-bot   # scaffold a project that uses the SDK
 ```
@@ -64,7 +66,7 @@ now that the JS SDK ships on npm. Use it via:
 
 ```bash
 npm install @chipzen-ai/bot
-chipzen-sdk init my-bot   # scaffold a project that uses the SDK
+npx chipzen-sdk init my-bot   # scaffold a project that uses the SDK
 ```
 
 ### Rust
@@ -74,7 +76,8 @@ The Rust starter has moved to
 now that the Rust SDK ships on crates.io. Use it via:
 
 ```bash
-cargo add chipzen-bot
+# Debian and Ubuntu first need: sudo apt install build-essential pkg-config libssl-dev
+cargo install chipzen-sdk
 chipzen-sdk init my-bot   # scaffold a project that uses the SDK
 ```
 
@@ -126,22 +129,22 @@ See [`docs/DEV-MANUAL.md`](../docs/DEV-MANUAL.md) §7.1 item 4.
 ```bash
 # Python example
 cd ../packages/python/starters/python
-docker build -t my-bot .
+docker build --platform linux/amd64 -t my-bot .
 docker run --rm -e CHIPZEN_TOKEN=... my-bot ws://host.docker.internal:8001/ws/match/{match_id}/bot
 
 # JavaScript example
 cd ../packages/javascript/starters/javascript
-docker build -t my-bot .
+docker build --platform linux/amd64 -t my-bot .
 docker run --rm -e CHIPZEN_TOKEN=... my-bot ws://host.docker.internal:8001/ws/match/{match_id}/bot
 
 # Rust example
 cd ../packages/rust/starters/rust
-docker build -t my-bot .
+docker build --platform linux/amd64 -t my-bot .
 docker run --rm -e CHIPZEN_TOKEN=... my-bot ws://host.docker.internal:8001/ws/match/{match_id}/bot
 
 # C++ example
 cd cpp
-docker build -t my-bot .
+docker build --platform linux/amd64 -t my-bot .
 docker run --rm -e CHIPZEN_TOKEN=... my-bot ws://host.docker.internal:8001/ws/match/{match_id}/bot
 ```
 

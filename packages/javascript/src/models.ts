@@ -150,9 +150,9 @@ export class Action {
   /**
    * 2-7 Triple Draw: the `draw` action.
    *
-   * `cards` is what to throw away: card strings matched against your own
-   * holding (`["Ah", "Kd"]`), or 0-based positions into `state.holeCards`
-   * (`[0, 3]`). At most `state.maxDiscard` entries. Omitted, `null` or `[]`
+   * `cards` is what to throw away: cards from your own holding
+   * (`state.holeCards.slice(0, 2)` or `["Ah", "Kd"]`), or 0-based positions
+   * into `state.holeCards` (`[0, 3]`). At most `state.maxDiscard` entries. Omitted, `null` or `[]`
    * is a **stand pat**.
    *
    * Emits `{"action": "draw", "params": {"discard": [...]}}`. The server is
@@ -161,8 +161,9 @@ export class Action {
    * a real action, not a no-op: it appears in `action_history` with
    * `amount: 0` and it passes the turn.
    */
-  static discard(cards?: ReadonlyArray<string | number> | null): Action {
-    return new Action("draw", undefined, { discard: [...(cards ?? [])] });
+  static discard(cards?: ReadonlyArray<Card | string | number> | null): Action {
+    const discard = (cards ?? []).map((c) => (typeof c === "object" ? cardToString(c) : c));
+    return new Action("draw", undefined, { discard });
   }
 
   /** 2-7 Triple Draw: keep all five cards. The same as `Action.discard([])`. */
@@ -520,7 +521,7 @@ export function isAllInOnlyRaise(
   return state.validActions.includes("raise") && state.maxRaise < state.minRaise;
 }
 
-interface RawTurnRequest {
+export interface RawTurnRequest {
   request_id?: string;
   round_id?: string;
   valid_actions?: string[];

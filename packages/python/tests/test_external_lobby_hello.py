@@ -25,7 +25,7 @@ from websockets.exceptions import ConnectionClosed, ConnectionClosedOK
 from websockets.frames import Close
 
 import chipzen.external as external
-from chipzen import Action, Bot, RetryPolicy, __version__, run_external_bot
+from chipzen import Action, Bot, LobbyControl, RetryPolicy, __version__, run_external_bot
 from chipzen.external import BOT_TOKEN_SUBPROTOCOL
 
 LOBBY_URL = "wss://staging.chipzen.ai/ws/external/bot/test-bot-uuid"
@@ -69,11 +69,38 @@ def test_frame_shape_matches_the_protocol_doc():
     assert json.loads(json.dumps(frame)) == frame
 
 
-def test_no_capability_is_declared_until_the_sdk_can_handle_it():
-    # ``inbound_challenges`` waits for the ``on_challenge`` hook (#280):
-    # declaring it would let the server push frames this SDK cannot answer.
-    assert external._LOBBY_CAPABILITIES == ()
-    assert "inbound_challenges" not in external._lobby_client_hello("n", "v")["capabilities"]
+async def test_a_capability_the_sdk_does_not_handle_is_not_declared(monkeypatch):
+    # Declaring one would let the server push frames this SDK cannot answer.
+    server_hello = {**_SERVER_HELLO, "capabilities": ["something_new"]}
+    (lobby,) = _install_lobbies(monkeypatch, [server_hello, _EVICT])
+    await run_external_bot(_FoldBot(), url=LOBBY_URL, token=TOKEN)
+    assert _hellos(lobby) == [_expected_hello()]
+
+
+async def test_no_capability_is_declared_for_a_bot_that_does_not_use_it(monkeypatch):
+    # Declaring ``inbound_challenges`` without an ``on_challenge`` hook (#280)
+    # would let the server push challenges nobody answers.
+    server_hello = {**_SERVER_HELLO, "capabilities": ["inbound_challenges"]}
+    (lobby,) = _install_lobbies(monkeypatch, [server_hello, _EVICT])
+    await run_external_bot(_FoldBot(), url=LOBBY_URL, token=TOKEN)
+    assert _hellos(lobby) == [_expected_hello()]
+
+
+async def test_a_bot_that_uses_both_declares_both(monkeypatch):
+    server_hello = {**_SERVER_HELLO, "capabilities": ["inbound_challenges", "lobby_state"]}
+    (lobby,) = _install_lobbies(monkeypatch, [server_hello, _EVICT])
+    states = []
+    await run_external_bot(
+        _FoldBot(),
+        url=LOBBY_URL,
+        token=TOKEN,
+        lobby=LobbyControl(),
+        on_lobby_state=lambda state, reason: states.append((state, reason)),
+        on_challenge=lambda challenge: None,
+    )
+    (hello,) = _hellos(lobby)
+    assert sorted(hello["capabilities"]) == ["inbound_challenges", "lobby_state"]
+    assert states == [("IN_LOBBY", "connected")]
 
 
 def test_each_frame_gets_its_own_capabilities_list():

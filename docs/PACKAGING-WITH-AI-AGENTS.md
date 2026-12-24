@@ -49,7 +49,8 @@ Prerequisites the human needs regardless of agent (from
 [`QUICKSTART.md` §1](QUICKSTART.md#1-prerequisites)):
 
 - **Docker** installed and running (Flow A only).
-- **Python 3.10+** on PATH (the `chipzen-sdk` CLI is `pip install chipzen-bot`).
+- **Python 3.10+** on PATH (the `chipzen-sdk` CLI is `pip install chipzen-bot`,
+  in a [virtual environment](QUICKSTART.md#1-prerequisites)).
 - **~5 GB free disk** for image layers (Flow A).
 - A **Chipzen account** — for Flow B you also need an `external_api` bot and a
   `cz_extbot_` token (the prompt walks the agent through issuing one).
@@ -65,27 +66,30 @@ or "silently folds every hand in production". The prompts carry them as
 acceptance criteria; they are collected here so you can sanity-check the
 agent's work.
 
-- **Image size:** hard cap **250 MB compressed** (`docker save | gzip`); the
-  built image is separately capped at **200 MB**
+- **Image size:** hard cap **250 MB compressed** (`docker save | gzip`) and
+  **1500 MB unpacked**
   ([`DEV-MANUAL.md` §7.2](DEV-MANUAL.md#72-resource-limits)). Both caps are
-  **platform-wide — there are no per-tier upload limits.** The Python/Rust
-  starters land ~25–30 MB, the JS starter ~50 MB, with no extra deps.
+  **platform-wide — there are no per-tier upload limits.** With no
+  extra deps the Rust starter lands at ~30 MB compressed, the Python one at
+  ~45 MB and the JS one at ~115 MB.
 - **Seccomp-safe dependencies:** the sandbox allowlists a minimal syscall set.
   **Prefer pure-Python (or pure-language) deps.** A native/C extension that
   needs an unlisted syscall can crash the container **silently on startup**,
   before your code runs (`docker logs` shows nothing) — see
   [`DEV-MANUAL.md` §7.4](DEV-MANUAL.md#74-seccomp) and
   [§9.5](DEV-MANUAL.md#95-container-dies-immediately-with-no-logs).
-- **`decide()` timeout is end-to-end.** **5000 ms** for a hosted bot (ranked,
-  tournament and `/play` alike); remote External API bots get 30000 ms
+- **`decide()` timeout is end-to-end.** **5000 ms** for a hosted bot against
+  another bot, 10000 ms against a human; remote External API bots get 30000 ms
   ([`DEV-MANUAL.md` §6.2](DEV-MANUAL.md#62-decision-timeout-by-match-type)).
   The budget covers the network hop, SDK queue drain, and your `decide()` body.
   Blow it and the server safe-defaults to fold — the bot looks like it's
   playing badly when it's actually timing out.
-- **Cold start < 15 s.** The server waits ~15 s for your container to send its
-  `hello`; a big model loaded at import time trips
-  `bot_container_failed_to_attach`. **Lazy-load heavy deps inside
-  `on_match_start`, not at module import.** ([`QUICKSTART.md` common
+- **Start fast.** Upload review gives your bot 60 s to start, connect and play a
+  short test match. A real match waits 90 s for it to connect, container launch
+  included; a bot that is late does not play
+  (`bot_container_failed_to_attach`). **Load heavy deps before the bot connects
+  and keep it short:** work in `on_match_start` uses up your first turn's
+  decision time. ([`QUICKSTART.md` common
   mistakes](QUICKSTART.md#common-first-time-mistakes),
   [`DEV-MANUAL.md` §7.1](DEV-MANUAL.md#71-required-contract).)
 - **Container contract** ([`DEV-MANUAL.md` §7.1](DEV-MANUAL.md#71-required-contract)):
@@ -153,24 +157,27 @@ STEPS
 4. Respect these hard constraints — treat them as acceptance criteria:
    - decide() must return within the decision timeout: 5000 ms for a hosted
      bot (30000 ms for a remote External API bot). Keep decide() fast
-     and synchronous; cache expensive tables at on_match_start, not per hand.
-   - Cold start < 15 s. If my bot loads a model or a big table, LAZY-LOAD it
-     inside on_match_start (or first use), NOT at module import — otherwise the
-     container misses the ~15 s attach budget.
-   - Final compressed image: hard cap 250 MB compressed (built image capped at
-     200 MB) — these are platform-wide, with NO per-tier upload limit (see
+     and synchronous; build expensive tables once, before the bot connects, not per hand.
+   - Start-up in a few seconds. Upload review allows 60 s to start, connect and
+     play a short test match. If my bot loads a model or a big table, load it
+     before the bot connects, NOT in on_match_start or on first use — there it
+     uses up a turn's decision time.
+   - Final compressed image: hard cap 250 MB compressed (1500 MB
+     unpacked) — these are platform-wide, with NO per-tier upload limit (see
      DEV-MANUAL.md §7.2). If we're over, tell me and try the size levers the
      docs list (alpine base for pure-Python, strip pycache/tests, multi-stage).
 5. Run the conformance test if the starter ships one (rust: `cargo test` for
-   tests/conformance.rs).
+   tests/conformance.rs, or the test in src/main.rs that `init` writes).
 6. Validate BEFORE building, exactly as the docs say:
        chipzen-sdk validate <my new bot dir>
    Then the stricter protocol check:
        chipzen-sdk validate <my new bot dir> --check-connectivity
+   (Add --package-check to the second one. It also builds the image, starts
+   it the way the platform does and plays one recorded hand to it.)
    Both must pass (exit 0). Fix whatever they flag and re-run until green. Do
    not proceed to the build while validate is red.
 7. Build and export the upload artifact:
-       docker build -t my-bot:v1 <my new bot dir>
+       docker build --platform linux/amd64 -t my-bot:v1 <my new bot dir>
        docker save my-bot:v1 | gzip > my-bot.tar.gz
    Report the compressed size (`ls -lh my-bot.tar.gz`) and confirm it's within
    budget. (On Windows, run the docker save | gzip pipe in Git Bash or WSL —
@@ -248,7 +255,7 @@ If a doc and your memory disagree, the doc wins.
 
 STEPS
 1. PYTHON FAST PATH (do this if language is python):
-   - `pip install chipzen-bot` (0.3.0+).
+   - `pip install chipzen-bot` (0.3.0+), in a virtual environment.
    - Write a single chipzen.Bot subclass whose decide(state) contains my
      strategy, mapping to the SDK Action API (fold / check / call /
      raise_to(<total bet>) / all_in). This is the SAME Bot contract as the
@@ -259,7 +266,7 @@ STEPS
      FIRST-30-MINUTES show. Put the token + bot_id in a chipzen.toml
      ([external_api] token = "cz_extbot_...", bot_id = "...").
 2. Tell me to create the credentials in the Chipzen dashboard at chipzen.ai (I do this part;
-   you can't): on the bot dashboard pick "Create bot" -> "External API", copy
+   you can't): on My Bots click "Add bot" -> "Create bot for API use", copy
    the bot_id from the detail page, then issue a token in the "API tokens"
    section. The plaintext token (format cz_extbot_<suffix>) is shown ONCE —
    I copy it immediately. Do NOT hardcode the token in source; read it from

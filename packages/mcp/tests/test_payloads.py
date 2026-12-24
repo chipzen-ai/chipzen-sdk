@@ -21,7 +21,7 @@ from typing import Any
 
 import chipzen
 import pytest
-from chipzen import ChessBot
+from chipzen import ChessBot, replaced
 from poker_session import Agent  # also puts the SDK's tests on the path
 
 from chipzen_mcp.bridge import (
@@ -306,6 +306,7 @@ def process_log(monkeypatch: pytest.MonkeyPatch) -> Iterator[io.StringIO]:
     _configure_logging()
     yield stderr
     root.setLevel(level)
+    monkeypatch.setattr(replaced, "write_line", replaced._to_stderr)
 
 
 async def _walk(match: Match, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
@@ -539,6 +540,28 @@ def test_a_line_nobody_listed_is_withheld() -> None:
         match_game.reset(token)
 
 
+def test_an_answer_the_sdk_replaced_is_logged_without_the_state(
+    process_log: io.StringIO,
+) -> None:
+    """The SDK prints this line itself, so it has to be led past the guard."""
+    token = match_game.set("chess")
+    try:
+        replaced.ReplacedAnswers().crashed(ValueError(SECRET), f"move {SECRET}")
+    finally:
+        match_game.reset(token)
+    log = process_log.getvalue()
+    assert SECRET not in log
+    assert "Bot.decide() raised an exception [ValueError]" in log
+    assert f"{replaced.REPLACED}(withheld). Sent (withheld) instead." in log
+
+
+def test_a_poker_answer_the_sdk_replaced_is_logged_in_full(process_log: io.StringIO) -> None:
+    replaced.ReplacedAnswers().report("decide() returned None, not an Action", "fold")
+    assert f"{replaced.REPLACED}decide() returned None, not an Action. Sent fold instead.\n" in (
+        process_log.getvalue()
+    )
+
+
 def test_poker_lines_are_untouched() -> None:
     line = _written(_record("Action rejected (%s)", SECRET, error=True))
     assert line.startswith(f"Action rejected ({SECRET})\nTraceback")
@@ -561,7 +584,7 @@ def test_the_listed_lines_are_the_sdks() -> None:
     """A reworded line would be withheld; this says so when it happens."""
     known = {
         node.value
-        for name in ("client.py", "external.py", "close_codes.py")
+        for name in ("client.py", "external.py", "close_codes.py", "replaced.py")
         for node in ast.walk(ast.parse((SDK / name).read_text(encoding="utf-8")))
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }

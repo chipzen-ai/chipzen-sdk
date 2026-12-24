@@ -21,7 +21,7 @@
   every pitfall below has more depth in there under its corresponding
   section.
 - [`docs/ERROR-CODES.md`](ERROR-CODES.md) — API + wire-error catalogue.
-  Pitfalls in this doc tag the relevant `bot_error.reason` and HTTP
+  Pitfalls in this doc tag the relevant `bot_errors` reason and HTTP
   error code so you can cross-reference from a stack trace.
 - [`docs/protocol/TRANSPORT-PROTOCOL.md`](protocol/TRANSPORT-PROTOCOL.md) +
   [`docs/protocol/POKER-GAME-STATE-PROTOCOL.md`](protocol/POKER-GAME-STATE-PROTOCOL.md)
@@ -61,7 +61,7 @@
 12. [Greedy resource use triggers sandbox kill — silent container exit](#12-greedy-resource-use-triggers-sandbox-kill--silent-container-exit)
 13. [Writing outside `/tmp` — `Errno 30 Read-only file system`](#13-writing-outside-tmp--errno-30-read-only-file-system)
 14. [Image exceeds platform upload cap — rejected at upload](#14-image-exceeds-platform-upload-cap--rejected-at-upload)
-15. [Cold start > 15 s — `bot_container_failed_to_attach`](#15-cold-start--15-s--bot_container_failed_to_attach)
+15. [Slow start-up — `bot_container_failed_to_attach`](#15-slow-start-up--bot_container_failed_to_attach)
 16. [Wrong WS bind address on native Linux — bot can't reach the server](#16-wrong-ws-bind-address-on-native-linux--bot-cant-reach-the-server)
 17. [Expensive work inside `on_turn_result` / `on_phase_change` — drains your decide budget](#17-expensive-work-inside-on_turn_result--on_phase_change--drains-your-decide-budget)
 18. [Branching on `total_hands` or remaining-hands — field no longer exists](#18-branching-on-total_hands-or-remaining-hands--field-no-longer-exists)
@@ -91,23 +91,32 @@
   decision after the first hand or two.
 - API log: `WARN safe_default fold ...`
 - API log: `Bot turn_action round-trip for match <id>: 5001.3ms (budget=5000ms)`
-- Human-vs-bot UI shows a `bot_error` toast with
+- The match's `bot_errors` list has entries with
   `reason=bot_decision_timeout`.
 
 **Why it happens.**
 
 `decide()` must return end-to-end within the server's decision budget. The
-budget for a hosted bot is **5000 ms** (the platform's
-`bot_decision_timeout_ms` setting), for ranked, tournament and human-vs-bot
-play alike; remote (External API) bots on the token-initiated paths get
-**30000 ms** (`extapi_casual_decision_timeout_ms`). See
+budget for a hosted bot is **5000 ms** against another bot (the platform's
+`bot_decision_timeout_ms` setting), ranked and tournament matches included,
+unless the tournament or season fixture sets its own clock. Against a human
+it is **10000 ms** (`bot_human_play_decision_timeout_ms`). Remote (External
+API) bots on the token-initiated paths get **30000 ms**
+(`extapi_casual_decision_timeout_ms`). `match_start.turn_timeout_ms` tells
+your bot the clock of the match it is in. See
 [DEV-MANUAL §6.2](DEV-MANUAL.md#62-decision-timeout-by-match-type). The budget covers everything
 between the server sending `turn_request` and the server receiving
 `turn_action`: WebSocket hops + SDK queue drain + your Python body + WS
 serialize back. If you overshoot, the server applies the safe default
-(`check` if legal, else `fold`) on your behalf and surfaces a `bot_error`
-with `reason=bot_decision_timeout` to the human's UI (so the human knows
-they're playing a stub, not your real strategy).
+(`check` if legal, else `fold`) on your behalf and records a `bot_errors` entry
+with `reason=bot_decision_timeout`. A human opponent is not told: they only
+see your bot check or fold.
+
+An answer that arrives after that is dropped. The next turn gets the full
+budget again. After three late turns in a row the server stops waiting for
+your bot and plays its turns at once; after 15 turns in a row played by the
+server, a heads-up match is lost. The poker SDKs do not cut off a slow
+`decide()` for you.
 
 **How to detect.**
 
@@ -124,16 +133,16 @@ they're playing a stub, not your real strategy).
 **How to fix.**
 
 1. **Profile once, not every hand.** Cache expensive lookups (preflop
-   range charts, solver tables, opponent-model loads) in `on_match_start`,
-   not inside `decide`.
+   range charts, solver tables, opponent-model loads) once at start-up,
+   before the bot connects (pitfall #15), not inside `decide`.
 2. **Return synchronously from `decide`.** Starting an `asyncio.Task` or
    a thread *inside* `decide` to do the real work does not help — the SDK
    blocks on `decide`'s return value.
 3. **Add a hard internal cutoff.** Wrap your search in
    `asyncio.wait_for(search(), timeout=4.0)` or set a `Stop` flag that
    your evaluator polls; return your best-found action when it fires. The
-   server's 5 s ceiling is hard. Internal 4 s + 1 s margin is a safe
-   pattern.
+   server's 5 s ceiling against another bot is hard. Internal 4 s + 1 s
+   margin is a safe pattern.
 4. **Verify locally first.** Time `decide()` directly over a few hundred
    scripted states (a plain loop with `time.monotonic()` is enough). If
    you're already over budget locally, you'll be over budget on the
@@ -143,7 +152,7 @@ they're playing a stub, not your real strategy).
 
 - `docs/DEV-MANUAL.md` §6 (Performance), §9.2, §9.3
 - `docs/ERROR-CODES.md` — `BOT_003` (HTTP) +
-  `bot_error.reason=bot_decision_timeout` (wire)
+  `bot_errors` reason `bot_decision_timeout`
 - Historical incident: CZ issue 1091
 
 ---
@@ -431,7 +440,7 @@ calls or folds instead.
 - `docs/protocol/POKER-GAME-STATE-PROTOCOL.md` §2 (Action Vocabulary)
 - `docs/DEV-MANUAL.md` §2.3 (`min_raise` / `max_raise`), §2.4 (`Action`),
   §3.4 (Action vocabulary)
-- `docs/ERROR-CODES.md` — `bot_error.reason=bot_invalid_action`
+- `docs/ERROR-CODES.md` — `bot_errors` reason `bot_invalid_action`
 
 ---
 
@@ -511,7 +520,7 @@ legal sets didn't even intersect.
 
 - Container exits with code 1 after a brief network hiccup.
 - API log: `bot_connector_disconnected_midmatch` for your participant.
-- Human's UI: `bot_error` toast with `reason=bot_connector_disconnected_midmatch`.
+- The match's `bot_errors` list: `reason=bot_connector_disconnected_midmatch`.
 - Match completes with one bot eliminated by auto-fold for every
   post-disconnect hand — exactly the silent-fold-cascade pattern from
   CZ issue 1682.
@@ -532,24 +541,24 @@ via `RetryPolicy`), with the `reconnected` message carrying a
 the budget. If you're using a starter SDK (JS, Rust) or a hand-rolled
 client, you own the reconnect logic.
 
-The server's reconnect grace is generous —
-`ws_reconnect_grace_seconds=300` (5 minutes) in `config.py`. So a
-healthy reconnect loop with exponential backoff almost always succeeds
-inside one match.
+The server holds your seat for a while, so reconnect at once:
+
+- **Remote bot in a heads-up tournament match:** 30 seconds in total for the
+  whole match, all drops added up.
+- **Any other remote match:** 120 seconds per drop.
+- In both, at most 3 returns per match. Turns that come up while you are away
+  are played for you.
+
+Details: `docs/EXTERNAL-API-BOT-PROTOCOL.md` §8.6.
 
 **How to detect.**
 
 - Container exits prematurely; `docker logs <id>` shows a stack trace
   ending in `websockets.exceptions.ConnectionClosedError` or similar.
 - API log: `bot_connector_disconnected_midmatch` (this is the canonical
-  `bot_error.reason`).
-- Match-runner: status is `completed` but the loser's stack went to zero
-  via 100+ auto-folds — exactly the fold-cascade pattern caught by the
-  `BOT_UNRESPONSIVE_AUTO_SUBSTITUTE_LIMIT` guard added in #1682. The
-  match will now end with `status=error` after 15 consecutive
-  auto-substituted actions, so you won't silently lose the whole stack
-  to a single dropped frame anymore — but you also won't recover the
-  match.
+  `bot_errors` reason).
+- The match ends early as a loss for your bot: after 15 turns in a row
+  that the server had to play for it, a heads-up match is lost.
 
 **How to fix.**
 
@@ -587,7 +596,7 @@ async def main(url, token):
 
 Key points:
 
-- Cap retries (3-5 is reasonable; the server's reconnect grace is 300 s).
+- Cap retries (3-5 is reasonable; the server accepts 3 returns per match).
 - Exponential backoff with a cap (don't hammer the server on
   back-to-back failures).
 - Reset the counter after a clean connect, otherwise the second drop in
@@ -600,7 +609,7 @@ Key points:
 - `docs/protocol/TRANSPORT-PROTOCOL.md` §11 (Reconnection)
 - `docs/DEV-MANUAL.md` §2.5 (Runner) — the SDK handles this for you
 - `docs/ERROR-CODES.md` —
-  `bot_error.reason=bot_connector_disconnected_midmatch`
+  `bot_errors` reason `bot_connector_disconnected_midmatch`
 - Historical incident:
   CZ issue 1682 (the
   fold-cascade masking bug that motivated the consecutive-auto-fold
@@ -877,8 +886,7 @@ controls the schedule, and your bot just reads what the server posted.
 
 - Container exits with code 137 (SIGKILL — OOM) or 139 (SIGSEGV) mid-match.
 - `docker logs` shows the bot starting normally and then nothing.
-- `bot_error.reason=bot_connector_disconnected_midmatch` from the
-  server's perspective.
+- The match's `bot_errors` list: `reason=bot_connector_disconnected_midmatch`.
 
 **Why it happens.**
 
@@ -1005,7 +1013,7 @@ enforced by the platform's container runner.
 
 **Why it happens.**
 
-Upload caps (platform-wide, — platform-wide, NOT tier-keyed):
+Upload caps (platform-wide, NOT tier-keyed):
 
 | Cap | Value | Knob |
 |---|---|---|
@@ -1018,7 +1026,7 @@ above 1500 MB fails the second check.
 
 The house solver bot (Debian slim + numpy + scipy + 900k CFR checkpoint)
 is ~136 MB compressed: comfortably under the 250 MB cap. The reference
-bot (Alpine + SDK + 60-line `bot.py`) is ~20 MB compressed.
+bot (Alpine + SDK + `bot.py`) is ~20 MB compressed.
 
 **How to detect.**
 
@@ -1050,55 +1058,61 @@ docker images my-bot:v1 --format '{{.Size}}'  # layered size
 
 ---
 
-## 15. Cold start > 15 s — `bot_container_failed_to_attach`
+## 15. Slow start-up — `bot_container_failed_to_attach`
 
 **Symptom.**
 
-- Bot upload approves, but on the *first* play attempt the human's UI
-  shows: `bot_error: bot_container_failed_to_attach. Bot container for
-  session X did not attach within 15s`.
-- Subsequent plays may or may not succeed depending on what's cached
-  on the host.
+- Bot upload approves, but a match is cancelled before the first hand,
+  with `bot_container_failed_to_attach` for your bot.
+- Or the upload is rejected with
+  `mini-match did not complete within 60s`.
 
 **Why it happens.**
 
-The executor waits up to ~15 s for your container to send its `hello`
-after launch. The clock starts the moment the executor calls
-`docker run` (or `ecs RunTask`). That window covers:
+Your bot has to be connected before the match can start:
 
-- Image pull (first-time) — bigger images take longer.
+| Where | How long the server waits |
+|---|---|
+| A match | **90 s** for the next bot to connect. The 90 s start again each time one connects, up to **180 s** in total between bots and **300 s** with a human at the table |
+| Upload review | **60 s** for a whole short test match: start, connect and play it to the end. Each message from your bot must also come within 10 s |
+
+The match clock can start before your container does, so it also covers:
+
+- Launching the container and pulling the image; bigger images take longer.
 - Python interpreter startup.
-- Import-time work (loading models, opening checkpoint files,
-  initializing CUDA, etc.).
+- Import-time work (loading models, opening checkpoint files, etc.).
 - Establishing the WebSocket and sending the `authenticate` + `hello`
-  messages.
+  messages. Once connected, each of these two is due within 5 s.
 
-Heavyweight bots that load a multi-GB model at import time can blow
-the budget on the first match where the image isn't host-cached.
+If your bot is late, a heads-up match is cancelled with no hands played. In
+a tournament or a season fixture your bot loses that match and the opponent
+goes on.
 
 **How to detect.**
 
 - API log: `bot_container_failed_to_attach`.
-- Add a print right after import:
+- Print how long your own start-up takes, right after your imports:
   ```python
-  import time
-  print(f"[bot] import done at {time.monotonic():.2f}", file=sys.stderr)
+  import sys, time
+  start = time.monotonic()
+  import my_strategy  # your slow imports
+  print(f"[bot] import done in {time.monotonic() - start:.2f} s", file=sys.stderr)
   ```
-  If you see this line more than ~10 s after the executor's "Launched
-  bot X" line, you're eating most of the attach budget on imports.
+  Aim for a few seconds. The platform's processor is likely slower than
+  yours, and review allows 60 s for everything.
 
 **How to fix.**
 
-- **Move expensive init to `on_match_start`**, after the handshake
-  completes. The 5000 ms `decide` budget then includes some of that
-  cost, but the 15 s attach budget no longer does.
+- **Load what you need before the bot connects, and keep it short.** Work
+  in `on_match_start` does not count toward the connection wait, but it
+  runs before your first answer, so it uses up the first turn's decision
+  time (5000 ms against another bot).
 - **Pre-bake artifacts into the image** so they're available without
   download/decompression at startup.
 - **Use Alpine + pure-Python deps** when feasible — `python:3.11-alpine`
   startup is dramatically faster than `slim` for cold containers.
-- **Avoid heavy import-time side effects.** `import numpy` is fine;
+- **Avoid needless import-time work.** `import numpy` is fine;
   `import some_lib_that_loads_a_4gb_model` at module top-level is not.
-  Lazy-import what you can.
 
 **Cross-references.**
 

@@ -19,9 +19,12 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
+import copy
 import json
+import logging
 from dataclasses import dataclass
-from typing import Any, Callable, Coroutine, Literal
+from typing import Any, Callable, Coroutine, Iterator, Literal
 
 from chipzen.bot import ChipzenBot
 from chipzen.client import _run_session
@@ -153,28 +156,118 @@ def _round_start(seq: int = 3) -> dict:
     }
 
 
-def _turn_request(seq: int = 4, request_id: str = "req_1") -> dict:
-    return {
-        "type": "turn_request",
-        "match_id": MATCH_ID,
-        "seq": seq,
-        "server_ts": "2026-04-13T14:30:07.500Z",
-        "seat": 0,
-        "request_id": request_id,
-        "timeout_ms": 5000,
+#: The decisions ``validate`` asks for: what changes in ``turn_request`` from one
+#: to the next. First one heads-up hand, street by street: you post the
+#: small blind on the button and call; the flop is checked to you, the opponent
+#: bets the turn, the river is checked to you. The last one is preflop at a table
+#: of three, where there are two opponents: the question a real match server sent,
+#: the same as in the package check's recording.
+STREETS: dict[str, dict[str, Any]] = {
+    "preflop": {
         "valid_actions": ["fold", "call", "raise"],
         "state": {
-            "hand_number": 1,
-            "phase": "preflop",
             "board": [],
-            "your_hole_cards": ["Ah", "Kd"],
             "pot": 15,
             "your_stack": 995,
             "opponent_stacks": [990],
             "to_call": 5,
             "min_raise": 20,
             "max_raise": 995,
+        },
+    },
+    "flop": {
+        "valid_actions": ["check", "raise"],
+        "state": {
+            "board": ["2s", "7d", "Tc"],
+            "pot": 20,
+            "your_stack": 990,
+            "opponent_stacks": [990],
+            "to_call": 0,
+            "min_raise": 10,
+            "max_raise": 990,
+        },
+    },
+    "turn": {
+        "valid_actions": ["fold", "call", "raise"],
+        "state": {
+            "board": ["2s", "7d", "Tc", "Kh"],
+            "pot": 30,
+            "your_stack": 990,
+            "opponent_stacks": [980],
+            "to_call": 10,
+            "min_raise": 20,
+            "max_raise": 990,
+        },
+    },
+    "river": {
+        "valid_actions": ["check", "raise"],
+        "state": {
+            "board": ["2s", "7d", "Tc", "Kh", "3c"],
+            "pot": 40,
+            "your_stack": 980,
+            "opponent_stacks": [980],
+            "to_call": 0,
+            "min_raise": 10,
+            "max_raise": 980,
+        },
+    },
+    "three players": {
+        "seat": 1,
+        "valid_actions": ["fold", "call", "raise"],
+        "state": {
+            "phase": "preflop",
+            "your_hole_cards": ["3h", "Ah"],
+            "board": [],
+            "pot": 250,
+            "your_stack": 9950,
+            "opponent_stacks": [9900, 9900],
+            "to_call": 50,
+            "min_raise": 200,
+            "max_raise": 10000,
+            "action_history": [
+                {
+                    "seat": 1,
+                    "action": "post_small_blind",
+                    "amount": 50,
+                    "phase": "preflop",
+                    "is_timeout": False,
+                },
+                {
+                    "seat": 2,
+                    "action": "post_big_blind",
+                    "amount": 100,
+                    "phase": "preflop",
+                    "is_timeout": False,
+                },
+                {
+                    "seat": 0,
+                    "action": "call",
+                    "amount": 100,
+                    "phase": "preflop",
+                    "is_timeout": False,
+                },
+            ],
+        },
+    },
+}
+
+
+def _turn_request(seq: int = 4, request_id: str = "req_1", street: str = "preflop") -> dict:
+    return {
+        "type": "turn_request",
+        "match_id": MATCH_ID,
+        "seq": seq,
+        "server_ts": "2026-04-13T14:30:07.500Z",
+        "seat": STREETS[street].get("seat", 0),
+        "request_id": request_id,
+        "timeout_ms": 5000,
+        "valid_actions": list(STREETS[street]["valid_actions"]),
+        "state": {
+            "hand_number": 1,
+            "phase": street,
+            "your_hole_cards": ["Ah", "Kd"],
             "action_history": [],
+            **copy.deepcopy(STREETS[street]["state"]),
         },
     }
 
@@ -787,11 +880,11 @@ def _multi_turn_script() -> list[dict]:
         _round_start(seq=3),
         _turn_request(seq=4, request_id="req_1"),
         _turn_result(seq=5),
-        _phase_change(seq=6, phase="flop", board=["2s", "7d", "Tc"]),
-        _turn_request(seq=7, request_id="req_2"),
+        _phase_change(seq=6, phase="flop", board=STREETS["flop"]["state"]["board"]),
+        _turn_request(seq=7, request_id="req_2", street="flop"),
         _turn_result(seq=8),
-        _phase_change(seq=9, phase="turn", board=["2s", "7d", "Tc", "Kh"]),
-        _turn_request(seq=10, request_id="req_3"),
+        _phase_change(seq=9, phase="turn", board=STREETS["turn"]["state"]["board"]),
+        _turn_request(seq=10, request_id="req_3", street="turn"),
         _turn_result(seq=11),
         _round_result(seq=12),
         _match_end(seq=13),
@@ -1041,6 +1134,21 @@ async def _run_multi_turn_scenario(bot: ChipzenBot, timeout_s: float) -> Conform
     )
 
 
+@contextlib.contextmanager
+def _expected_rejections() -> Iterator[None]:
+    """Hide the SDK's "Action rejected" warnings: these scenarios cause them on purpose."""
+
+    def not_a_rejection(record: logging.LogRecord) -> bool:
+        return not str(record.msg).startswith("Action rejected")
+
+    client_logger = logging.getLogger("chipzen")
+    client_logger.addFilter(not_a_rejection)
+    try:
+        yield
+    finally:
+        client_logger.removeFilter(not_a_rejection)
+
+
 async def _run_action_rejected_scenario(bot: ChipzenBot, timeout_s: float) -> ConformanceCheck:
     """Drive a turn_request followed by action_rejected and verify the SDK retries safely.
 
@@ -1050,7 +1158,8 @@ async def _run_action_rejected_scenario(bot: ChipzenBot, timeout_s: float) -> Co
     even though it's a routine production code path.
     """
     name = "action_rejected_recovery"
-    mock_ws, exc = await _drive_session(bot, _action_rejected_script(), timeout_s=timeout_s)
+    with _expected_rejections():
+        mock_ws, exc = await _drive_session(bot, _action_rejected_script(), timeout_s=timeout_s)
     if exc is not None or mock_ws is None:
         if isinstance(exc, asyncio.TimeoutError):
             return ConformanceCheck(
@@ -1110,7 +1219,8 @@ async def _run_retry_storm_scenario(bot: ChipzenBot, timeout_s: float) -> Confor
     initiating sends on its own.
     """
     name = "retry_storm_bounded"
-    mock_ws, exc = await _drive_session(bot, _retry_storm_script(), timeout_s=timeout_s)
+    with _expected_rejections():
+        mock_ws, exc = await _drive_session(bot, _retry_storm_script(), timeout_s=timeout_s)
     if exc is not None or mock_ws is None:
         if isinstance(exc, asyncio.TimeoutError):
             return ConformanceCheck(

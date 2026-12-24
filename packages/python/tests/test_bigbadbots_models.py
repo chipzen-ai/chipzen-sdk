@@ -39,6 +39,7 @@ from chipzen.bigbadbots import (
     SoldLot,
     StateParseError,
     parse_bigbadbots_turn_request,
+    verify_seed,
 )
 from chipzen.models import (
     Action,
@@ -197,6 +198,56 @@ def test_game_config_parses_and_round_trips():
     assert published["response_clock"]["deadline_ms"] == 250
     del published["response_clock"]
     assert config.to_dict() == published
+
+
+# The worked example of protocol section 4.1.1.
+SEED = 5096
+NONCE = "ab" * 32
+COMMITMENT = "86caf2891ddf3637db400733ce70329093a94354887c255c1308e60656b827d6"
+
+
+def test_game_config_carries_the_engine_version_and_the_seed_commitment():
+    raw = {**_game_config(), "engine_version": "1.2.0", "seed_commitment": COMMITMENT}
+    config = BigBadBotsGameConfig.from_dict(raw)
+
+    assert config.engine_version == "1.2.0"
+    assert config.seed_commitment == COMMITMENT
+    del raw["response_clock"]
+    assert config.to_dict() == raw
+
+
+def test_game_config_from_a_server_without_the_seed_keys_still_parses():
+    raw = _game_config()
+    raw.pop("engine_version", None)
+    raw.pop("seed_commitment", None)
+    config = BigBadBotsGameConfig.from_dict(raw)
+
+    assert config.engine_version is None
+    assert config.seed_commitment is None
+    assert "engine_version" not in config.to_dict()
+    assert "seed_commitment" not in config.to_dict()
+
+
+@pytest.mark.parametrize("key", ["engine_version", "seed_commitment"])
+def test_game_config_with_a_mistyped_seed_key_fails_loudly(key):
+    with pytest.raises(StateParseError, match=key):
+        BigBadBotsGameConfig.from_dict({**_game_config(), key: 12})
+
+
+def test_verify_seed_opens_the_published_commitment():
+    assert COMMITMENT in DOC.read_text(encoding="utf-8")
+    assert verify_seed(COMMITMENT, SEED, NONCE)
+
+
+def test_verify_seed_refuses_another_seed_or_nonce():
+    assert not verify_seed(COMMITMENT, SEED + 1, NONCE)
+    assert not verify_seed(COMMITMENT, SEED, "ac" * 32)
+
+
+def test_verify_seed_takes_the_largest_seed():
+    seed = 2**63 - 1
+    commitment = "8d71f61ca3c261e709e4a545dacce70d31693ca634c1dd201720c516cd292d17"
+    assert verify_seed(commitment, seed, NONCE)
 
 
 def test_game_config_for_another_variant_fails_loudly():

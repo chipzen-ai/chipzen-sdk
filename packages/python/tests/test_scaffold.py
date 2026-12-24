@@ -137,13 +137,48 @@ class TestScaffoldBehaviour:
         assert (bot_dir / "bot.py").read_text() == "packaged bot.py\n"
 
 
+def test_the_readmes_minimal_bot_passes_validate_in_the_starter(tmp_path):
+    """Pasted over bot.py it starts in the image: it has the main() that calls."""
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    code = readme.split("## Minimal bot")[1].split("```python\n")[1].split("```")[0]
+    bot_dir = scaffold_bot("minimal", parent_dir=tmp_path)
+    (bot_dir / "bot.py").write_text(code, encoding="utf-8")
+    results = validate_bot(bot_dir, check_connectivity=True)
+    assert [r for r in results if r[0] != "pass"] == []
+
+
 class TestInitCli:
     def test_creates_project_and_prints_next_steps(self, tmp_path, capsys):
         init_cli(["cli_bot", "--dir", str(tmp_path)])
         out = capsys.readouterr().out
         assert (tmp_path / "cli_bot" / "Dockerfile").is_file()
         assert "chipzen-sdk validate ." in out
-        assert "docker build" in out
+        assert "docker build --platform linux/amd64 -t my-bot:v1 ." in out
+        assert "python3 -m venv .venv" in out
+        assert "source .venv/bin/activate" in out and ".venv\\Scripts\\activate" in out
+        assert out.index("PowerShell") < out.index("docker save my-bot:v1 | gzip")
+        # The remote route, with where the token goes.
+        assert "chipzen-sdk run-external bot.py" in out
+        assert "chipzen.toml" in out and "[external_api]" in out
+        assert "CHIPZEN_UCI_ENGINE" not in out
+
+    @pytest.mark.parametrize(
+        "template, game",
+        [("chess", "chess"), ("chess-uci", "chess"), ("fogofwar", "Fog of War")],
+    )
+    def test_a_game_without_remote_play_says_so(self, tmp_path, capsys, template, game):
+        init_cli(["my_bot", "--dir", str(tmp_path), "--template", template])
+        out = capsys.readouterr().out
+        assert f"Remote play is not open for {game} yet" in out
+        assert "Upload my-bot.tar.gz through the Chipzen web UI" in out
+        assert "run-external" not in out and "chipzen.toml" not in out
+        readme = " ".join((tmp_path / "my_bot" / "README.md").read_text("utf-8").split())
+        assert f"Remote play is not open for {game} yet" in readme
+
+    def test_poker_does_not_say_that_remote_play_is_closed(self, tmp_path, capsys):
+        init_cli(["my_bot", "--dir", str(tmp_path)])
+        assert "not open" not in capsys.readouterr().out
+        assert "not open" not in (tmp_path / "my_bot" / "README.md").read_text("utf-8")
 
     def test_existing_directory_exits_1(self, tmp_path, capsys):
         (tmp_path / "taken").mkdir()

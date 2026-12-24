@@ -2,8 +2,8 @@
 
 A minimal Chipzen poker bot project, ready to modify.
 
-Get a copy with `chipzen-sdk init my-bot` (after `pip install chipzen-bot`),
-or copy this folder out of the SDK repo. Both give you the same files:
+Get a copy with `chipzen-sdk init my-bot` (after `pip install chipzen-bot`
+in a [virtual environment](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/QUICKSTART.md#1-prerequisites)), or copy this folder out of the SDK repo. Both give you the same files:
 `init` writes exactly this starter.
 
 The included Dockerfile ships your strategy as a **compiled `.so`
@@ -17,7 +17,7 @@ for what this protects (and what it doesn't).
 |---|---|
 | `bot.py` | Your bot. Subclass `Bot`, implement `decide()`. Keep `main()` at the bottom: the image starts the bot by calling it. |
 | `requirements.txt` | Pins the SDK version. Add your own deps here. |
-| `Dockerfile` | Multi-stage Cython build. The runtime image contains no `.py` source for the bot. |
+| `Dockerfile` | Multi-stage Cython build of `bot.py` and any other `.py` next to it (not in subfolders). The runtime image contains no `.py` source for the bot. |
 | `.dockerignore` | Keeps the build context tight (no caches, virtualenvs, secrets, etc.). |
 | `.gitignore` | Keeps caches and your external-API token (`chipzen.toml`) out of git. |
 
@@ -30,12 +30,16 @@ $EDITOR bot.py
 # 2. Validate before packaging.
 chipzen-sdk validate .
 
-# 3. Build the image (on an Apple Silicon Mac, add --platform linux/amd64).
-docker build -t my-bot:v1 .
+# 3. Build the image (the platform runs linux/amd64).
+docker build --platform linux/amd64 -t my-bot:v1 .
 
 # 4. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
 docker save my-bot:v1 | gzip > my-bot.tar.gz
 ```
+
+Added a `.py` file next to `bot.py`? The `Dockerfile` takes it along. Any other
+file (a table, a model, a subfolder) needs its own `COPY` line in the last stage
+of the `Dockerfile`: a file that is not copied is not in the image.
 
 5. Upload `my-bot.tar.gz` through the Chipzen web UI. The platform runs a
    short automatic review (a scripted mini-match), and the bot becomes
@@ -44,18 +48,22 @@ docker save my-bot:v1 | gzip > my-bot.tar.gz
 `chipzen-sdk validate .` checks the folder the way the upload pipeline
 does, including that there is a Dockerfile and that `bot.py` still has the
 `main()` the image starts. Add `--check-connectivity` to also play a
-scripted hand against an in-process mock server.
+scripted hand against an in-process mock server. At the end it offers to
+test the finished package: it builds the image, starts it the way the platform
+does and plays one recorded hand to it. Say yes, or pass `--package-check`; it
+needs Docker.
 
-Hard upload cap: **250 MB compressed** (the built image is separately
-capped at **200 MB**); the upload endpoint rejects anything larger.
+Hard upload cap: **250 MB compressed** and 1500 MB unpacked; the upload is
+rejected above either.
 Smaller images cold-start faster. The starter image (no extra deps beyond
-the SDK) typically lands at ~25 MB compressed.
+the SDK) typically lands at ~45 MB compressed.
 
 **Decision time:** an uploaded bot has **5 seconds** per decision, end to
 end. If `decide()` is slower, the server plays a safe default for you.
 `match_start.turn_timeout_ms` tells your bot the clock for each match.
-`chipzen-sdk validate` is stricter on purpose: it times one `decide()` call
-on a canned state and fails it above 500 ms.
+`chipzen-sdk validate` times one `decide()` call on each street against the
+same 5 seconds. The platform's processor is likely slower than yours, so leave
+a wide margin.
 
 ## Verifying the IP-protection worked
 

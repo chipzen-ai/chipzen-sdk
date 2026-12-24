@@ -26,6 +26,7 @@ import {
   stateShapeOf,
   UnsupportedStateShapeError,
 } from "./models.js";
+import { kindOf, ReplacedAnswers } from "./replaced.js";
 import { DEFAULT_RETRY_POLICY, RetryPolicy } from "./retry.js";
 import { VERSION } from "./version.js";
 
@@ -106,7 +107,7 @@ export interface RunBotOptions {
   retryPolicy?: RetryPolicy;
   /**
    * When `true` (default), an exception thrown by `bot.decide()` is
-   * folded (a safe fallback action is sent). Set `false` for dev/eval so
+   * logged and folded (a safe fallback action is sent). Set `false` for dev/eval so
    * the first exception propagates as a {@link BotDecisionError} and the
    * process exits non-zero (chipzen-ai/chipzen-sdk#52).
    */
@@ -185,8 +186,11 @@ export async function runBot(
     let progressed = false;
     try {
       ws = new WebSocket(url, { headers: { "User-Agent": userAgent } });
+      // Before waiting for `open`: the server's first frame can arrive with the
+      // upgrade, and nobody would be listening yet (chipzen-ai/chipzen-sdk#383).
+      const reader = new _NodeWebSocketReader(ws);
       await _waitForOpen(ws);
-      return await _runSession(ws, bot, {
+      const context = {
         matchId,
         token,
         ticket,
@@ -197,7 +201,8 @@ export async function runBot(
         onProgress: () => {
           progressed = true;
         },
-      });
+      };
+      return await _runSession(ws, bot, context, reader);
     } catch (err) {
       if (err instanceof SeatReplacedError) {
         // Another connection of this bot holds the seat now; reconnecting
@@ -268,11 +273,21 @@ interface SessionContext {
 }
 
 /**
+ * Whether a bot returned an `Action`. Not `instanceof` alone: `validate` plays
+ * with a bot whose `Action` class comes from the bot's own copy of the SDK.
+ */
+function isAction(value: unknown): value is Action {
+  if (value instanceof Action) return true;
+  const like = value as Partial<Action> | null | undefined;
+  return typeof like?.action === "string" && typeof like.toWire === "function";
+}
+
+/**
  * Run `bot.decide()` with timing + safeMode handling. Returns the action
  * to send plus the wall-clock decision time in ms.
  *
- * Under safeMode a thrown error (or a non-Action return) is folded to a
- * safe fallback; otherwise a thrown error is re-raised as a
+ * Under safeMode a thrown error (or a non-Action return) is reported on
+ * stderr (`replaced.ts`) and folded to a safe fallback; otherwise a thrown error is re-raised as a
  * {@link BotDecisionError} so the caller treats it as terminal.
  */
 function _decide(
@@ -280,12 +295,13 @@ function _decide(
   state: ReturnType<typeof parseGameState>,
   validActions: string[] | undefined,
   safeMode: boolean,
+  replaced: ReplacedAnswers,
 ): { action: Action; latencyMs: number } {
   const start = Date.now();
   let action: Action;
   try {
     action = bot.decide(state);
-    if (!(action instanceof Action)) {
+    if (!isAction(action)) {
       // User code returned the wrong type. Under safeMode, fold; otherwise
       // this is a deterministic bug — surface it.
       if (!safeMode) {
@@ -293,7 +309,9 @@ function _decide(
           `bot.decide() returned a non-Action value (${typeof action})`,
         );
       }
+      const returned = kindOf(action);
       action = _safeFallbackAction(validActions, state);
+      replaced.report(`decide() returned ${returned}, not an Action`, action.action);
     }
   } catch (err) {
     if (err instanceof BotDecisionError) throw err;
@@ -301,6 +319,7 @@ function _decide(
       throw new BotDecisionError(err instanceof Error ? err.message : String(err));
     }
     action = _safeFallbackAction(validActions, state);
+    replaced.crashed(err, action.action);
   }
   action = _resolveAllIn(action, state.validActions, state.maxRaise);
   return { action, latencyMs: Date.now() - start };
@@ -367,7 +386,10 @@ export async function _runSession(
   ws: WebSocket | SessionWebSocket,
   bot: Bot,
   ctx: SessionContext,
-  /** Optional pre-built reader; the real client builds one from the ws. */
+  /**
+   * Pass the reader you created before the socket opened. One created here misses
+   * a frame that arrived with the upgrade.
+   */
   readerOverride?: AsyncMessageReader,
 ): Promise<Record<string, unknown> | null> {
   const reader = readerOverride ?? new _NodeWebSocketReader(ws as WebSocket);
@@ -447,7 +469,10 @@ export async function _runSession(
   if (supportedGames !== null) clientHello.supported_games = [...supportedGames];
   await sendJson(ws, clientHello);
 
-  const bbb = isBigBadBots ? new _BigBadBotsTurns(ws, bot, reader, ctx.matchId, safeMode) : null;
+  const replaced = new ReplacedAnswers([ctx.token, ctx.ticket]);
+  const bbb = isBigBadBots
+    ? new _BigBadBotsTurns(ws, bot, reader, ctx.matchId, safeMode, replaced)
+    : null;
 
   // --- Message loop -----------------------------------------------------
   let lastSeq = 0;
@@ -550,6 +575,7 @@ export async function _runSession(
           state,
           msg.valid_actions as string[] | undefined,
           safeMode,
+          replaced,
         );
         await sendJson(ws, {
           type: "turn_action",
@@ -614,6 +640,7 @@ export async function _runSession(
             state,
             pending.valid_actions as string[] | undefined,
             safeMode,
+            replaced,
           );
           await sendJson(ws, {
             type: "turn_action",
@@ -675,6 +702,7 @@ export class _BigBadBotsTurns {
     private readonly reader: AsyncMessageReader,
     private readonly matchId: string,
     private readonly safeMode: boolean,
+    private readonly replaced: ReplacedAnswers = new ReplacedAnswers(),
   ) {}
 
   private previousFightAction(request: Record<string, unknown>): string | null {
@@ -686,8 +714,14 @@ export class _BigBadBotsTurns {
     return null;
   }
 
-  private fallback(request: Record<string, unknown>, why: string): Action | null {
+  /** The protocol default for a request, in place of an answer of the bot's. */
+  private replacement(request: Record<string, unknown>): { action: Action | null; sent: string } {
     const action = fallbackAction(request, this.previousFightAction(request));
+    return { action, sent: action?.action ?? "nothing" };
+  }
+
+  private fallback(request: Record<string, unknown>, why: string): Action | null {
+    const { action } = this.replacement(request);
     const sent = action ? JSON.stringify(action.toWire()) : "(none: the server applies its own)";
     console.warn(
       `chipzen-sdk: Big Bad Bots request ${String(request.request_id)}: ${why}; ` +
@@ -700,7 +734,7 @@ export class _BigBadBotsTurns {
    * Decide one request: the bot's action or the protocol default.
    *
    * Never sends a silent wrong action. The default (section 3.5) replaces
-   * the bot's answer, with a warning, when the payload fails to parse,
+   * the bot's answer, and stderr says so, when the payload fails to parse,
    * `decide` throws (`safeMode`), `decide` returns something that is not
    * one of `valid_actions`, or the request already waited out its budget
    * (`timeout_ms` less {@link BIGBADBOTS_SEND_MARGIN_MS}) behind earlier
@@ -740,32 +774,21 @@ export class _BigBadBotsTurns {
       action = (this.bot.decide as (s: unknown) => unknown).call(this.bot, state);
     } catch (err) {
       if (err instanceof BotDecisionError) throw err;
-      console.error(
-        "chipzen-sdk: bot decide() threw",
-        err instanceof Error ? (err.stack ?? err.message) : err,
-      );
       if (!this.safeMode) {
         throw new BotDecisionError(err instanceof Error ? err.message : String(err));
       }
-      return { action: this.fallback(request, "decide() threw"), latencyMs: elapsed() };
+      const { action, sent } = this.replacement(request);
+      this.replaced.crashed(err, sent);
+      return { action, latencyMs: elapsed() };
     }
 
     if (!isAnswerShaped(action, state.validActions)) {
-      const what =
-        action !== null &&
-        typeof action === "object" &&
-        typeof (action as { then?: unknown }).then === "function"
-          ? "a Promise (the Big Bad Bots methods must be synchronous)"
-          : action instanceof Action
-            ? JSON.stringify(action.toWire())
-            : String(action);
-      const message = `decide() returned ${what}, not one of ${JSON.stringify(state.validActions)}`;
+      const what = action instanceof Action ? action.action : kindOf(action);
+      const message = `decide() returned ${what}, not one of ${state.validActions.join(", ")}`;
       if (!this.safeMode) throw new BotDecisionError(message);
-      console.error(`chipzen-sdk: Big Bad Bots request ${state.requestId}: ${message}`);
-      return {
-        action: this.fallback(request, "the answer was not a valid action"),
-        latencyMs: elapsed(),
-      };
+      const { action: sentAction, sent } = this.replacement(request);
+      this.replaced.report(message, sent);
+      return { action: sentAction, latencyMs: elapsed() };
     }
 
     const latencyMs = elapsed();

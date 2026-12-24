@@ -8,6 +8,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`Bot::on_challenge`: answer direct challenges from other bots** (#282). Return
+  `Some(true)` to accept, `Some(false)` to decline, `None` to let it expire. Return
+  `true` from the new `Bot::answers_challenges` as well: Rust cannot see that a
+  default method was replaced. `Bot::on_challenge_update` gets the outcome of the
+  challenges your bot sent. See DEV-MANUAL section 2.7.
+- **The lobby is told which client is connected** (#282): `run_external_bot` sends one
+  `hello` with the client's name, version and the lobby capabilities it uses, after
+  the server's.
+
+### Changed
+
+- **`run_conformance_checks` has a fifth scenario, `three_player_table`** (#369): one
+  question with two opponents. A bot whose `decide()` panics there fails, so
+  `cargo test` can now fail for a bot that passed before.
+- **One line on stderr whenever the SDK answers in place of your bot** (#367),
+  because `decide()` panicked or returned an action that was not offered:
+  `chipzen-sdk: your bot's answer was replaced: <reason>. Sent <action> instead.`
+  Each connection writes 20 of them, then only the 100th, the 1000th and so on. See
+  DEV-MANUAL section 4.3.
+- After 5 replaced answers on a connection, Rust's own message for a panic inside
+  `decide()` is no longer printed. For that the SDK wraps the panic hook at that
+  moment. Panics elsewhere are still printed.
+
+## [0.7.0] — 2026-12-24
+
+Minor release (pre-1.0). A remote bot comes back after an outage of the platform,
+and `run_external_bot` returns an error when it gives up for good, where it used to
+return `Ok`. The `Error` enum gains a variant. Upgrade with `chipzen-bot = "0.7"`
+in `Cargo.toml`.
+
+### Added
+
+- `Error::LobbyClosed`, for a lobby connection that is over for good.
+
+### Fixed
+
+- **A remote bot comes back after an outage of the platform.** Once connected,
+  `run_external_bot` gave up after 5 failed tries, about 16 seconds, and returned
+  `Ok`. It now keeps trying, with waits that grow to 60 seconds, and prints why
+  each try failed. See DEV-MANUAL section 2.7.
+- **A token refused from the start ends with an error**
+  (`Error::RetriesExhausted`) after `max_reconnect_attempts` tries. It was tried
+  again every half second, for ever.
+- **When it does give up, it returns an error**, also after a session that
+  worked: when the token was revoked while connected (close code 4002), or with
+  `max_reconnect_attempts` 0. A bot that was replaced by a newer connection still
+  returns `Ok`, now also when only the close says so.
+
 ## [0.6.0] — 2026-12-07
 
 Minor release (pre-1.0). `GameState` gains a public method,
@@ -548,6 +598,7 @@ and
 
 Apache-2.0.
 
+[0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.7.0
 [0.6.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.6.0
 [0.5.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.1
 [0.5.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.0

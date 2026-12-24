@@ -57,9 +57,13 @@ root indexes the Big Bad Bots docs for tools that read that format.
 
 Big Bad Bots support is in the Python SDK (`chipzen-bot`) from 0.5.0. The
 Dockerfile check that `chipzen validate` runs in step 6 needs 0.6.0, so
-install 0.6:
+install 0.6, in a virtual environment (Debian and Ubuntu need
+`sudo apt install python3-venv` for that; more in
+[`QUICKSTART.md` §1](QUICKSTART.md#1-prerequisites)):
 
 ```bash
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install "chipzen-bot~=0.6"
 chipzen --help    # sanity check: lists init, validate, run-external
 ```
@@ -149,11 +153,15 @@ Chipzen Bot Validation
   [PASS] size: Size OK (0.0MB uncompressed / 250MB limit)
   [PASS] file_structure: Entry point found: bot.py
   [PASS] syntax: Valid Python syntax
-  [WARN] imports: Potentially restricted imports: os. Some functionality may be blocked in the sandbox.
+  [PASS] imports: No blocked imports detected
   [PASS] bot_class: Found bot class: Rusher
   [PASS] act_method: Rusher.act() implemented
-  [PASS] requirements: All requirements are in the allowed package list
+  [PASS] requirements: Your docker build installs: chipzen-bot~=0.5
+  [PASS] dockerfile: Dockerfile starts the bot with: python -I -S -u /opt/chipzen/log_cap.py -- python -u -c from bot import main; main()
+  [PASS] entry_main: bot.py defines main()
   [PASS] bigbadbots_dockerfile: Dockerfile starts the bot through the log-cap wrapper
+  [PASS] image_files: Every local file the bot imports is copied into the image
+  [PASS] image_packages: The Dockerfile installs every package the bot imports
   [PASS] smoke_test: Rusher instantiated
   [PASS] bigbadbots_choose_body: choose_body() answered all 10 requests legally
   [PASS] bigbadbots_bid: bid() answered all 63 requests legally
@@ -162,8 +170,14 @@ Chipzen Bot Validation
   [PASS] bigbadbots_state_mutation: no handler changed its state
   [PASS] bigbadbots_timing: every call answered in time (slowest 0.1ms)
 
-All checks passed (1 warning)
+Also test the finished package? It builds your Docker image and starts your bot, about 1 minute the first time, less after that. [Y/n]
+  [PASS] package: it connected after 0.9 s and answered all 14 recorded questions in time (slowest 7 ms)
+
+All checks passed, on your folder and on the finished package. Your bot is ready to upload.
 ```
+
+The last question needs Docker; see
+[DEV-MANUAL.md section 4.3](DEV-MANUAL.md#43-the-package-check).
 
 `validate` sees `BigBadBotsBot` and runs the Big Bad Bots checks: it hands
 each of your four methods real `turn_request`s from recorded matches and
@@ -173,8 +187,7 @@ legal, such as a bid above your credits) warns. It also catches a method
 that changes the state it is handed, raises `SystemExit`, crashes on every
 tick, or is slow for the per-tick deadline.
 
-The `os` warning is expected: the starter's `main()` reads `CHIPZEN_WS_URL`
-from the environment. Exit code 0 means go.
+Exit code 0 means go.
 
 A clean pass means the platform will not reject your bot on protocol
 grounds. It says nothing about how well it fights; only real matches tell
@@ -183,7 +196,7 @@ you that.
 ## 7. Build and export
 
 ```bash
-docker build -t my-bot:v1 .
+docker build --platform linux/amd64 -t my-bot:v1 .
 docker save my-bot:v1 | gzip > my-bot.tar.gz
 ls -lh my-bot.tar.gz    # roughly 45 MB
 ```
@@ -193,8 +206,7 @@ your folder), which caps how much your bot can log in one match and drops the
 rest. The starter's Dockerfile already makes it the image's ENTRYPOINT, so do
 not change the ENTRYPOINT or `log_cap.py`; put your own bot command in `CMD`.
 
-The upload cap is **250 MB compressed** (the built image is separately capped
-at **200 MB**). The image must run as a non-root user; the starter's
+The upload cap is **250 MB compressed** and 1500 MB unpacked. The image must run as a non-root user; the starter's
 Dockerfile already sets one. To check:
 
 ```bash
