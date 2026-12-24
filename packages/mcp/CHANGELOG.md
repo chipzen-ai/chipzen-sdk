@@ -51,6 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing. The log follows the same rule during such a match: it names no move,
   and a line that could quote the game says `(withheld)`. Poker's replies and
   log lines are unchanged.
+- **Fog of War, through the same bridge and tools as chess.** Add `fogofwar` to
+  `CHIPZEN_SUPPORTED_GAMES` to play it; the default is still poker only. A turn
+  shows your own view: `side`, `ply`, `visible`, `pieces`, `castling`,
+  `legal_moves` and `clock`; `get_match_state` adds `start_fen` and `my_moves`.
+  There is no `fen` and no `last_move`, because the position and the opponent's
+  moves are hidden at this game.
 
 ### Changed
 

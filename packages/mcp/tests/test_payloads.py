@@ -141,6 +141,15 @@ def _names(value: Any, at: str = "") -> Iterator[str]:
         yield at
 
 
+def _not_listed(names: Iterator[str], listed: set[str]) -> set[str]:
+    """The ``names`` that ``listed`` does not cover; ``x.*`` is any one key of ``x``."""
+    return {
+        name
+        for name in names
+        if name not in listed and f"{name.rpartition('.')[0]}.*" not in listed
+    }
+
+
 def _allowed(tool: str, row: GameFields) -> set[str]:
     parts = {
         "<turn>": row.turn | set(row.computed),
@@ -199,7 +208,7 @@ def _unlisted(game: str, frame: Mapping[str, Any]) -> set[str]:
             "remaining_ms",
             "valid_actions",
         }
-    return set(_names(body)) - listed
+    return _not_listed(_names(body), listed)
 
 
 def _recorded_frames(game: str) -> list[dict[str, Any]]:
@@ -268,6 +277,15 @@ def test_every_field_on_the_wire_is_listed(game: str) -> None:
 )
 def test_a_new_field_on_the_wire_is_found(frame: dict[str, Any], found: str) -> None:
     assert _unlisted("chess", frame) == {found}
+
+
+@pytest.mark.parametrize("hidden", ["fen", "moves", "seed", "clock.opp_plan"])
+def test_a_hidden_field_on_the_fog_of_war_wire_is_found(hidden: str) -> None:
+    [request, *_] = _recorded_frames("fogofwar")
+    *inside, key = hidden.split(".")
+    leaked = json.loads(json.dumps(request))
+    (leaked["state"][inside[0]] if inside else leaked["state"])[key] = 1
+    assert _unlisted("fogofwar", leaked) == {f"state.{hidden}"}
 
 
 def test_show_copies_only_what_is_listed() -> None:
@@ -383,6 +401,96 @@ async def test_chess_shows_its_row_and_nothing_else(monkeypatch: pytest.MonkeyPa
     assert set(_names(seen)) == row.turn | row.match_state | {"last_move"}
     assert all(s["last_move"] == s["moves"][-1] for s in seen)
     assert replies["get_match_state"][-1]["match_end"]["results"][0]["bot_errors"] == []
+
+
+#: What the fog hides, under the names other games and logs use for it.
+HIDDEN = {"fen", "moves", "last_move", "opponent_moves", "board_fen", "seed", "rng_seed"}
+
+
+class _Fog(Match):
+    """One seat of a recorded Fog of War game: the platform's own masked requests.
+
+    With ``leaky``, a platform that forgot the mask: every kind of frame also
+    carries the hidden position, wherever an object has room for it.
+    """
+
+    game_type = "fogofwar"
+
+    def __init__(self, side: str, *, leaky: bool = False) -> None:
+        super().__init__(f"m-fog-{side}")
+        game = {**CHESS_DESCRIPTOR, **dict.fromkeys(("game_type", "variant"), "fogofwar")}
+        game["state_shape"] = "fogofwar"
+        self.matched_extra = {"game_type": "fogofwar", "game": game}
+        self.hello_extra = {"game": game}
+        self.requests = [
+            frame
+            for frame in _recorded_frames("fogofwar")
+            if frame["state"]["side"] == side and frame["state"]["ply"] < 6
+        ][:4]
+        self.leaky = leaky
+
+    def wanted(self, _state: dict[str, Any], legal: list[str]) -> str:
+        return legal[-1]
+
+    def _leak(self, value: Any) -> Any:
+        """``value`` with the hidden fields added to every object in it."""
+        if isinstance(value, dict):
+            pieces = value.get("pieces")
+            leaked = {key: self._leak(child) for key, child in value.items()}
+            if pieces is not None:
+                leaked["pieces"] = pieces  # its keys are squares; the SDK refuses any other
+            return {**leaked, **dict.fromkeys(HIDDEN, SECRET)}
+        return [self._leak(v) for v in value] if isinstance(value, list) else value
+
+    async def play(self, seat: Any) -> None:
+        async def send(frame: dict[str, Any]) -> None:
+            await seat.send(self._leak(frame) if self.leaky else frame)
+
+        await send({"type": "match_start", "seats": [], "game_config": {}})
+        for n, request in enumerate(self.requests):
+            request = {**request, "match_id": self.match_id, "request_id": f"r{n}"}
+            await seat.ask(self._leak(request) if self.leaky else request)
+            if n == 0:
+                await send({**REJECTED, "request_id": "r0", "remaining_ms": 60_000})
+                await seat._next()
+        await send({"type": "round_result", "round_id": "r", "result": {"winner": 0}})
+        await send(MATCH_ENDS[0])
+
+
+@pytest.mark.parametrize("side", ["white", "black"])
+@pytest.mark.parametrize("leaky", [False, True], ids=["as recorded", "leaky platform"])
+async def test_fog_of_war_shows_the_players_view_and_nothing_hidden(
+    side: str,
+    leaky: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    process_log: io.StringIO,
+) -> None:
+    match = _Fog(side, leaky=leaky)
+    replies = await _walk(match, monkeypatch)
+    log = process_log.getvalue()
+    row = GAME_FIELDS["fogofwar"]
+    for tool in TOOL_OUTPUT:
+        shown = set(_names(replies[tool]))
+        assert {part for name in shown for part in name.split(".")}.isdisjoint(HIDDEN), tool
+        assert _not_listed(iter(shown), _allowed(tool, row)) == set(), tool
+    assert SECRET not in json.dumps(replies)
+    assert SECRET not in log
+
+    # What it does show is the view, as it was sent.
+    sent = {f"r{n}": request["state"] for n, request in enumerate(match.requests)}
+    turns = [r for r in replies["wait_for_turn"] if r["status"] == "your_turn"]
+    assert {t["request_id"] for t in turns} == sent.keys()
+    view = {"side", "ply", "visible", "pieces", "castling", "legal_moves", "clock"}
+    for turn in turns:
+        assert turn["state"] == {key: sent[turn["request_id"]][key] for key in view}
+    seen = [r["turn"] for r in replies["get_match_state"] if r["turn"]]
+    assert seen
+    for turn in seen:
+        keys = view | {"start_fen", "my_moves"}
+        assert turn["state"] == {key: sent[turn["request_id"]][key] for key in keys}
+    # The log names no move and no position either.
+    assert match.requests[0]["state"]["start_fen"] not in log
+    assert not any(m in log for state in sent.values() for m in state["legal_moves"])
 
 
 def test_before_the_first_move_there_is_no_last_move() -> None:

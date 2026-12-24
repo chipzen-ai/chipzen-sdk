@@ -14,8 +14,8 @@ chipzen-ai/Chipzen#3748):
                         decision can never land on a newer turn. ``all_in``
                         is sent as ``raise`` to ``max_raise`` (else ``call``,
                         else ``check``).
-``play_move``           A chess move in one call: submit it, then long-poll
-                        until it is this match's turn again.
+``play_move``           A chess or Fog of War move in one call: submit it, then
+                        long-poll until it is this match's turn again.
 ``list_matches``        All in-flight/recent matches at a glance.
 ``get_last_result``     Round/match outcome (winners, payouts, showdown).
 ``challenge_house_bot`` START an unrated ~30s-clock practice match vs a house
@@ -653,7 +653,7 @@ async def play_move_async(
         return {
             "accepted": False,
             "error": "not_a_move_game",
-            "note": "play_move is for chess. Answer this match with act.",
+            "note": "play_move is for chess and Fog of War. Answer this match with act.",
         }
     reply = _act_move(registry, match_id, move, request_id)
     if reply.get("error") == "illegal_move":
@@ -1002,8 +1002,8 @@ def build_server(
         hand moved on) you get error=stale_turn instead of your action being
         applied to whatever turn is pending by then. Omitting it keeps the
         old, unsafe behaviour: the action lands on the match's current pending
-        turn, whichever turn that now is. At a chess match action is one of the
-        turn's state.legal_moves, request_id is required, and the reply's
+        turn, whichever turn that now is. At a chess or Fog of War match action
+        is one of the turn's state.legal_moves, request_id is required, and the reply's
         `sent` says whether your_move or a random fallback was played."""
         if not configured:
             return _not_configured()
@@ -1011,8 +1011,9 @@ def build_server(
 
     @tool("play_move")
     async def play_move(match_id: str, request_id: str, move: str) -> dict[str, Any]:
-        """Chess only: play your move and wait for your next turn, in one call.
-        move is one of the turn's state.legal_moves; request_id is that turn's.
+        """Chess and Fog of War only: play your move and wait for your next turn,
+        in one call. move is one of the turn's state.legal_moves; request_id is
+        that turn's.
         The reply's `sent` says which move was played: your_move, or fallback
         when you were too late and a random legal move (sent_move) was played.
         `next` holds the match's next turn (status "your_turn", with its own
@@ -1049,7 +1050,8 @@ def build_server(
         match is dispatched to this session -- go straight into the
         wait_for_turn loop. bot_name optionally names the house bot;
         omitted, the server picks the default first opponent. game_type
-        picks the game (for example "chess", which has its own clock);
+        picks the game (for example "chess" or "fogofwar", which have their own
+        clock);
         omitted, it is poker. Of the games other than poker you can play one
         match at a time. A refusal's note says why, in a sentence you can
         repeat to your user; if it has retry_after_s, wait that many seconds
