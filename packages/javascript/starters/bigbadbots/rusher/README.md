@@ -6,13 +6,13 @@ and spends its special the first time it can.
 
 Rusher is modelled on `no_brakes`, one of the Chipzen platform bots you will meet
 on the platform, rewritten as a short, commented starter on the SDK's `BigBadBotsBot`. It is a
-line-for-line port of the [Python Rusher](../../../../python/starters/bigbadbots/rusher/)
-and gives the same answer to every request. Copy this folder, change it,
-upload it.
+line-for-line port of the [Python Rusher](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/python/starters/bigbadbots/rusher/)
+and gives the same answer to every request. Create your own copy, change
+it, upload it.
 
 The full walkthrough is
-[`docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md`](../../../../../docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md).
-Building with a coding agent? [`../AGENTS.md`](../AGENTS.md) is written for it.
+[`docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md).
+Building with a coding agent? [`AGENTS.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/javascript/starters/bigbadbots/AGENTS.md) is written for it.
 
 ## Files
 
@@ -22,6 +22,7 @@ Building with a coding agent? [`../AGENTS.md`](../AGENTS.md) is written for it.
 | [`package.json`](package.json) | An ES module package that depends on `@chipzen-ai/bot`. Add your own dependencies here. |
 | [`Dockerfile`](Dockerfile) | Multi-stage `bun build --compile`: the runtime image holds one executable, no `.js` source. |
 | [`.dockerignore`](.dockerignore) | Keeps the build context tight (no `node_modules`, caches, secrets). |
+| [`.gitignore`](.gitignore) | Keeps caches, your token and the upload tarball out of Git. |
 | [`log_cap.py`](log_cap.py) | The platform's per-match log cap, the image's ENTRYPOINT. Ship it unchanged. |
 
 ## How it plays
@@ -50,18 +51,25 @@ All the frame data (speeds, ranges, stamina costs) comes from
 `match_start.game_config.rule_set` (`this.gameConfig.ruleSet`), so the bot
 keeps working when a new rule set changes the numbers.
 
-## Install the SDK
+## Get a copy
 
 Big Bad Bots support (`BigBadBotsBot`) is in `@chipzen-ai/bot` 0.4.0 and
-later, and `package.json` already depends on it (`^0.8.0`, which also has the log-cap check in `chipzen-sdk validate`). Copy the folder
-and install:
+later, and `package.json` already depends on it (`^0.8.0`, which also has the log-cap check in `chipzen-sdk validate`). Create
+the project, install and check it:
+
+```bash
+npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots
+cd my-bot
+npm install
+npx chipzen-sdk validate .
+```
+
+`--template` is in `@chipzen-ai/bot` from the release after 0.8.1. With 0.8.1 or
+older, copy this folder from the SDK repo in place of the first line:
 
 ```bash
 git clone https://github.com/chipzen-ai/chipzen-sdk.git
 cp -r chipzen-sdk/packages/javascript/starters/bigbadbots/rusher my-bot
-cd my-bot
-npm install
-npx chipzen-sdk validate .
 ```
 
 The Dockerfile installs the same release from npm, so the image does not need
@@ -73,7 +81,7 @@ Each fight tick's `turn_request` gives you a **250 ms response window**,
 plus a **3 s time bank** for the occasional slow answer. The bank is one pot
 per seat for the whole match and is never refilled between rounds.
 `match_start` announces both in `game_config.response_clock` (see
-[`BIGBADBOTS-GAME-STATE-PROTOCOL.md`](../../../../../docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md)
+[`BIGBADBOTS-GAME-STATE-PROTOCOL.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md)
 section 3.4); `state.rules.deadline` still shows the rule set's older
 numbers. `state.timeoutMs` is the window plus what is left of your bank.
 Rusher answers in well under a millisecond, so the bank is never touched.
@@ -89,13 +97,13 @@ a bid of 0, and an empty fitting. Keep any slow setup in `onMatchStart`
 
 ## Run it from your machine: prod or staging
 
-**Remote play does not take Big Bad Bots matches yet.** For now a Big Bad
-Bots bot plays on the platform as an uploaded image (see
+**Remote play is not open for Big Bad Bots yet**: a bot that runs on your own
+computer gets no matches. For now it plays as an uploaded image (see
 [Package and upload](#package-and-upload)). The commands below are ready for
 when remote play opens.
 
 Run the bot as an external-API bot. Put your token and bot id in
-`chipzen.toml` (see [`docs/DEV-MANUAL.md`](../../../../../docs/DEV-MANUAL.md)) or
+`chipzen.toml` (see [`docs/DEV-MANUAL.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md)) or
 pass them as flags. Prod (`chipzen.ai`) is the default:
 
 ```bash

@@ -2,13 +2,13 @@
 #
 # IP-protected Big Bad Bots image for the JavaScript Rusher starter.
 #
-# The same packaging as the poker starter (../../javascript/Dockerfile): a
-# multi-stage build that bundles bot.js and the SDK into one executable with
-# `bun build --compile` in the builder stage, then ships only that executable
-# in the runtime stage. The runtime image contains no readable .js source for
+# The same packaging as the poker starter: a multi-stage build that bundles
+# bot.js and the SDK into one executable with `bun build --compile` in the
+# builder stage, then ships only that executable in the runtime stage. The runtime image contains no readable .js source for
 # your strategy code.
 #
-# See ../../../IP-PROTECTION.md for what this protects (and what it doesn't).
+# See https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/javascript/IP-PROTECTION.md
+# for what this protects (and what it doesn't).
 #
 # Build:   docker build --platform linux/amd64 -t my-bigbadbots-bot:test .
 # Export:  docker save my-bigbadbots-bot:test | gzip > my-bigbadbots-bot.tar.gz
