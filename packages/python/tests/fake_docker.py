@@ -14,14 +14,18 @@ Environment:
     FAKE_SIZES       ``docker history``: the layers' sizes (default "1000 0")
     FAKE_BOT         ``good``, ``crash``, ``late``, ``illegal``, ``silent``,
                      ``docker-error``, or a folder with a Python bot.py to run
+    FAKE_SAYS        what the ``good`` bot prints before its first answer
+    FAKE_AGENT       the ``good`` bot's User-Agent header
 """
 
 import base64
 import json
 import os
 import runpy
+import signal
 import socket
 import sys
+import tempfile
 import time
 import types
 
@@ -48,7 +52,8 @@ def play(mode, port):
     key = base64.b64encode(b"0123456789abcdef").decode()
     sock.sendall(
         f"GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-        f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n\r\n".encode()
+        f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n"
+        f"User-Agent: {os.environ.get('FAKE_AGENT', 'fake')}\r\n\r\n".encode()
     )
     while stream.readline().strip():
         pass
@@ -58,6 +63,7 @@ def play(mode, port):
         # The mask is all zeros, so the data goes out as it is.
         sock.sendall(b"\x81" + bytes([0x80 | 126]) + len(data).to_bytes(2, "big") + bytes(4) + data)
 
+    says = os.environ.get("FAKE_SAYS", "")
     send({"type": "authenticate"})
     while head := stream.read(2):
         size = head[1]
@@ -71,6 +77,9 @@ def play(mode, port):
             games = ["poker", "chess", "fogofwar", "bigbadbots"]
             send({"type": "hello", "supported_games": games})
         elif message["type"] == "turn_request":
+            if says:
+                print(says, file=sys.stderr, flush=True)
+                says = ""
             if mode == "late":
                 time.sleep(60)
             reply = {"action": "dance"} if mode == "illegal" else answer(message)
@@ -113,6 +122,21 @@ def run_probe():
     return 0
 
 
+def pid_file(name):
+    return os.path.join(tempfile.gettempdir(), f"fake-docker-{name}.pid")
+
+
+def remove(names):
+    """``docker rm -f``: ends the bot's process if it still runs."""
+    for name in names:
+        try:
+            with open(pid_file(name), encoding="utf-8") as file:
+                os.kill(int(file.read()), signal.SIGTERM)
+            os.remove(pid_file(name))
+        except (OSError, ValueError):
+            pass
+
+
 def main(args):
     if log := os.environ.get("FAKE_DOCKER_LOG"):
         with open(log, "a", encoding="utf-8") as file:
@@ -139,9 +163,17 @@ def main(args):
         if mode == "no-server":
             return 125
         exec(compile(sys.stdin.read(), "server.py", "exec"), {"__name__": "server"})
+    elif args[:2] == ["rm", "-f"]:
+        remove(args[2:])
     elif args[0] == "run":
+        name = pid_file(args[args.index("--name") + 1])
+        with open(name, "w", encoding="utf-8") as file:
+            file.write(str(os.getpid()))
         env = [args[i + 1] for i, arg in enumerate(args) if arg == "--env"]
-        return run_bot(dict(item.split("=", 1) for item in env))
+        try:
+            return run_bot(dict(item.split("=", 1) for item in env))
+        finally:
+            os.remove(name)
     return 0
 
 

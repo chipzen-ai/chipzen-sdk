@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The package check fails a bot whose `decide()` crashes** (#367). The SDK
+  answers in place of such a bot, and `validate` called it "ready to upload". The
+  check now fails and gives the reason, also for an image with an older SDK.
+- **A poker `decide()` that returns something that is not an `Action` is folded**,
+  like a crash. It ended the connection, over and over, until the match was lost.
+
+### Changed
+
+- **One line on stderr whenever the SDK answers in place of your bot**, in every
+  game: `chipzen-sdk: your bot's answer was replaced: <reason>. Sent <action>
+  instead.` It replaces the separate log messages of the step games. Each connection
+  writes 20 of them and 5 tracebacks, then only the 100th, the 1000th and so on. See
+  DEV-MANUAL section 4.3.
+
 ### Added
 
 - **`Bot.on_challenge`: answer direct challenges over the lobby connection**

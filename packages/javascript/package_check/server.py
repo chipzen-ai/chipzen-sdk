@@ -57,6 +57,8 @@ class Connection:
     def __init__(self, sock: socket.socket) -> None:
         self._sock = sock
         self._buffer = b""
+        #: What the bot calls itself, which for an SDK bot names the SDK's version.
+        self.user_agent = ""
 
     def _read(self, count: int, deadline: float) -> bytes:
         while len(self._buffer) < count:
@@ -85,6 +87,7 @@ class Connection:
         key = headers.get("sec-websocket-key")
         if key is None:
             return False
+        self.user_agent = headers.get("user-agent", "")
         digest = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
         self._send_raw(
             b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -235,6 +238,7 @@ def main(recording: dict[str, Any]) -> None:
         print("ready", flush=True)
         started = time.monotonic()
         deadline = started + CONNECT_SECONDS
+        connection = None
         try:
             while True:
                 listener.settimeout(max(deadline - time.monotonic(), 0.001))
@@ -255,4 +259,5 @@ def main(recording: dict[str, Any]) -> None:
             verdict = {"ok": False, "message": text}
         except CheckFailedError as failed:
             verdict = {"ok": False, "message": str(failed), "gone": failed.gone}
+        verdict["user_agent"] = connection.user_agent if connection is not None else ""
         print(json.dumps(verdict), flush=True)

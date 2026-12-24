@@ -876,6 +876,8 @@ server. The check fails, with the reason and the bot's last output, when:
 - it does not connect within 60 seconds;
 - an answer comes later than the recorded message allows (5 seconds in poker);
 - an answer is not one of the actions, moves or amounts that message offered;
+- the SDK had to answer in place of your bot, because `decide()` crashed or returned
+  something that is not an answer (see below);
 - a chess engine that was not run on your computer (a Linux engine on Windows or
   macOS, or `CHIPZEN_UCI_ENGINE` names another build) does not start or gives no
   usable move inside the image. This part takes about 2 minutes more.
@@ -888,10 +890,30 @@ in which slot.
 
 **What it does not do.** It plays back recorded messages, the same ones whatever
 your bot answers. There are no rules, no opponent and no score, so it says nothing
-about how well your bot plays. A bot that crashes inside `decide()` is caught by
-the SDK, which sends a safe answer, so the check may still pass. The folder checks
-report such a crash in Python and JavaScript; in Rust, `cargo test` with the
-starter's conformance test plays `decide()`.
+about how well your bot plays. It asks a few questions of one hand, so a crash that
+needs another situation is not found.
+
+**When the SDK answers in place of your bot.** A crash in `decide()` does not end
+the match. The SDK sends a safe answer: check or fold in poker, a listed move in
+chess and Fog of War, the protocol's default in Big Bad Bots. It then writes one
+line to stderr, which starts the same way in every language:
+
+```
+chipzen-sdk: your bot's answer was replaced: decide() crashed: IndexError: list index out of range. Sent fold instead.
+```
+
+Look for `your bot's answer was replaced` in the log of a bot that only checks and
+folds. The traceback (the stack in JavaScript, Rust's panic message) is printed
+next to it. Values of your environment variables and the bot's token are left out
+of the line. A bot that crashes on every decision does not fill its log: each
+connection writes 20 lines and 5 tracebacks, then only the 100th line, the 1000th
+and so on. An answer that is too late has its own message and does not count here.
+
+The package check looks for that line. SDK versions up to 0.10.0 (Python), 0.8.0
+(JavaScript) and 0.7.0 (Rust) do not write it. In an image built with one of those,
+the check goes by what that version does print: the logged exception in Python, and
+any panic in Rust. JavaScript printed nothing for poker, so there the check passes
+and says that a crash was not checked.
 
 **When it is skipped.** A skip is not a failure: the exit code stays 0, and the
 last line says that the package was not checked, and why.
