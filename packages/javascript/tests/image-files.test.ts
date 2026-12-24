@@ -3,7 +3,7 @@
  * `image_files` check.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -213,6 +213,47 @@ describe("the Dockerfile", () => {
     expect((await check(dir)).map((r) => r.severity)).toEqual(["warn", "warn"]);
   });
 
+  // Working bots, in forms that validate need not understand: it may warn, not fail.
+  it.each([
+    ["a name with a space, JSON", 'COPY ["bot.js", "my strategy.js", "./"]\n'],
+    ["a name with a space, quoted", 'COPY bot.js "my strategy.js" ./\n'],
+    ["a name with a space, escaped", "COPY bot.js my\\ strategy.js ./\n"],
+    ["a name split over two lines", "COPY bot.js s\\\ntrategy.js ./\nCOPY --link my*.js ./\n"],
+    ["the escape directive", "COPY bot.js strategy.js `\n  my*.js ./\n", "# escape=`\n"],
+    ["a heredoc named after the file", 'COPY bot.js my*.js ./\nCOPY <<strategy.js ./\nexport {};\nstrategy.js\n'],
+    ["a script that runs beside another", "COPY bot.js ./\nRUN node gen.js & wait\n"],
+    ["ADD of a repository", "COPY bot.js ./\nADD git@example.com:me/bot.git ./\n"],
+    ["ADD of an archive", "COPY bot.js ./\nADD rest.txz ./\n"],
+    ["ONBUILD", "FROM base\nCOPY bot.js ./\n", "FROM node:22 AS base\nONBUILD COPY *.js ./\n"],
+    ["SHELL", 'SHELL ["./make-files"]\nCOPY bot.js ./\nRUN npm ci\n'],
+    ["install scripts of another folder", "COPY bot.js ./\nCOPY tools tools\nRUN npm ci --prefix tools\n"],
+    ["NODE_OPTIONS", "COPY bot.js ./\nENV NODE_OPTIONS=--import=./gen.js\n"],
+  ])("a working bot does not fail: %s", async (_what, steps, before = "") => {
+    const dir = await project('import "./strategy.js";\nimport "./my strategy.js";');
+    writeFileSync(path.join(dir, "strategy.js"), "export {};\n");
+    writeFileSync(path.join(dir, "my strategy.js"), "export {};\n");
+    if (steps.includes("tools")) {
+      mkdirSync(path.join(dir, "tools"));
+      writeFileSync(path.join(dir, "tools", "package.json"), '{"scripts":{"prepublish":"node gen.js"}}');
+    }
+    const from = steps.startsWith("FROM") ? "" : "FROM node:22\n";
+    writeFileSync(path.join(dir, "Dockerfile"), `${before}${from}${steps}${START}`);
+    const found = await check(dir);
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.filter((r) => r.severity === "fail")).toEqual([]);
+  });
+
+  it("a linked folder, or an exception that Docker cleans up, is not a failure", async () => {
+    const dir = await project('import "./strategy.js";');
+    writeFileSync(path.join(dir, "Dockerfile"), `FROM node:22\nCOPY . .\n${START}`);
+    writeFileSync(path.join(dir, ".dockerignore"), "data\n!data/../data/odds.js\n");
+    expect((await check(dir)).map((r) => r.severity)).toEqual(["warn"]);
+    writeFileSync(path.join(dir, ".dockerignore"), "");
+    renameSync(path.join(dir, "data"), path.join(dir, "v2"));
+    symlinkSync(path.join(dir, "v2"), path.join(dir, "data"), "junction");
+    expect(await check(dir)).toMatchObject([PASS]);
+  });
+
   it.each([
     ['ENTRYPOINT ["./start.sh"]', "warn"],
     ['ENTRYPOINT ["./start"]\nCMD ["node", "bot.js"]', "warn"],
@@ -237,11 +278,11 @@ describe("the Dockerfile", () => {
     ["heredocs", `FROM node:22\nCOPY bot.js ./\n${HEREDOCS}`, ["data/odds.js"]],
     ["a RUN step that writes them", "FROM node:22\nCOPY bot.js ./\nRUN bun gen.js > strategy.js\n", BOTH],
     ["another stage that made them", `FROM node:22 AS b\nRUN true\nFROM node:22\nWORKDIR /app\nCOPY bot.js ./\n${TAKEN}`, ["data/odds.js"]],
-    ["a folder of another stage", "FROM node:22 AS b\nCOPY . .\nFROM node:22\nWORKDIR /app\nCOPY bot.js ./\nCOPY --from=b /out/ ./\n", BOTH],
+    ["a folder of another stage", "FROM node:22 AS b\nCOPY . .\nRUN npx tsc\nFROM node:22\nWORKDIR /app\nCOPY bot.js ./\nCOPY --from=b /out/ ./\n", BOTH],
     ["one place, written in two ways", "FROM node:22\nWORKDIR /app\nCOPY bot.js .\nCOPY strategy.js /app/\nCOPY data /app/data/\n", []],
     ["a destination in a variable", "FROM node:22\nCOPY bot.js ./\nCOPY strategy.js data $DIR/\n", BOTH],
     ["a folder that ends up as the entry's", "FROM node:22 AS b\nCOPY bot.js /src/\nFROM node:22\nCOPY --from=b /src /app\nCOPY . /app\n", []],
-    ["a folder of another stage with a dot in its name", "FROM node:22 AS b\nCOPY . .\nFROM node:22\nCOPY --from=b /my.app /my.app\nCOPY bot.js /my.app/\n", BOTH],
+    ["a folder of another stage with a dot in its name", "FROM node:22 AS b\nCOPY . .\nRUN npx tsc\nFROM node:22\nCOPY --from=b /my.app /my.app\nCOPY bot.js /my.app/\n", BOTH],
     ["a bundler", "FROM node:22 AS b\nCOPY . .\nRUN npx esbuild --bundle bot.js\nFROM node:22\nCOPY --from=b /out/bot.js ./\n", []],
     ["a build argument", "FROM node:22\nARG SRC\nCOPY $SRC ./\n", ["bot.js", ...BOTH]],
     ["no COPY of the bot at all", "FROM node:22\nRUN git clone https://example.com/bot .\n", ["bot.js", ...BOTH]],

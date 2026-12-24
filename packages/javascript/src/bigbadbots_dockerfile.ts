@@ -46,13 +46,14 @@ export function dockerfileInstructions(text: string): Instruction[] {
   };
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!.trim();
+    const raw = lines[i]!.trimEnd();
+    const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
     if (line.endsWith("\\")) {
-      current += line.slice(0, -1) + " ";
+      current += raw.slice(0, -1);
       continue;
     }
-    let whole = current + line;
+    let whole = (current + raw).trim();
     current = "";
     // The lines of a heredoc (`RUN <<EOF`) are not instructions.
     const heredoc = /^(?:RUN|COPY|ADD)\s(?:.*\s)?\d*<<-?(["']?)(\w+)\1(?:\s|$)/i.exec(whole);

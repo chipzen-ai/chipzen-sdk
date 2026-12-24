@@ -26,8 +26,6 @@ const NOT_DATA = /^(?:Dockerfile|\.dockerignore|chipzen\.toml|\.env(?:\..*)?|pac
  * reported: a bot that reads nothing gets no line.
  */
 export function checkImageData(dir: string, opened: Iterable<string>): ValidationResult[] {
-  const image = Image.of(dir);
-  if (image === null) return [];
   const root = fs.realpathSync(dir);
   const files = new Set<string>();
   for (const name of opened) {
@@ -43,6 +41,8 @@ export function checkImageData(dir: string, opened: Iterable<string>): Validatio
     if (outside || rel.split("/").includes("node_modules")) continue;
     if (!NOT_DATA.test(path.posix.basename(rel))) files.add(rel);
   }
+  const image = Image.of(dir, [...files]);
+  if (image === null) return [];
   const results: ValidationResult[] = [];
   for (const rel of [...files].sort()) {
     const missing = image.missingData(rel);

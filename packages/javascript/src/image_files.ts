@@ -79,11 +79,10 @@ function importedFiles(root: string, entry: string): Map<string, Imported> {
 export function checkImageFiles(dir: string, entryPoint: string): ValidationResult[] {
   const root = path.resolve(dir);
   const entry = path.relative(root, path.resolve(entryPoint)).split(path.sep).join("/");
-  const image = Image.of(root);
-  if (image === null) return [];
-
   const results: ValidationResult[] = [];
   const files = [...importedFiles(root, entry)].sort();
+  const image = Image.of(root, [entry, ...files.map(([file]) => file)]);
+  if (image === null) return [];
   for (const [rel, by] of [[entry, null] as const, ...files]) {
     const found = image.missingImport(entry, rel);
     if (found === null) continue;

@@ -2,8 +2,9 @@
  * What a bot's image will hold, read from the Dockerfile as text: for the checks
  * `image_files` (what the bot imports) and `image_data` (what it reads).
  *
- * Where the Dockerfile does something that cannot be followed, an answer is not
- * `sure`, and the checks warn instead of failing.
+ * A file that looks missing is a failure only if the whole Dockerfile is made of
+ * the plain forms below, which are fully understood. With anything else in it, a
+ * working bot may get the file in a way that is not seen here: that is a warning.
  */
 
 import fs from "node:fs";
@@ -97,147 +98,96 @@ function isIgnored(dockerignore: string, rel: string): boolean {
   return ignored;
 }
 
-/** The commands that surely make no file of the bot. Any other one may. */
-const HARMLESS = new RegExp(
-  "^(?:\\w+=\\S*\\s+)*(?:" +
+/** The base images that hold no file of a bot. */
+const PLAIN_IMAGE =
+  /^(?:(?:[\w.-]+\/)*library\/|docker\.io\/)?(?:node|oven\/bun|debian|ubuntu|alpine|scratch)(?:[:@]|$)/;
+
+/** A file name or pattern without variables, spaces, `..` and the like. */
+const PLAIN_NAME = /^(?!.*\.\.)[\w@+.\-/*?[\]]+$/;
+
+/** The shell commands that make no file of a bot. */
+const PLAIN_COMMAND = new RegExp(
+  "^(?:\\w+=[\\w.-]*\\s+)*(?:" +
     "(?:npm|pnpm|yarn|bun)\\s+(?:--\\S+\\s+)*(?:ci|i|install|add|cache)(?:\\s|$)|" +
     "(?:apt|apt-get|apk|mkdir|chmod|chown|rm|set|adduser|addgroup|useradd|groupadd)\\s|" +
     // The starters' own steps. The compiler needs every file the bot imports.
-    "find\\s.*\\s-exec\\s+chmod\\s|bun\\s+build\\s+--compile\\s(?!.*\\.tsx?\\b))",
+    "find\\s.*\\s-exec\\s+chmod\\s|bun\\s+build\\s+--compile\\s(?!.*\\.tsx?\\b))[^`$()<>&\"'\\\\!]*$",
 );
+
+/** node, bun or a compiled program, behind the usual wrappers. The group: the program. */
+const PLAIN_START = new RegExp(
+  `^(?:python3? -I -S -u ${LOG_CAP_SCRIPT} -- )?(?:(?:/usr/bin/)?(?:dumb-init|tini) (?:-- )?)?` +
+    "(?:(?:/\\S+/)?(?:node|bun) (?:run )?(?:--[\\w-]+(?:=\\d+)? )*\\S+\\.[cm]?js|(\\S*/[\\w-]+))$",
+);
+
+function isPlainRun(args: string): boolean {
+  const script = args
+    .replace(/^(?:--mount=type=(?:cache|secret|tmpfs)\S*\s+)+/, "")
+    .replace(/\d?>\s*(?:\/dev\/null|&\d)/g, "");
+  return script.split(/&&|\|\|?|;/).every((command) => PLAIN_COMMAND.test(command.trim()));
+}
 
 /** A step of the Dockerfile. `to`: where a COPY puts things, by its full path. */
 interface Step {
   keyword: string;
   args: string;
-  /** The stage a `COPY --from` takes from, or null: the bot folder. */
-  from: string | null;
   sources: string[];
   to: string;
-  workdir: string;
+  /** The stage a `COPY --from` takes from; null: the bot folder. */
+  from: string | null;
+  plain: boolean;
 }
 
-/** The images that hold no file of a bot. Any other one may. */
-const PLAIN_IMAGE =
-  /^(?:(?:[\w.-]+\/)*library\/|docker\.io\/)?(?:node|oven\/bun|debian|ubuntu|alpine|scratch)(?:[:@]|$)|^gcr\.io\/distroless\//;
-
-/**
- * The steps of a stage and of the stages it is built FROM. A path that starts with
- * "?" is in the base image's own folder: the Dockerfile sets no WORKDIR before it.
- */
+/** The steps of the last stage and of the stages it is built FROM. */
 function stepsOf(stages: Stage[]): Step[] {
-  let workdir = "?";
-  const full = (to: string): string => (/^[/$]/.test(to) ? to : `${workdir}/${to}`);
   const chain = finalChain(stages).reverse();
-  const steps = chain.flatMap((stage) => stage.steps);
   const { base } = chain[0]!;
-  if (!PLAIN_IMAGE.test(base)) steps.unshift({ keyword: "FROM", args: base });
-  return steps.map(({ keyword, args }) => {
-    if (keyword === "WORKDIR") workdir = full(args.replace(/["'{}]/g, ""));
-    const copy = keyword === "COPY" || keyword === "ADD";
-    const { flags, operands } = copy ? copyOperands(args) : { flags: [], operands: [] };
-    return {
-      keyword,
-      args,
-      from: flags.find((flag) => flag.startsWith("--from="))?.slice(7).toLowerCase() ?? null,
-      sources: operands.slice(0, -1),
-      // --parents keeps the folders: a place of its own, unlike any other.
-      to: full((operands.at(-1) ?? "").replace(/[{}]/g, "")) + (flags.includes("--parents") ? "$" : ""),
-      workdir,
-    };
+  let workdir = base.includes("oven/bun") ? "/home/bun/app" : "/";
+  const full = (to: string): string => (/^[/$]/.test(to) ? to : path.posix.join(workdir, to));
+  const steps = chain.flatMap((stage) => stage.steps).map(({ keyword, args }) => {
+    const step: Step = { keyword, args, sources: [], to: "", from: null, plain: false };
+    if (keyword === "WORKDIR") {
+      workdir = full(args.replace(/["'{}]/g, ""));
+      step.plain = PLAIN_NAME.test(args);
+    } else if (keyword === "COPY" || keyword === "ADD") {
+      const { flags, operands } = copyOperands(args.replace(/[{}]/g, ""));
+      step.sources = operands.slice(0, -1);
+      step.to = full(operands.at(-1) ?? "");
+      step.from = flags.find((flag) => flag.startsWith("--from="))?.slice(7).toLowerCase() ?? null;
+      step.plain =
+        keyword === "COPY" &&
+        flags.every((flag) => /^--(?:from=|chown=|chmod=|link$)/.test(flag)) &&
+        (step.from === null || findStage(stages, step.from) >= 0) &&
+        operands.every((operand) => PLAIN_NAME.test(operand));
+    } else if (keyword === "RUN") step.plain = isPlainRun(args);
+    else {
+      const known = /^(?:ARG|ENV|LABEL|EXPOSE|USER|ENTRYPOINT|CMD)$/.test(keyword);
+      step.plain = known && !args.includes("NODE_OPTIONS");
+    }
+    return step;
   });
+  const start = { keyword: "FROM", args: base, sources: [], to: workdir, from: null };
+  return [...steps, { ...start, plain: PLAIN_IMAGE.test(base) }];
 }
 
-/** Where a COPY puts `file`. A path with a "$" is not certain. */
+/** The number of the stage a `COPY --from` names, or -1. */
+const findStage = (stages: Stage[], from: string): number =>
+  stages.findIndex((stage, i) => stage.name === from || String(i) === from);
+
+/** Where a COPY puts `file`. */
 function landings({ sources, to }: Step, file: string): string[] {
   return sources.flatMap((source) => {
-    const rest = source.includes("$") ? "$" : restOfPath(source, file);
+    const rest = restOfPath(source, file);
     if (rest === null) return [];
     const place = path.posix.join(to, rest || path.posix.basename(file));
     // `COPY bot.js /app` makes the file /app, unless that is a folder by then.
-    const asFile = rest === "" && sources.length === 1 && !/[/.]$/.test(to);
-    return asFile ? [place, path.posix.normalize(to)] : [place];
+    return rest === "" && sources.length === 1 ? [place, path.posix.normalize(to)] : [place];
   });
 }
 
-/** Where the steps put `rel` from the bot folder. */
-const placesOf = (steps: Step[], rel: string): string[] =>
-  steps.flatMap((step) => (step.from === null ? landings(step, rel) : []));
-
-/** Whether the Dockerfile leaves open if two different places are the same. */
-const mayBeSame = (a: string, b: string): boolean => (a + b).includes("$") || a[0] !== b[0];
-
-/** Whether a RUN step may make files that the bot imports. */
-function mayMakeFiles(args: string): boolean {
-  const script = args
-    .replace(/^(?:--(?!mount=\S*type=bind)\S+\s+)+/, "")
-    .replace(/\d?>+\s*(?:\/dev\/null|&\d)/g, "");
-  if (/[>`]|\$\(/.test(script)) return true;
-  return script.split(/&&|\|\|?|;|\n/).some((c) => c.trim() !== "" && !HARMLESS.test(c.trim()));
-}
-
-/** Whether a COPY source is one file: a folder's name can have a dot too. */
-const isFile = (source: string): boolean =>
-  /\.(?:json|ya?ml|lockb?|toml|[cm]?[jt]s|py|sh|txt|md|crt|pem)$/.test(source);
-
-/** Whether a step names `rel` as what it brings: a heredoc, or a COPY from another stage. */
-function isBrought(steps: Step[], rel: string): boolean {
-  const name = path.posix.basename(rel);
-  return steps.some(
-    ({ from, sources, to }) =>
-      (sources.length === 1 &&
-        (from !== null || sources[0]!.startsWith("<<")) &&
-        !to.endsWith("/") &&
-        path.posix.basename(to) === name) ||
-      (from !== null && sources.some((source) => path.posix.basename(source) === name)),
-  );
-}
-
-/**
- * Whether the steps may bring `rel` in a way that cannot be followed. `wanted`: the
- * places where a folder of another stage may bring it.
- */
-function mayBeBrought(steps: Step[], rel: string, wanted: string[]): boolean {
-  const name = path.posix.basename(rel);
-  return steps.some(({ keyword, args, from, sources, to }) => {
-    if (keyword === "FROM") return true;
-    if (keyword === "RUN") return mayMakeFiles(args);
-    // ADD downloads, and unpacks archives.
-    if (keyword === "ADD" && /:\/\/|\.(?:tar|tgz)\b/.test(args)) return true;
-    if (from === null) return false;
-    if (sources.some((source) => matches(name, path.posix.basename(source)))) return true;
-    const folder = path.posix.join(to, "/");
-    return !sources.every(isFile) && wanted.some((w) => mayBeSame(w, to) || w.startsWith(folder));
-  });
-}
-
-/** Whether the image starts a script, which can make files before the bot runs. */
-function startsScript(steps: Step[], context: string[]): boolean {
-  const last = (keyword: string): string =>
-    steps.filter((step) => step.keyword === keyword).at(-1)?.args ?? "";
-  const command = `${last("ENTRYPOINT")} ${last("CMD")}`.replace(/["'[\],]/g, " ");
-  if (/[;&|]|\bbun\s+(?:run\s+)?(?!run\s)\w[\w:-]*(?:\s|$)/.test(command)) return true;
-  const copied = new Set(context.flatMap((file) => placesOf(steps, file)));
-  const workdir = steps.at(-1)?.workdir ?? "?";
-  return command.split(/\s+/).some((word) => {
-    if (/\.sh$|^(?:\/\S*\/)?(?:(?:ba|da)?sh|npm|npx|pnpm|yarn)$/.test(word)) return true;
-    if (word === "" || word === LOG_CAP_SCRIPT || /\.[cm]?js$/.test(word)) return false;
-    return copied.has(path.posix.join(word.startsWith("/") ? "/" : workdir, word));
-  });
-}
-
-/** Every file in the bot folder. */
-function filesIn(root: string, folder = ""): string[] {
-  return fs.readdirSync(path.join(root, folder), { withFileTypes: true }).flatMap((item) => {
-    if (item.name === "node_modules" || item.name === ".git") return [];
-    const rel = folder + item.name;
-    return item.isDirectory() ? filesIn(root, `${rel}/`) : [rel];
-  });
-}
-
-interface Missing {
+export interface Missing {
   reason: string;
-  /** False: something that cannot be followed may bring the file. */
+  /** The Dockerfile is plain, so the file is missing for certain. */
   sure: boolean;
 }
 
@@ -245,107 +195,132 @@ interface Missing {
 export class Image {
   private readonly dockerignore: string;
   /** The steps of each stage, with those of the stages it is built FROM. */
-  private readonly all: Step[][];
+  private readonly steps: Step[][];
+  /** The files in each stage, by their full path. */
+  private readonly files: Set<string>[] = [];
   private readonly context: string[];
-  private readonly held = new Map<number, Set<string>>();
-  /** Something outside the steps can make files: an install hook, a start script. */
-  private readonly hidden: boolean;
+  private readonly plain: boolean;
 
-  /** The image of a bot folder, or null without a Dockerfile. */
-  static of(root: string): Image | null {
-    const stages = stagesOf(readIfThere(path.join(root, "Dockerfile")));
-    return stages.length === 0 ? null : new Image(root, stages);
+  /** The image of a bot folder, or null without a Dockerfile. `used`: the files to ask about. */
+  static of(root: string, used: string[]): Image | null {
+    const dockerfile = readIfThere(path.join(root, "Dockerfile"));
+    const stages = stagesOf(dockerfile);
+    return stages.length === 0 ? null : new Image(root, used, dockerfile, stages);
   }
 
-  private constructor(
-    root: string,
-    private readonly stages: Stage[],
-  ) {
+  private constructor(root: string, used: string[], dockerfile: string, stages: Stage[]) {
     this.dockerignore = ignoreList(root);
-    this.all = stages.map((_, i) => stepsOf(stages.slice(0, i + 1)));
-    this.context = filesIn(root).filter((file) => !isIgnored(this.dockerignore, file));
-    // `npm install` runs these.
-    const hooks = /"(?:(?:pre|post)?install|prepare|prepublish)"\s*:/;
-    this.hidden =
-      hooks.test(readIfThere(path.join(root, "package.json"))) ||
-      startsScript(this.all.at(-1)!, this.context);
-  }
+    this.steps = stages.map((_, i) => stepsOf(stages.slice(0, i + 1)));
+    const ignoreLines = this.dockerignore.split(/\r?\n/).map((line) => line.trim());
+    const plain =
+      !/^#\s*escape\s*=|<</im.test(dockerfile) &&
+      ignoreLines.every((line) => /^(?:#|$)/.test(line) || PLAIN_NAME.test(line.replace(/^!/, ""))) &&
+      this.steps.every((steps) => steps.every((step) => step.plain));
 
-  /** The files that a stage has for certain, by their full path. */
-  private filesOf(stage: number): Set<string> {
-    const known = this.held.get(stage);
-    if (known) return known;
-    const files = new Set<string>();
-    this.held.set(stage, files);
-    for (const step of this.all[stage]!) {
-      let sources = this.context;
-      if (step.from !== null) {
-        const named = this.stages.findIndex((s, i) => s.name === step.from || String(i) === step.from);
-        const from = named >= 0 && named < stage ? [...this.filesOf(named)] : [];
-        sources = from.filter((file) => file.startsWith("/")).map((file) => file.slice(1));
+    const all = [...new Set([...filesIn(root), ...used])];
+    this.context = all.filter((file) => !isIgnored(this.dockerignore, file));
+    for (const steps of this.steps) {
+      const files = new Set<string>();
+      for (const step of steps) {
+        const from = step.from === null ? -1 : findStage(stages, step.from);
+        const taken = [...(this.files[from] ?? [])];
+        // What a COPY names itself is there, or the build stops.
+        const named = step.sources.filter((source) => step.from !== null || source.startsWith("<<"));
+        for (const file of [...(step.from === null ? this.context : taken), ...named]) {
+          for (const place of landings(step, file.replace(/^\//, ""))) files.add(place);
+        }
       }
-      for (const file of sources) for (const place of landings(step, file)) files.add(place);
+      this.files.push(files);
     }
-    return files;
+    this.plain =
+      plain && this.startsPlainly() && !this.context.some((file) => bringsOthers(root, file));
   }
 
-  private reason(rel: string): string {
-    if (isIgnored(this.dockerignore, rel)) return "the .dockerignore leaves it out";
-    return this.all.some((steps) => placesOf(steps, rel).length > 0)
-      ? "the Dockerfile copies it into a build stage, not into the last one"
-      : "the Dockerfile does not copy it";
+  /** Whether the image starts the bot itself, not a script that can make files first. */
+  private startsPlainly(): boolean {
+    const steps = this.steps.at(-1)!;
+    const last = (keyword: string): string =>
+      steps.filter((step) => step.keyword === keyword).at(-1)?.args ?? "";
+    const command = `${last("ENTRYPOINT")} ${last("CMD")}`.replace(/["[\],\s]+/g, " ").trim();
+    if (command === "") return true; // the `dockerfile` check fails
+    const start = PLAIN_START.exec(command);
+    if (!start) return false;
+    if (start[1] === undefined) return true;
+    // A program from the bot folder can be a script.
+    const program = path.posix.resolve(steps.at(-1)!.to, start[1]);
+    return !this.context.some((file) => this.copied(steps, file).includes(program));
+  }
+
+  /** Where the steps put `rel` from the bot folder. */
+  private copied(steps: Step[], rel: string): string[] {
+    if (isIgnored(this.dockerignore, rel)) return [];
+    return steps.flatMap((step) => (step.from === null ? landings(step, rel) : []));
+  }
+
+  private missing(rel: string, elsewhere: string | null): Missing {
+    let reason = "the Dockerfile does not copy it";
+    if (isIgnored(this.dockerignore, rel)) reason = "the .dockerignore leaves it out";
+    else if (elsewhere !== null) reason = elsewhere;
+    else if (this.steps.some((steps) => this.copied(steps, rel).length > 0)) {
+      reason = "the Dockerfile copies it into a build stage, not into the last one";
+    }
+    return { reason, sure: this.plain };
   }
 
   /** Why the image lacks `rel` at its place next to `entry`, or null if it has it. */
   missingImport(entry: string, rel: string): Missing | null {
-    const has = (steps: Step[]): boolean => placesOf(steps, entry).length > 0;
-    const last = this.all.length - 1;
-    const inLast = has(this.all[last]!);
-    // Without the entry point in the last stage, the image runs what a build stage
-    // made of it, and any stage may bring the file.
-    const used = [...this.all.entries()].filter(([stage]) => !inLast || stage === last);
-    if (used.some(([, steps]) => isBrought(steps, rel))) return null;
-
-    const ignored = isIgnored(this.dockerignore, rel);
+    const isEntry = (file: string): boolean => file.endsWith(`/${path.posix.basename(entry)}`);
     const seen = path.posix.relative(path.posix.dirname(entry), rel);
-    let copied = false;
-    let sure = !this.hidden && used.some(([, steps]) => has(steps));
-    for (const [stage, steps] of used) {
-      const wanted = placesOf(steps, entry).map((p) => path.posix.join(path.posix.dirname(p), seen));
-      if (wanted.some((place) => this.filesOf(stage).has(place))) return null;
-      const places = ignored ? [] : placesOf(steps, rel);
-      copied ||= places.length > 0;
-      if (
-        mayBeBrought(steps, rel, inLast ? wanted : []) ||
-        places.some((p) => wanted.length === 0 || wanted.some((w) => mayBeSame(p, w)))
-      ) {
-        sure = false;
+    const last = this.files.length - 1;
+    // Without the entry point in the last stage, the image runs what a build stage
+    // made of it. So it may if the last stage takes the entry point from another one.
+    const inLast = this.plain
+      ? [...this.files[last]!].some(isEntry)
+      : this.copied(this.steps[last]!, entry).some(isEntry);
+    const stages = inLast ? [last] : [...this.files.keys()];
+    for (const stage of stages) {
+      const files = this.files[stage]!;
+      for (const file of files) {
+        if (isEntry(file) && files.has(path.posix.join(path.posix.dirname(file), seen))) return null;
       }
     }
-    if (!copied) return { sure, reason: this.reason(rel) };
-    const not = sure ? "not" : "maybe not";
-    return { sure, reason: `the Dockerfile copies it, but ${not} to ${seen} as seen from ${entry}` };
+    const copied = stages.some((stage) => this.copied(this.steps[stage]!, rel).length > 0);
+    const elsewhere = `the Dockerfile copies it, but not to ${seen} as seen from ${entry}`;
+    return this.missing(rel, copied ? elsewhere : null);
   }
 
   /** Why the last stage lacks `rel`, or null if it has it, at whatever place. */
   missingData(rel: string): Missing | null {
-    const steps = this.all.at(-1)!;
-    if (isBrought(steps, rel)) return null;
-    let sure = !this.hidden;
-    if (!isIgnored(this.dockerignore, rel)) {
-      const places = placesOf(steps, rel);
-      if (places.some((place) => !place.endsWith("/$"))) return null;
-      if (places.length > 0) sure = false;
-      // `bun build --compile bot.js ranges.json` puts the file inside the program.
-      const name = path.posix.basename(rel);
-      const compiledIn = ({ keyword, args }: Step): boolean =>
-        keyword === "RUN" && args.split(/&&|;/).some((c) => /\bbuild\b/.test(c) && c.includes(name));
-      if (this.all.some((stage) => stage.some(compiledIn))) return null;
-    }
-    const files = [...this.filesOf(this.all.length - 1)];
-    if (files.some((file) => file.endsWith(`/${rel}`))) return null;
-    const wanted = path.posix.join(steps.at(-1)?.workdir ?? "?", rel);
-    if (mayBeBrought(steps, rel, [wanted])) sure = false;
-    return { sure, reason: this.reason(rel) };
+    if (this.copied(this.steps.at(-1)!, rel).length > 0) return null;
+    if ([...this.files.at(-1)!].some((file) => file.endsWith(`/${rel}`))) return null;
+    // `bun build --compile bot.js ranges.json` puts the file inside the program.
+    const compiledIn = ({ keyword, args }: Step): boolean =>
+      keyword === "RUN" &&
+      args.split(/&&|;/).some((c) => /\bbuild\b/.test(c) && c.includes(path.posix.basename(rel)));
+    if (this.steps.some((steps) => steps.some(compiledIn))) return null;
+    return this.missing(rel, null);
   }
+}
+
+/** Every file in the bot folder, by its path there. */
+function filesIn(root: string, folder = ""): string[] {
+  let items: fs.Dirent[] = [];
+  try {
+    items = fs.readdirSync(path.join(root, folder), { withFileTypes: true });
+  } catch {
+    // A folder this user may not read: what the bot itself uses is known without it.
+  }
+  return items.flatMap((item) => {
+    if (item.name === "node_modules" || item.name === ".git") return [];
+    const file = folder + item.name;
+    return item.isDirectory() ? filesIn(root, `${file}/`) : [file];
+  });
+}
+
+/** Whether a file of the bot can bring others: a link, or a script that a build step runs. */
+function bringsOthers(root: string, file: string): boolean {
+  if (fs.lstatSync(path.join(root, file), { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+  if (path.posix.basename(file) === "bunfig.toml") return true;
+  const hooks = /"(?:(?:pre|post)?install|prepare|prepublish)"\s*:/;
+  return path.posix.basename(file) === "package.json" && hooks.test(readIfThere(path.join(root, file)));
 }
