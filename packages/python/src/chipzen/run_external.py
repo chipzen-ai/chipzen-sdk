@@ -16,7 +16,8 @@ The wrapper:
    chipzen-ai/chipzen-sdk#43) when no explicit ``url`` is set in
    ``chipzen.toml``.
 3. Dynamically imports the user's bot module from a filesystem path
-   using :func:`importlib.util.spec_from_file_location` — the dev
+   using :func:`importlib.util.spec_from_file_location`, with the bot's
+   folder first on ``sys.path``, as ``python bot.py`` has it. The dev
    doesn't have to fight ``PYTHONPATH`` or build a package.
 4. Discovers the :class:`chipzen.Bot` subclass defined in that file
    (single subclass auto-selected; multiple subclasses require
@@ -86,10 +87,11 @@ _SYNTHETIC_MODULE_PREFIX = "chipzen_user_bot_"
 
 
 def _load_bot_module(bot_file: Path) -> object:
-    """Load a Python file as a module without putting it on ``sys.path``.
+    """Load a Python file as a module, with its folder first on ``sys.path``.
 
-    Uses ``importlib.util.spec_from_file_location`` so the bot file
-    works regardless of cwd / ``PYTHONPATH``. The module is registered
+    As with ``python bot.py``, the bot can import the files and packages
+    beside it, whatever the current directory is. The folder stays on the
+    path, because ``decide()`` may import too. The module is registered
     under a synthetic name in :data:`sys.modules` so repeated calls
     (e.g. in tests) don't trip ``importlib``'s dedupe logic.
 
@@ -125,6 +127,7 @@ def _load_bot_module(bot_file: Path) -> object:
             "Ensure the file ends in .py and is readable."
         )
 
+    sys.path.insert(0, str(bot_file.resolve().parent))
     module = importlib.util.module_from_spec(spec)
     # Register BEFORE exec so the module can reference itself by name
     # (e.g. via ``sys.modules[__name__]`` patterns or by importing

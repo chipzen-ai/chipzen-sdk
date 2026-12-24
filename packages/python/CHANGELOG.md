@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`run-external` finds the files beside your bot.** A bot that imports a helper file
+  or a package from its own folder stopped with "No module named ...", although
+  `validate` and `python bot.py` ran it. It also works from another directory.
 - **The package check fails a bot whose `decide()` crashes** (#367). The SDK
   answers in place of such a bot, and `validate` called it "ready to upload". The
   check now fails and gives the reason, also for an image with an older SDK.

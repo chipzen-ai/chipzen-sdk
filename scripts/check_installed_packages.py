@@ -43,14 +43,24 @@ PACKAGES = ("python", "mcp", "rust")
 MATCH_TIMEOUT_S = 60
 
 # Raises to 400, which the SDK never does by itself: its own answers are check and fold.
-RAISING_BOT = """\
+# It gets the amount from a file and a package beside it, and imports one of them late.
+RAISING_BOT = {
+    "raising.py": """\
+from strategy import AMOUNT
+
 from chipzen import Action, Bot
 
 
 class MyBot(Bot):
     def decide(self, state):
-        return Action.raise_to(400)
-"""
+        from engine.eval import double
+
+        return Action.raise_to(double(AMOUNT))
+""",
+    "strategy.py": "AMOUNT = 200\n",
+    "engine/__init__.py": "",
+    "engine/eval.py": "def double(amount):\n    return 2 * amount\n",
+}
 
 SEATS = [{"seat": 0, "participant_id": "p-0", "is_self": True}, {"seat": 1, "is_self": False}]
 
@@ -256,8 +266,10 @@ async def check_python(work: Path) -> None:
             await play(args, work / name, matches[template](), work / name / "chipzen.toml")
 
     # The bot's own answers arrive, also when it is started from another folder.
-    (work / "raising").mkdir()
-    (work / "raising" / "raising.py").write_text(RAISING_BOT)
+    for name, text in RAISING_BOT.items():
+        path = work / "raising" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
     match = poker_match()
     args = [sdk, "run-external", "raising/raising.py"]
     await play(args, work, match, work / "chipzen.toml")

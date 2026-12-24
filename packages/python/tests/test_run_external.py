@@ -316,6 +316,47 @@ class TestLoadBotModule:
         # doesn't surprise importlib's cache.
         assert module.__name__ in sys.modules
 
+    def test_bot_imports_what_is_beside_it(self, tmp_path, monkeypatch):
+        """A helper file, a package in a subfolder and an import inside
+        ``decide()`` work when the bot is started from another directory."""
+        folder = tmp_path / "my-bot"
+        (folder / "rx_engine").mkdir(parents=True)
+        (folder / "rx_strategy.py").write_text("AMOUNT = 400\n")
+        (folder / "rx_engine" / "__init__.py").write_text("")
+        (folder / "rx_engine" / "evaluate.py").write_text("def double(n):\n    return 2 * n\n")
+        (folder / "rx_late.py").write_text("EXTRA = 1\n")
+        (folder / "helped_bot.py").write_text(
+            "from rx_engine.evaluate import double\n"
+            "from rx_strategy import AMOUNT\n"
+            "\n"
+            "from chipzen import Action, Bot\n"
+            "\n"
+            "\n"
+            "class MyBot(Bot):\n"
+            "    def decide(self, state):\n"
+            "        from rx_late import EXTRA\n"
+            "\n"
+            "        return Action.raise_to(double(AMOUNT) + EXTRA)\n"
+        )
+        monkeypatch.setattr(sys, "path", list(sys.path))
+        monkeypatch.chdir(tmp_path)
+
+        module = _load_bot_module(Path("my-bot/helped_bot.py"))
+        # An absolute path, so a later change of directory does not matter.
+        monkeypatch.chdir(folder / "rx_engine")
+        assert module.MyBot().decide(None).amount == 801
+
+    def test_bot_folder_is_first_on_the_path(self, tmp_path, monkeypatch):
+        """The bot's own file wins over an installed module, as with ``python bot.py``."""
+        installed, folder = tmp_path / "installed", tmp_path / "my-bot"
+        for where in (installed, folder):
+            where.mkdir()
+            (where / "rx_shared_name.py").write_text(f"WHERE = {where.name!r}\n")
+        (folder / "first_bot.py").write_text("from rx_shared_name import WHERE\n")
+        monkeypatch.setattr(sys, "path", [str(installed), *sys.path])
+
+        assert _load_bot_module(folder / "first_bot.py").WHERE == "my-bot"
+
 
 # ---------------------------------------------------------------------------
 # Bot subclass discovery
