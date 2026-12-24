@@ -150,6 +150,25 @@ def test_a_stale_reference_bot_pin_fails(tmp_path):
     assert failed[0].startswith("examples/reference-bot-js/package.json: ^0.3.0 does not admit")
 
 
+@pytest.mark.parametrize(
+    "where",
+    [
+        "packages/rust/chipzen-sdk/Cargo.toml",
+        "packages/rust/chipzen-sdk/src/scaffold.rs",
+        "packages/rust/README.md",
+    ],
+)
+def test_the_other_rust_pins_are_checked(tmp_path, where):
+    passed, _ = pins.check()
+    assert any(line.startswith(f"{where}:") for line in passed)
+    path = _tree(tmp_path) / where
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('[dependencies]\nchipzen-bot = "0.2"\n', encoding="utf-8")
+    _, failed = pins.check(tmp_path)
+    assert len(failed) == 1
+    assert failed[0].startswith(f"{where}: 0.2 does not admit")
+
+
 def test_a_clean_tree_passes(tmp_path):
     passed, failed = pins.check(_tree(tmp_path))
     assert failed == []
