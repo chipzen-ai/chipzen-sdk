@@ -423,6 +423,10 @@ async def mcp_client(work: Path, **env: str) -> Any:
 
 async def check_rust(work: Path) -> None:
     rust, target = work / "rust", work / "target"
+    license = (REPO / "LICENSE").read_bytes()
+    for crate in rust.glob("chipzen-*"):
+        file = crate / "LICENSE"
+        assert file.is_file() and file.read_bytes() == license, f"no LICENSE in {crate}"
     sdk = target / "debug" / "chipzen-sdk"
     env = {"CARGO_TARGET_DIR": str(target)}
     await command([sdk, "init", "my_bot"], rust)

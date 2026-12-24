@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`validate --package-check` ends with exit code 1 when the check cannot run**
   (#372), for example without Docker, and says so. It ended with 0, which a script
   reads as passed. Without the option it is still a skip.
+- The published crate contains the LICENSE file.
 
 ### Changed
 
