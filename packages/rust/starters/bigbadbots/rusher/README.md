@@ -86,10 +86,10 @@ from when the SDK saw the request. The SDK stops waiting 20 ms before the end,
 so a search must stop well above that plus the network time. Rusher answers in
 well under a millisecond, so the bank is never touched.
 
-If a method is too slow, panics, or returns another game's action, the SDK
-sends the protocol's own default and logs a line. The default in a fight is
-your previous action if it was `block`, `move_in` or `move_out`, otherwise
-`idle`. The gear-up calls default to the first body on the offer, a bid of 0,
+If a method is too slow, panics, or its answer is malformed (such as another
+call's action), the SDK sends the protocol's own default and logs a line. The
+default in a fight is your previous action if it was `block`, `move_in` or
+`move_out`, otherwise `idle`. The gear-up calls default to the first body on the offer, a bid of 0,
 and an empty fitting. A method that runs late is not stopped: until it
 returns, the defaults play. Keep any slow setup in `on_match_start`, not in
 `act()`.

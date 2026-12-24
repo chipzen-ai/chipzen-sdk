@@ -114,8 +114,10 @@ fn may_think_on(state: &FightState) -> bool {
 
 The bot runs on a thread of its own, one per match, and nothing can stop a method that
 runs late. Until it returns, later ticks get the default without a call to your bot. The
-default also goes out when a method panics or returns another call's action. Every
-replaced answer writes a line that starts with
+default also goes out when a method panics or its answer is malformed, such as another
+call's action. The server gives no second try after a malformed answer: in the fight it
+would play `idle`, and a bot that was blocking would drop its guard. Every replaced
+answer writes a line that starts with
 `chipzen-sdk: your bot's answer was replaced:`.
 
 ## 4. Make one change and check it
@@ -135,7 +137,7 @@ chipzen-sdk validate .
 ```
 
 - `cargo test` hands each of your methods requests from recorded matches and judges every
-  answer the way the server does. It fails on an answer the server would reject. Run
+  answer the way the server does. It fails on a malformed answer. Run
   `cargo test -- --nocapture` to see the warnings too, for example a bid above your
   credits, and how long your slowest answer took.
 - `chipzen-sdk validate .` does not call your methods. It checks the folder: the files,

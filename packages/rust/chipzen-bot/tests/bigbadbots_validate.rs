@@ -189,7 +189,11 @@ fn a_faulty_bot_is_told_what_is_wrong() {
         assert!(check.message.contains(text), "{}", check.message);
     };
     expect("bigbadbots_match_start", Severity::Fail, "no table");
-    expect("bigbadbots_choose_body", Severity::Fail, "are malformed");
+    expect(
+        "bigbadbots_choose_body",
+        Severity::Fail,
+        "The server plays the cheapest body",
+    );
     expect("bigbadbots_bid", Severity::Warn, "it is clamped to");
     expect("bigbadbots_fit", Severity::Pass, "legally");
     expect("bigbadbots_act", Severity::Fail, "no plan");

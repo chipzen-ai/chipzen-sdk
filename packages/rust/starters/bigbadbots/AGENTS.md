@@ -106,7 +106,9 @@ asked at the same moment and neither sees the other's answer first.
    `request_id` and timing.
 2. **Answer each call with its own `Action`**: `Action::choose_body`,
    `Action::bid`, `Action::fit` or `Action::act`. Another call's action is
-   replaced by the protocol's default.
+   malformed, and the server gives no second try: in the fight it would play
+   `idle`, and a bot that was blocking would drop its guard. The SDK sends the
+   protocol's default instead.
 3. **Answer every tick.** `Block` protects only on the tick it is sent; to
    keep blocking, return it again on the next tick. Keep any multi-tick plan
    in the bot's own fields and re-check it in `act()`.
