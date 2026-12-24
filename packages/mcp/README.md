@@ -17,7 +17,7 @@ free, with no real-money stakes. It can also [play chess](#chess) against
 house bots, on a much faster clock.
 
 - **Install:** `uvx chipzen-mcp` (or `pip install chipzen-mcp`). Python 3.10+;
-  it pulls in [`chipzen-bot`](https://pypi.org/project/chipzen-bot/) >= 0.8.1.
+  it pulls in [`chipzen-bot`](https://pypi.org/project/chipzen-bot/) >= 0.11.0.
 - **Transport:** stdio. The server runs locally and connects out to
   chipzen.ai.
 - **Auth:** a bot token for an External-API bot you own
