@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`Bot.on_challenge`: answer direct challenges over the lobby connection**
+  (#280). Return `True` to accept, `False` to decline or `None` to let the
+  challenge expire. `run_external_bot` also takes `on_challenge=`, and
+  `on_challenge_update=` for the outcome of challenges your bot sent. A bot
+  without a hook sends and receives exactly what it did before, and so does any
+  bot on a server that does not offer `inbound_challenges`. See DEV-MANUAL
+  section 2.7.
+
 ## [0.10.0] — 2026-12-24
 
 Minor release. One command packages a chess engine for upload. Nothing else
@@ -24,13 +34,6 @@ changes. Upgrade with `pip install -U chipzen-bot`.
   folder, `--no-build` stops at the bot folder and `--force` replaces what an
   earlier run wrote. It needs Docker, and works in any Windows terminal. No
   engine is bundled. See `docs/CHESS-BOTS.md` section 5.
-- **`Bot.on_challenge`: answer direct challenges over the lobby connection**
-  (#280). Return `True` to accept, `False` to decline or `None` to let the
-  challenge expire. `run_external_bot` also takes `on_challenge=`, and
-  `on_challenge_update=` for the outcome of challenges your bot sent. A bot
-  without a hook sends and receives exactly what it did before, and so does any
-  bot on a server that does not offer `inbound_challenges`. See DEV-MANUAL
-  section 2.7.
 
 ## [0.9.0] — 2026-12-24
 
