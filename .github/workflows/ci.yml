@@ -483,6 +483,13 @@ jobs:
             --entrypoint python chipzen-starter:ci /tmp/check.py
       - name: The image has no setuid or setgid files
         run: python3 "$GITHUB_WORKSPACE/scripts/check_image_setuid.py" chipzen-starter:ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the Python SDK (its package check plays the image)
+        run: pip install -e "$GITHUB_WORKSPACE/packages/python"
+      - name: The image starts, and the bot plays a recorded hand
+        run: python "$GITHUB_WORKSPACE/scripts/check_starter_image_plays.py" .
 
   chess-pack:
     # `chipzen-sdk chess-pack` for real: the unit tests use a stand-in for
@@ -574,7 +581,9 @@ jobs:
     # starters built by the jobs above run scripts/check_image_setuid.py right
     # after their build; this job builds the two that no other job builds
     # (the JavaScript poker starter and the Rust starter) and runs the same
-    # check.
+    # check. It also starts each image and plays it a hand: an image can build
+    # and still hold a bot that cannot start. The jobs above do the same for
+    # the Python and C++ poker starters and the JavaScript Big Bad Bots one.
     # (tests/test_starter_setuid_strip.py separately checks every starter
     # Dockerfile has the strip step, so a new starter cannot skip it.)
     name: Starter image has no setuid files (${{ matrix.starter }})
@@ -589,6 +598,13 @@ jobs:
         run: docker build -t starter:ci "packages/${{ matrix.starter }}"
       - name: The image has no setuid or setgid files
         run: python3 scripts/check_image_setuid.py starter:ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the Python SDK (its package check plays the image)
+        run: pip install -e packages/python
+      - name: The image starts, and the bot plays a recorded hand
+        run: python scripts/check_starter_image_plays.py "packages/${{ matrix.starter }}"
 
   reference-bot:
     name: Reference bot (lint)

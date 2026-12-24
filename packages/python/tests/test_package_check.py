@@ -218,6 +218,21 @@ def test_a_crash_that_an_older_sdk_logged_fails(docker):
     assert "decide() crashed: IndexError: list index out of range. It sent" in outcome.message
 
 
+@pytest.mark.parametrize(
+    "says",
+    [
+        "chipzen-sdk: bot decide() threw TypeError: x is not a function",
+        "thread 'main' panicked at src/main.rs:12:9:",
+        "thread 'tokio-runtime-worker' (7) panicked at src/main.rs:12:9:",
+    ],
+)
+def test_a_crash_that_an_older_sdk_of_another_language_logged_fails(docker, says):
+    docker.set(FAKE_SAYS=says)
+    outcome = _check(wanted=True)
+    assert outcome.status == "fail"
+    assert f"the SDK had to answer in place of your bot: {says}" in outcome.message
+
+
 def test_a_crash_only_with_three_players_fails(docker, tmp_path):
     body = "[opponent] = state.opponent_stacks"
     docker.set(FAKE_BOT=_bot_with(tmp_path, "python", "decide", body))

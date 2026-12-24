@@ -95,10 +95,11 @@ compressed, most of it the Bun runtime inside the binary.
 ## Build-time / runtime ABI compatibility
 
 Bun's `--compile --target=bun-linux-x64` output is glibc-linked. The
-builder and runtime stages must use compatible glibc versions. This
-Dockerfile pins both stages to Debian 12 (bookworm) so they line up. If
-you switch to alpine (musl), the binary will fail with `not found` on
-`ld-linux-x86-64.so.2` because Alpine doesn't ship a glibc loader.
+runtime stage's glibc must not be older than the one Bun was built for;
+Debian 12 (bookworm) is new enough. The builder's Debian release does not
+matter, because Bun links nothing from it. If you switch to alpine
+(musl), the binary will fail with `not found` on `ld-linux-x86-64.so.2`
+because Alpine doesn't ship a glibc loader.
 
 If you want to ship for a different architecture (e.g., arm64), pass
 `--target=bun-linux-arm64` to `bun build --compile` and switch the
