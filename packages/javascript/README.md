@@ -46,7 +46,9 @@ and reconnect. Subclass `Bot`, override `decide()`, return an
 class: extend `BigBadBotsBot` and implement `act(state)`, one fight tick;
 `chooseBody()`, `bid()` and `fit()` have legal defaults. `chipzen-sdk
 validate` runs the Big Bad Bots conformance checks on it. Big Bad Bots
-support ships in `@chipzen-ai/bot` 0.4.0 and later; see the
+support ships in `@chipzen-ai/bot` 0.4.0 and later. Start with
+`npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots`
+(releases after 0.8.1), or copy the starter folder. See the
 [JavaScript Big Bad Bots quickstart](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md)
 and the [Rusher starter](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/javascript/starters/bigbadbots/rusher).
 

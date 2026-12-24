@@ -33,11 +33,17 @@ kick range) and [Turtle](../packages/python/starters/bigbadbots/turtle/)
 (blocks and punishes). Each folder has its own Dockerfile and a README that
 covers the per-tick time budget and running against prod or staging.
 
+`chipzen-sdk init my-bot --template bigbadbots` writes Rusher into a new folder
+(`chipzen-bot` from the release after 0.10.0). Or copy a starter folder.
+
 ## Big Bad Bots (JavaScript)
 
 [Rusher](../packages/javascript/starters/bigbadbots/rusher/), ported from the
 Python starter to a `BigBadBotsBot` from `@chipzen-ai/bot`, with the same
 IP-protected `bun build --compile` packaging as the JavaScript poker starter.
+`npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots`
+writes it into a new folder (`@chipzen-ai/bot` from the release after 0.8.1). Or copy
+the starter folder.
 Walkthrough:
 [`../docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md`](../docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md).
 Coding agents:

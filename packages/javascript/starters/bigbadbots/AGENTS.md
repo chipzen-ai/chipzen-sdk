@@ -20,7 +20,7 @@ Links below are absolute so they still work after you copy the file.
 
 ## The task in one paragraph
 
-Copy the Rusher starter, change its strategy, make
+Create a project from the Rusher starter, change its strategy, make
 `npx chipzen-sdk validate .` pass, build the Docker image, and export it as
 `<name>.tar.gz`. The human uploads the tarball on chipzen.ai, then
 challenges the platform bots and reads the replays. **There is no local
@@ -31,10 +31,20 @@ strength is measured on the platform.
 
 ## Setup
 
-Needs Node.js 20+ and npm, Git and Docker.
+Needs Node.js 20+ and npm, Git and Docker. Already in a folder that `init`
+created? Run `npm install` and skip the rest.
 
 ```bash
-# A starter to build on. Its package.json depends on @chipzen-ai/bot ^0.8.0
+# The Rusher starter. In @chipzen-ai/bot from the release after 0.8.1.
+npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots
+cd my-bot
+npm install
+```
+
+If `init` stops with an error about `--template`, copy the folder instead:
+
+```bash
+# Its package.json depends on @chipzen-ai/bot ^0.8.0
 # (Big Bad Bots support is in 0.4.0 and later; the Dockerfile check in
 # `chipzen-sdk validate` needs 0.5.0).
 git clone https://github.com/chipzen-ai/chipzen-sdk.git
@@ -44,8 +54,8 @@ npm install
 ```
 
 The starter folder holds `bot.js`, `package.json`, `Dockerfile`,
-`.dockerignore`, `log_cap.py` and `README.md`. Keep that layout. There is
-only one JavaScript starter. The Python starters also include Zoner
+`.dockerignore`, `.gitignore`, `log_cap.py` and `README.md`. Keep that layout.
+There is only one JavaScript starter. The Python starters also include Zoner
 (spacing) and Turtle (blocking); their `bot.py` files port to JavaScript the
 same way.
 
