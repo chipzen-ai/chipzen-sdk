@@ -41,7 +41,7 @@
 
 use crate::bot::Bot;
 use crate::client::{
-    _run_session, default_user_agent, seat_replaced_log, MessageReader, MessageWriter,
+    default_user_agent, match_over_log, seat_replaced_log, MessageReader, MessageWriter, Player,
     SessionContext,
 };
 use crate::close_codes::protocol_close_log;
@@ -91,6 +91,14 @@ pub fn _set_lobby_recv_timeout_ms(ms: u64) {
 /// On teardown, how long to let still-in-flight matches finish before
 /// cancelling them, so nothing is left orphaned.
 const MATCH_DRAIN_GRACE: Duration = Duration::from_secs(5);
+
+/// A game with its own clock (Big Bad Bots): the longest wait between two
+/// reconnect attempts, because the clock runs meanwhile.
+const OWN_CLOCK_MAX_BACKOFF_MS: u64 = 4_000;
+
+/// The same: how many connections in a row may bring no new request before the
+/// SDK stops. The server gives a seat back 5 times in a match.
+const MAX_STALLED_CONNECTIONS: u32 = 5;
 
 const DEFAULT_CLIENT_NAME: &str = "chipzen-sdk-rust";
 
@@ -531,7 +539,9 @@ where
         user_agent,
         policy,
         max_matches: options.max_matches,
-        supported_games: options.supported_games,
+        supported_games: options
+            .supported_games
+            .or_else(|| B::_own_game().map(|game| vec![game.to_string()])),
         silence_timeout,
     });
 
@@ -965,10 +975,19 @@ fn record_match_outcome(
             stop.store(true, Ordering::SeqCst);
             return;
         }
-        // A terminal 4xxx close (already logged by play_one_match, with the
+        // Already logged by play_one_match, as is a terminal 4xxx close (with the
         // code and reason). The match is over for this bot, as it was when the
         // gateway masked the close as a match_end, so it counts toward
         // `max_matches`.
+        Err(Error::GameUnsupported { .. } | Error::ConnectionLost) => {
+            // Over for this bot, and the lobby may still offer it again.
+            replaced.lock().unwrap().insert(match_id.to_string());
+            completed.fetch_add(1, Ordering::SeqCst);
+            results.lock().unwrap().push(MatchResult {
+                match_id: Some(match_id.to_string()),
+                end: None,
+            });
+        }
         Err(Error::ProtocolClose { .. }) => {
             completed.fetch_add(1, Ordering::SeqCst);
             results.lock().unwrap().push(MatchResult {
@@ -1032,7 +1051,7 @@ async fn play_one_match<B, T>(
     transport: &T,
     gateway_url: &str,
     match_id: &str,
-    mut bot: B,
+    bot: B,
     session: &SessionParams,
 ) -> Result<Option<Value>, Error>
 where
@@ -1052,7 +1071,10 @@ where
         supported_games: session.supported_games.clone(),
     };
 
+    let mut player = Player::new(bot, session.safe_mode)?;
     let mut attempt: u32 = 0;
+    // Connections in a row that brought no new request.
+    let mut stalled: u32 = 0;
     loop {
         let connect = transport
             .connect_gateway(gateway_url, &session.token, &session.user_agent)
@@ -1060,7 +1082,14 @@ where
 
         match connect {
             Ok((mut reader, mut writer)) => {
-                match _run_session(&mut reader, &mut writer, &mut bot, &ctx).await {
+                let played = player.session(&mut reader, &mut writer, &ctx).await;
+                if player.progressed() {
+                    attempt = 0;
+                    stalled = 0;
+                } else {
+                    stalled += 1;
+                }
+                match played {
                     // Clean match_end — done.
                     Ok(Some(end)) => return Ok(Some(end)),
                     // Socket closed without a match_end (a drop). Try to resume.
@@ -1078,6 +1107,11 @@ where
                         eprintln!("{}", protocol_close_log(match_id, &e));
                         return Err(e);
                     }
+                    // The server would refuse the next connection too.
+                    Err(e @ (Error::GameUnsupported { .. } | Error::ConnectionLost)) => {
+                        eprintln!("{}", match_over_log(match_id, &e));
+                        return Err(e);
+                    }
                     // Transport/protocol error mid-session — try to resume.
                     Err(_) => {}
                 }
@@ -1088,10 +1122,15 @@ where
         }
 
         attempt += 1;
-        if attempt > session.policy.max_reconnect_attempts {
+        if attempt > session.policy.max_reconnect_attempts
+            || (player.has_own_clock() && stalled >= MAX_STALLED_CONNECTIONS)
+        {
             return Ok(None); // reconnect budget exhausted — abandon
         }
-        let delay = session.policy.backoff_ms(attempt);
+        let mut delay = session.policy.backoff_ms(attempt);
+        if player.has_own_clock() {
+            delay = delay.min(OWN_CLOCK_MAX_BACKOFF_MS);
+        }
         tokio::time::sleep(Duration::from_millis(delay)).await;
     }
 }

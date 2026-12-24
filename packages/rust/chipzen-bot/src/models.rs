@@ -4,6 +4,7 @@
 //! JSON the protocol uses is also snake_case; the parsers in this
 //! module bridge the two.
 
+use crate::bigbadbots::FightAction;
 use crate::error::Error;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -95,6 +96,14 @@ pub enum ActionKind {
     AllIn,
     Draw,
     Place,
+    /// Big Bad Bots body shop.
+    ChooseBody,
+    /// Big Bad Bots auction.
+    Bid,
+    /// Big Bad Bots fitting.
+    Fit,
+    /// Big Bad Bots fight: the action string is the fight action's.
+    Act(FightAction),
 }
 
 impl ActionKind {
@@ -107,6 +116,10 @@ impl ActionKind {
             ActionKind::AllIn => "all_in",
             ActionKind::Draw => "draw",
             ActionKind::Place => "place",
+            ActionKind::ChooseBody => "choose_body",
+            ActionKind::Bid => "bid",
+            ActionKind::Fit => "fit",
+            ActionKind::Act(action) => action.as_str(),
         }
     }
 
@@ -119,7 +132,10 @@ impl ActionKind {
             "all_in" => Some(ActionKind::AllIn),
             "draw" => Some(ActionKind::Draw),
             "place" => Some(ActionKind::Place),
-            _ => None,
+            "choose_body" => Some(ActionKind::ChooseBody),
+            "bid" => Some(ActionKind::Bid),
+            "fit" => Some(ActionKind::Fit),
+            _ => FightAction::parse(s).map(ActionKind::Act),
         }
     }
 }
@@ -253,6 +269,14 @@ pub enum Action {
         placements: Vec<Placement>,
         discard: Vec<String>,
     },
+    /// Big Bad Bots body shop: buy the body with this id.
+    ChooseBody(String),
+    /// Big Bad Bots auction: a sealed bid, in credits.
+    Bid(i64),
+    /// Big Bad Bots fitting: slot index to part id.
+    Fit(BTreeMap<usize, String>),
+    /// Big Bad Bots fight: this tick's action.
+    Act(FightAction),
 }
 
 impl Action {
@@ -265,6 +289,10 @@ impl Action {
             Action::AllIn => ActionKind::AllIn,
             Action::Draw(_) => ActionKind::Draw,
             Action::Place { .. } => ActionKind::Place,
+            Action::ChooseBody(_) => ActionKind::ChooseBody,
+            Action::Bid(_) => ActionKind::Bid,
+            Action::Fit(_) => ActionKind::Fit,
+            Action::Act(action) => ActionKind::Act(*action),
         }
     }
 
@@ -338,6 +366,47 @@ impl Action {
         }
     }
 
+    /// Big Bad Bots body shop: buy one body from `state.offer`, by id.
+    ///
+    /// Emits `{"action": "choose_body", "params": {"body": <id>}}`. A body
+    /// that is not on the offer is corrected to the cheapest one on it.
+    pub fn choose_body(body: impl Into<String>) -> Action {
+        Action::ChooseBody(body.into())
+    }
+
+    /// Big Bad Bots auction: a sealed bid on `state.lot`. `0` passes.
+    ///
+    /// Emits `{"action": "bid", "params": {"amount": <integer>}}`. The server
+    /// clamps it to `0..=state.me.credits`.
+    pub fn bid(amount: i64) -> Action {
+        Action::Bid(amount)
+    }
+
+    /// Big Bad Bots fitting: put owned parts into the body's slots, as (index
+    /// into `state.slots`, part id) pairs. At most one part per slot, of the
+    /// slot's type. No pairs fits nothing.
+    ///
+    /// ```
+    /// use chipzen_bot::Action;
+    /// let fitting = Action::fit([(0, "spring"), (2, "capacitor")]);
+    /// # let _ = fitting;
+    /// ```
+    ///
+    /// Emits `{"action": "fit", "params": {"fit": {"0": "spring", ...}}}`. The
+    /// server drops an entry that does not fit and applies the rest.
+    pub fn fit<P: Into<String>>(fitting: impl IntoIterator<Item = (usize, P)>) -> Action {
+        let entries = fitting.into_iter().map(|(slot, part)| (slot, part.into()));
+        Action::Fit(entries.collect())
+    }
+
+    /// Big Bad Bots fight: this tick's action.
+    ///
+    /// Emits `{"action": "move_in", "params": {}}`. One the fighter cannot
+    /// perform now plays as `idle`, or changes nothing while it is busy.
+    pub fn act(action: FightAction) -> Action {
+        Action::Act(action)
+    }
+
     /// Serialize to the two-layer `turn_action` payload shape the
     /// server expects. Returns `(action, params)` ready to drop into
     /// the outbound `turn_action` envelope.
@@ -355,6 +424,9 @@ impl Action {
                 "placements": placements.iter().map(Placement::to_value).collect::<Vec<_>>(),
                 "discard": discard,
             }),
+            Action::ChooseBody(body) => serde_json::json!({ "body": body }),
+            Action::Bid(amount) => serde_json::json!({ "amount": amount }),
+            Action::Fit(fitting) => serde_json::json!({ "fit": fitting }),
             _ => serde_json::json!({}),
         };
         (action, params)
