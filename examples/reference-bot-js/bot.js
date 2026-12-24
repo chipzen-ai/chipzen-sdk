@@ -32,6 +32,9 @@
  *                    forwarded so the image works in either flow.
  */
 
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
 import { Action, Bot, runBot } from "@chipzen-ai/bot";
 
 // ---------------------------------------------------------------------------
@@ -283,7 +286,16 @@ export async function main() {
   });
 }
 
-if (import.meta.main || import.meta.url === `file://${process.argv[1]}`) {
+// Run main() when this file is the program: `node bot.js`, or the binary that
+// `bun build --compile` makes. Importing it (a test, `chipzen-sdk validate`)
+// runs nothing. Bun and newer versions of Node say which it is in
+// import.meta.main. Node 20 does not have it: there, compare the file that
+// `node` was started with to this file.
+const thisFile = fileURLToPath(import.meta.url);
+const isProgram =
+  import.meta.main ??
+  createRequire(thisFile).resolve(process.argv[1] ?? process.execPath) === thisFile;
+if (import.meta.main || isProgram) {
   await main();
 }
 

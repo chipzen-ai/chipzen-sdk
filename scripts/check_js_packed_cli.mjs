@@ -10,6 +10,9 @@
  * the installed package: the tests inside the repo load one copy of the source for
  * both, so they did not see that the command and the library each had their own
  * `Bot` class (chipzen-ai/chipzen-sdk#380).
+ *
+ * It also checks what else a new builder meets in the installed package: a new
+ * project started with `node bot.js`.
  */
 
 import { execFileSync, spawn } from "node:child_process";
@@ -59,10 +62,12 @@ function install(name, tarball) {
 }
 
 /** Run the installed command, and return its exit code and output. */
-function command(dir, args, cwd) {
-  const bin = path.join(dir, "node_modules/.bin/chipzen-sdk");
+const command = (dir, args, cwd) => run(path.join(dir, "node_modules/.bin/chipzen-sdk"), args, cwd);
+
+/** Run a program, and return its exit code and output. */
+function run(program, args, cwd) {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { cwd, timeout: TIMEOUT_MS });
+    const child = spawn(program, args, { cwd, timeout: TIMEOUT_MS });
     let output = "";
     child.stdout.on("data", (data) => (output += data));
     child.stderr.on("data", (data) => (output += data));
@@ -173,7 +178,7 @@ try {
     const url = `ws://127.0.0.1:${server.address().port}/ws/external/bot/b1`;
     fs.writeFileSync(path.join(dir, "chipzen.toml"), `[external_api]\nurl = "${url}"\n`);
     const args = ["run-external", file, "--token", "cz_extbot_test", "--max-matches", "1"];
-    const run = await command(installed, args, dir);
+    const played = await command(installed, args, dir);
     server.close();
     for (const ws of server.clients) ws.terminate();
 
@@ -181,12 +186,12 @@ try {
     if (game === null) {
       const answer = received.find((f) => f.type === "turn_action");
       if (answer?.action !== "raise") problem = `the bot's raise did not arrive (${answer?.action})`;
-      else if (run.code !== 0) problem = `exit code ${run.code}`;
+      else if (played.code !== 0) problem = `exit code ${played.code}`;
     } else {
       const hello = received.find((f) => f.where === "match" && f.type === "hello");
       if (!hello?.supported_games?.includes(game)) problem = `it did not declare ${game}`;
     }
-    report(`run-external: ${name}`, problem, run.output);
+    report(`run-external: ${name}`, problem, played.output);
 
     fs.rmSync(path.join(dir, "chipzen.toml"));
     // `--check-connectivity` plays inside the command, so only a bot that shares its
@@ -203,6 +208,15 @@ try {
     const missing = passed.filter((line) => !line.test(validate.output));
     report(`validate: ${name}`, missing.length ? `no line like ${missing[0]}` : "", validate.output);
   }
+
+  const parent = path.join(project, "a folder with spaces");
+  const bot = path.join(parent, "starter");
+  fs.mkdirSync(parent);
+  await command(project, ["init", "starter"], parent);
+  // Without a server address, main() says so and stops.
+  const start = await run(process.execPath, ["bot.js"], bot);
+  const started = start.output.includes("CHIPZEN_WS_URL not set");
+  report("node bot.js in a folder with spaces", started ? "" : "main() did not run", start.output);
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

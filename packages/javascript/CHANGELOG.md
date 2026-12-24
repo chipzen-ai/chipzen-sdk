@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`npm start` and `node bot.js` start the bot in any folder.** On Node 20 a
+  starter did nothing, without an error, when its path had a space or a letter such
+  as `ü` in it. In a bot you already have, copy the lines above
+  `await main();` and the two `node:` imports from the new starter.
 - **The package check fails a bot whose `decide()` crashes** (#367). The SDK
   answers in place of such a bot, and `validate` called it "ready to upload". The
   check now fails and gives the reason. For an image with an older SDK, which does
