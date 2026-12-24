@@ -567,6 +567,54 @@ jobs:
       - name: The image has no setuid or setgid files
         run: python3 scripts/check_image_setuid.py bbb-js-rusher:ci
 
+  bigbadbots-rust-starter-image:
+    # The Rust Big Bad Bots starter (issue #155), checked as the JavaScript one
+    # above: a short match against the compiled bot, by the same script.
+    #
+    # Unlike the other starters' images it is built with the SDK of the commit
+    # under test, not the published one: crates.io has no chipzen-bot with Big
+    # Bad Bots until the release after 0.7.0. The packaged crate goes under
+    # src/, which the Dockerfile copies, and the manifest is pointed at it. Once
+    # that release is out, drop that step to check what a user gets.
+    name: Big Bad Bots Rust starter image (rusher)
+    runs-on: ubuntu-latest
+    env:
+      STARTER_DIR: /tmp/rust-rusher
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+          cache-dependency-path: packages/javascript/pnpm-lock.yaml
+      - name: Build the JavaScript SDK (the check uses its ws and its checker)
+        working-directory: packages/javascript
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Copy the starter, with this commit's SDK
+        run: |
+          cp -r packages/rust/starters/bigbadbots/rusher "$STARTER_DIR"
+          cargo package --manifest-path packages/rust/Cargo.toml -p chipzen-bot --no-verify --allow-dirty --quiet
+          mkdir "$STARTER_DIR/src/chipzen-bot"
+          tar -xzf packages/rust/target/package/chipzen-bot-*.crate \
+            --strip-components=1 -C "$STARTER_DIR/src/chipzen-bot"
+          printf '\n[patch.crates-io]\nchipzen-bot = { path = "src/chipzen-bot" }\n' \
+            >> "$STARTER_DIR/Cargo.toml"
+      - name: Build the starter image
+        run: docker build -t bbb-rust-rusher:ci "$STARTER_DIR"
+      - name: The compiled bot plays the published requests
+        run: node scripts/check_bigbadbots_js_starter_image.mjs bbb-rust-rusher:ci docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md
+      - name: The image starts through the log-cap wrapper, and a capped run is capped
+        run: bash scripts/check_log_cap_image.sh bbb-rust-rusher:ci python3
+      - name: The image has no setuid or setgid files
+        run: python3 scripts/check_image_setuid.py bbb-rust-rusher:ci
+
   starter-images-setuid:
     # A setuid or setgid file in a bot image is a way back to uid 0 from the
     # non-root USER (chipzen-ai/Chipzen#7830). Debian and python:*-slim bases
