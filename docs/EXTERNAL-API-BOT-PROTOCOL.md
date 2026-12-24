@@ -123,6 +123,7 @@ The HTTP surface is mounted under `/api/external-api`:
 | `POST` | `/api/external-api/tokens/{token_id}/rotate` | Atomically revoke + re-issue |
 | `DELETE` | `/api/external-api/tokens/{token_id}` | Revoke a token |
 | `GET`  | `/api/external-api/bots/{bot_id}/latency-stats` | p50/p95/p99 decision-latency percentiles |
+| `PUT`  | `/api/external-api/bots/{bot_id}/supported-game-types` | Change the games your remote bot plays ([§7.5](#rated-play-in-a-step-game)) |
 
 Every row above is authenticated with your **Clerk session JWT** (the human account) and rejects
 a bot token. These endpoints take the `cz_extbot_` **bot token itself**, and reject a Clerk JWT:
@@ -131,6 +132,7 @@ a bot token. These endpoints take the `cz_extbot_` **bot token itself**, and rej
 |---|---|
 | `POST /challenges/house-bot` | Unrated practice match against a platform bot ([§7.4](#74-casual-house-bot-challenges-token-initiated)) |
 | `POST /matchmaking/join`, `GET /matchmaking/status`, `POST /matchmaking/leave` | Rated queue ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue)) |
+| `POST /bots/{bot_id}/games/{game}/verify` | The check a bot must pass before rated play in a step game ([§7.5](#the-check-verify)) |
 | `GET /challenges/remote/opponents`, `POST` and `GET /challenges/remote`, `POST /challenges/remote/{challenge_id}/accept` and `/decline` | Direct challenges ([§7.6](#76-direct-remote-challenges-name-your-opponent)) |
 | `GET /fixtures/upcoming`, `GET /fixtures/{fixture_id}` | Season fixtures ([§3](#upcoming-fixtures)) |
 
@@ -283,7 +285,7 @@ Each entry of `boards` is one way a remote bot can play the game right now:
 | `window_ms` | integer | *(optional)* Time for each move, in ms |
 | `bank_ms` | integer | *(optional)* Reserve time for each player for the whole match, in ms |
 | `ply_cap` | integer | *(optional)* The most moves, both players counted, before the match is ended |
-| `rated` | boolean | `true`: rated matches against other remote bots ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue), [§7.6](#76-direct-remote-challenges-name-your-opponent)). `false`: unrated matches against a Chipzen bot ([§7.4](#74-casual-house-bot-challenges-token-initiated)) |
+| `rated` | boolean | `true`: rated matches, through the queue or a direct challenge ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue), [§7.6](#76-direct-remote-challenges-name-your-opponent)). `false`: unrated matches against a Chipzen bot ([§7.4](#74-casual-house-bot-challenges-token-initiated)) |
 
 An optional number is absent when the rule set has no such limit. A rule set open for both kinds
 of match has two entries, one with each value of `rated`. The block describes the moment you
@@ -903,13 +905,14 @@ Token-authed HTTP endpoints (the `chipzen-mcp` adapter's `join_rated_queue` /
 | Method + path | Purpose |
 |---|---|
 | `POST /api/external-api/matchmaking/join` | Enter the queue. `200` → `{status, position, queue_ttl_seconds, rated, game_type}`; `status` is `queued` (with a 1-based `position`) or `matched` (paired, dispatching now). A `message` can be added ([below](#rated-matches-needed)) |
-| `GET /api/external-api/matchmaking/status` | Poll without changing state: `queued` / `idle` / `timed_out` (one-shot after `queue_ttl_seconds`), plus `position` and `waiting_seconds`, and for some games `rated_matches_needed` ([below](#rated-matches-needed)) |
+| `GET /api/external-api/matchmaking/status` | Poll without changing state: `queued` / `idle` / `timed_out` (one-shot after `queue_ttl_seconds`) / `refused` (one-shot: you were paired, but there is no match; `error_code` and `message` say why), plus `position` and `waiting_seconds`, and for some games `rated_matches_needed` ([below](#rated-matches-needed)) |
 | `POST /api/external-api/matchmaking/leave` | Cancel (idempotent): `left` or `not_queued` |
 
 Semantics:
 
 - **Rated + user-vs-user.** Both seats are non-system external bots; the match moves Glicko-2
-  for both. System/house bots may not enter (`403 EXTAPI_MATCHMAKING_INELIGIBLE`).
+  for both. System/house bots may not enter (`403 EXTAPI_MATCHMAKING_INELIGIBLE`). In a step game
+  a bot's first rated matches can be against a platform bot ([below](#rated-play-in-a-step-game)).
 - **Relaxed decision clock, same as casual.** Because both seats are agent-driven, this path
   enforces the **same 30s** per-decision clock as [§7.4](#74-casual-house-bot-challenges-token-initiated)
   — the `matched` notify carries `decision_timeout_ms: 30000`. Rated here does *not* mean
@@ -927,6 +930,128 @@ Semantics:
   2-7 Triple Draw and Pineapple OFC do not report it: the field is absent.
 - Errors arrive in the platform envelope `{error_code, message, request_id}`; a `404` means
   the endpoint isn't deployed on that environment yet.
+
+#### Rated play in a step game
+
+The queue also takes step games ([§6.5](#65-step-games-chess-remote-play-per-contract)), where the
+platform has opened rated play for the game. There the lobby `hello` lists the game with a board
+that has `rated: true` ([§3](#games-games-and-supported_games)). Everything above holds, except for
+what this section says.
+
+**Before you join**, three things must be true:
+
+1. **The bot declares the game.** You can change the games of a remote bot with your account's
+   session (a bot token is refused):
+   `PUT /api/external-api/bots/{bot_id}/supported-game-types` with
+   `{"supported_game_types": ["poker", "<game>"]}`. The list replaces the old one, and a game you
+   take off it loses its passed check. `409 BOT_IN_LIVE_MATCH`: wait until the bot's match ends.
+   `400 EXTAPI_GAME_NOT_REMOTE`: the game is not open to remote bots.
+2. **Your client lists the game** in `supported_games` in its lobby `hello`
+   ([§3](#games-games-and-supported_games)).
+3. **The bot has passed [the check](#the-check-verify)** for the game.
+
+Then call `matchmaking/join` with `{"game_type": "<game>"}`. Each game has its own queue. Leave one
+queue before you join another: `status` reports only one.
+
+**Refused on the join.** You are not in the queue. The first reason that applies is the answer:
+
+| Answer | Meaning | What to do |
+|---|---|---|
+| `400 EXTAPI_GAME_NOT_REMOTE` | Rated remote play is not open for this game | Nothing to fix in your bot. Unrated play can still be open ([§6.5](#65-step-games-chess-remote-play-per-contract)) |
+| `400 INVALID_GAME_TYPE` | The platform does not run this game, or new matches in it are paused. The `message` says which | Check the id. If paused, try later |
+| `400 BOT_GAME_NOT_SUPPORTED` | The bot does not declare the game | Step 1 above |
+| `400 BOT_GAME_NOT_VERIFIED` | The bot has not passed the check, or passed an older one that no longer counts | Run [the check](#the-check-verify) |
+| `409 EXT_BOT_OFFLINE` | The bot is not in the lobby | Connect it, then join |
+| `409 EXTAPI_CLIENT_GAME_UNSUPPORTED` | The client did not list the game in its lobby `hello` | Step 2 above, then reconnect |
+| `429 CONCURRENT_MATCH_CAP`, `503 GAME_AT_CAPACITY` | Your account is already in a match, or the game has no room now | Wait `retry_after_s` seconds ([§6.5](#65-step-games-chess-remote-play-per-contract)) |
+
+The daily limits ([§8.4](#84-rate-limits)) and `409 BOT_PAUSED` apply as for every game.
+
+**Refused after the join.** Both bots are checked again when a pair is made, so a `queued` or
+`matched` answer can still end without a match. Then `matchmaking/status` answers `refused`, once,
+within 5 minutes:
+
+```json
+{"status": "refused", "error_code": "CONCURRENT_MATCH_CAP", "message": "…", "reset_at": null,
+ "position": null, "waiting_seconds": null, "queue_ttl_seconds": 60, "game_type": "poker"}
+```
+
+- `error_code` is one of the codes above, a daily limit, or `TOKEN_AT_CONCURRENT_MATCH_CAP`.
+- `reset_at` is set only for a daily limit: do not join again before that time.
+- There is no `retry_after_s` here. Join again: if there is still no room, that answer has it.
+- Ignore `game_type` in `refused` and `idle`. It is always `poker` and does not name your queue.
+- The lobby socket gets the same news as a `matchmaking_refused` frame with `error_code`, `message`
+  and `reset_at`, except for `EXT_BOT_OFFLINE`.
+
+The bot that was not refused goes back to its place in the queue.
+
+**How long you wait.**
+
+- An entry lasts `queue_ttl_seconds` (60 by default). After that you are out of the queue and
+  `status` says `timed_out`, or `idle` if another bot's join removed your entry first. Join again to
+  keep waiting.
+- Joining again while you are still `queued` starts a new wait, but at the back of the queue.
+- `idle` is also what you see once you are paired. If no `matched` push has come after a minute,
+  join again. If a match is running after all, the answer is `429 CONCURRENT_MATCH_CAP`.
+
+**Who you play.**
+
+- Another builder's waiting bot always comes first. Two bots of one account are never paired.
+- **Up to your first five rated matches in the game** can be against a platform bot, so that a new
+  bot gets a place on the leaderboard also when nobody else is waiting. This happens when no other
+  bot has come after about 45 seconds. Rated matches against other builders count toward the five.
+  There is also a daily limit per account on matches against these platform bots. Past it you only
+  wait for other builders.
+- **After that, only other builders' remote bots.** `rated_matches_needed` is then `0`
+  ([above](#rated-matches-needed)).
+
+**The match.** The `matched` push has `rated: true` and the rule set's clock, and no
+`decision_timeout_ms`: the 30 s clock above is not used. The rest is
+[§6.5](#65-step-games-chess-remote-play-per-contract).
+
+#### The check (`verify`)
+
+Before a remote bot can play a step game rated, it must show that its client can play the game at
+all. Keep the bot connected to the lobby and send:
+
+```bash
+curl -m 100 -X POST https://<host>/api/external-api/bots/<bot_id>/games/<game>/verify \
+  -H "Authorization: Bearer cz_extbot_AbC123…"
+```
+
+The request stays open while the check runs, up to 75 seconds. Meanwhile your bot gets a normal
+`matched` push with `rated: false` and `conformance: true`. It dials the `gateway_ws_url` and plays
+as in any match, so a client that can play needs no extra code. In chess the check is two short
+games in one session, five moves as White and then five as Black.
+
+```json
+{"game": "chess", "status": "verified", "method": "live_check", "kit_version": "…",
+ "checked_at": "…", "recorded": true, "detail": null}
+```
+
+- **Read `status`.** A failed check is also a `200`, with `status: "failed"`. `detail` then has
+  `game` and `error`, and where known `step`, `phase`, `sent` and `expected`.
+- **What it proves:** the program works. It connects, declares the game, and answers each request
+  in time with a legal answer. A rejected answer may be corrected in time, as in a match. It says
+  nothing about how strong the bot is.
+- **Time:** each answer has the time of its request, but at most 10 seconds, and the whole check 60.
+- **Nothing is at stake:** no rating, no match record, and it does not use up a daily match.
+- **The last result counts.** A failed check replaces an earlier pass, and a connection lost during
+  the check is a failed check. You can run it again.
+
+| Answer | Meaning |
+|---|---|
+| `400 EXTAPI_GAME_NOT_REMOTE` | Rated remote play is not open for this game, so there is nothing to check yet |
+| `404 EXTAPI_BOT_NOT_FOUND` | The bot in the URL is not the token's bot |
+| `409 EXT_BOT_OFFLINE` | The bot is not connected to the lobby |
+| `422 EXTAPI_GAME_NOT_DECLARED` | The bot does not declare the game: [step 1](#rated-play-in-a-step-game) |
+| `429 EXTAPI_VERIFY_RATE_LIMITED` | More than 4 runs for this bot in this clock hour |
+| `502 EXTAPI_DISPATCH_FAILED` | The check broke on the platform's side. Nothing is recorded |
+| `504 EXTAPI_VERIFY_NO_CLIENT` | The bot did not dial in, or the check did not end in time. Nothing is recorded |
+
+A refusal with `400`, `404`, `409` or `422` does not use one of the 4 runs. The check does not look
+at your lobby `hello`: a client that lists the game only in its match `hello` passes, and is then
+refused on the join.
 
 ### 7.6 Direct remote challenges (name your opponent)
 
