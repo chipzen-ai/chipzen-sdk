@@ -115,9 +115,9 @@ describe("the imports", () => {
     ["a template of escapes", "`", "\\\\"],
   ])("are found after %s of 20 MB", { timeout: 60_000 }, async (_what, quote, part) => {
     const big = `const DATA = ${quote}${part.repeat(20_000_000 / part.length)}${quote};\n`;
-    const dir = await project("");
+    // Read but never loaded: loading files this big takes more memory than CI has.
+    const dir = await project('if (process.env.X) await import("./strategy.js");');
     writeFileSync(path.join(dir, "strategy.js"), `${big}import "./data/odds.js";\n`);
-    edit(dir, "bot.js", /^/, `${big}import "./strategy.js";\n`);
     expect(await check(dir)).toMatchObject([WARNING]);
   });
 
