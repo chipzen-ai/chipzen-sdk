@@ -12,35 +12,32 @@ compare the two, for every game:
   Dockerfile installs.
 * ``image_data``: each data file the bot opened while the checks ran is copied.
 
-Nothing is built: the Dockerfile is read as text. Where it does something this
-module cannot follow (a base image that is not ``python``, conda, a URL
-requirement, a RUN that may make files), a finding is a warning, not a failure.
+Nothing is built: the Dockerfile is read as text. Missing files are a failure
+only if every step is a plain one that this module understands. After any other
+step (a RUN that may make files, an unknown base image) they are a warning.
 """
 
 from __future__ import annotations
 
 import ast
 import contextlib
+import copy
 import importlib.metadata
 import importlib.util
+import json
 import os
 import posixpath
 import re
 import shlex
 import sys
-from collections.abc import Iterator
+import textwrap
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
-from chipzen.dockerfile import (
-    Result,
-    _started_module,
-    copy_operands,
-    dockerfile_instructions,
-    start_command,
-)
+from chipzen.dockerfile import Result, copy_operands, dockerfile_instructions, start_command
 
 # ---------------------------------------------------------------------------
 # The bot's imports
@@ -51,9 +48,15 @@ from chipzen.dockerfile import (
 class _Import:
     module: str
     names: tuple[str, ...]
-    #: Inside a ``try`` that catches the ImportError: the bot runs without it.
+    #: It may never run, or the bot catches the ImportError: the bot may do without it.
     optional: bool
 
+
+#: What is inside may never run. A ``with`` can be ``contextlib.suppress(ImportError)``.
+_MAY_NOT_RUN = (
+    *(ast.If, ast.For, ast.While, ast.With, ast.ExceptHandler, ast.Match, ast.Lambda),
+    *(ast.FunctionDef, ast.AsyncFunctionDef),
+)
 
 _IMPORT_ERRORS = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
 
@@ -92,7 +95,7 @@ def _imports(node: ast.AST, package: str, optional: bool = False) -> Iterator[_I
             yield _Import(module, tuple(alias.name for alias in node.names), optional)
     elif isinstance(node, ast.If) and _never_runs_in_the_image(node):
         for statement in node.orelse:
-            yield from _imports(statement, package, optional)
+            yield from _imports(statement, package, True)
     elif isinstance(node, ast.Try) and _catches_import_error(node):
         for statement in node.body:
             yield from _imports(statement, package, True)
@@ -100,7 +103,7 @@ def _imports(node: ast.AST, package: str, optional: bool = False) -> Iterator[_I
             yield from _imports(other, package, optional)
     else:
         for child in ast.iter_child_nodes(node):
-            yield from _imports(child, package, optional)
+            yield from _imports(child, package, optional or isinstance(node, _MAY_NOT_RUN))
 
 
 def _local_files(bot_dir: Path, found: _Import) -> list[Path]:
@@ -116,7 +119,10 @@ def _local_files(bot_dir: Path, found: _Import) -> list[Path]:
         elif not (folder / part).is_dir():
             return files
         folder = folder / part
+    init = files[-1].read_text("utf-8", "replace") if files else ""
     for name in found.names:
+        if re.search(rf"\b(def |class |as )?{re.escape(name)}(?(1)\b|\s*=)", init):
+            continue  # the package's own name, not a file
         for candidate in (folder / f"{name}.py", folder / name / "__init__.py"):
             if candidate.is_file():
                 files.append(candidate)
@@ -196,25 +202,6 @@ def _stages(bot_dir: Path) -> list[_Stage]:
     return stages
 
 
-def _final_chain(stages: list[_Stage]) -> list[_Stage]:
-    """The final stage, and the earlier stages it is built FROM."""
-    chain = [stages[-1]]
-    earlier = stages[:-1]
-    while True:
-        index = next(
-            (
-                i
-                for i in range(len(earlier) - 1, -1, -1)
-                if earlier[i].name and earlier[i].name == chain[-1].base.lower()
-            ),
-            None,
-        )
-        if index is None:
-            return chain
-        chain.append(earlier[index])
-        earlier = earlier[:index]
-
-
 def _commands(stage: _Stage) -> Iterator[list[str]]:
     """Each shell command of the stage's RUN steps, as words."""
     for keyword, arguments in stage.steps:
@@ -224,323 +211,318 @@ def _commands(stage: _Stage) -> Iterator[list[str]]:
                 yield [w for w in words if w]
 
 
-def _rest_of_path(source: str, rel: str) -> str | None:
-    """What a COPY source (a file, a folder or a pattern) leaves of ``rel``.
-
-    Its path in the folder that is copied, "" for the file itself, None if the
-    source does not take it in.
-    """
-    source = posixpath.normpath(source.strip("/") or ".")
-    if source == ".":
-        return rel
-    patterns, parts = source.split("/"), rel.split("/")
-    if len(patterns) > len(parts) or not all(
-        fnmatchcase(part, pattern) for part, pattern in zip(parts, patterns)
-    ):
-        return None
-    return "/".join(parts[len(patterns) :])
+# ---------------------------------------------------------------------------
+# What each stage holds
+# ---------------------------------------------------------------------------
 
 
-def _places(chain: list[_Stage], rel: str) -> list[str | None]:
-    """Where the stages of ``chain`` copy ``rel`` from the bot folder, [] if nowhere.
+@dataclass
+class _Image:
+    """The bot folder's files in one build stage."""
 
-    None is a place that cannot be told. A path that starts with "?" is in the
-    base image's own folder: the Dockerfile sets no WORKDIR before it.
-    """
-    places: list[str | None] = []
-    for keyword, arguments, workdir in _steps(chain):
-        if keyword == "RUN" and re.search(r"--mount=\S*type=bind", arguments):
-            places.append(None)
-        if keyword not in ("COPY", "ADD"):
-            continue
-        flags, operands = copy_operands(arguments)
-        if not operands or any(flag.startswith("--from") for flag in flags):
-            continue
-        *sources, target = operands
-        to = _in_folder(workdir, target)
-        parents = any(flag.startswith("--parents") for flag in flags)
-        for source in sources:
-            rest = "" if "$" in source else _rest_of_path(source, rel)
-            if rest is None:
-                continue
-            if "$" in source or (parents and "/./" in source):
-                places.append(None)
-                continue
-            if parents:
-                rest = rel
-            places.append(_clean(posixpath.join(to, rest or posixpath.basename(rel))))
-            # `COPY bot.py /app` makes the file /app, unless that is a folder by then.
-            if not rest and len(sources) == 1 and not target.endswith(("/", ".")):
-                places.append(_clean(to))
-    return places
+    #: Path in the image -> the file of the bot folder it comes from.
+    files: dict[str, str] = field(default_factory=dict)
+    #: "" as long as the Dockerfile sets none.
+    workdir: str = ""
+    variables: dict[str, str] = field(default_factory=dict)
+    #: The stage's name.
+    name: str = ""
+    #: Why the image may hold more than ``files``, "" if every step is understood.
+    doubt: str = ""
+    #: The image the first stage starts from, and the stages whose packages are here.
+    base: str = ""
+    stages: list[_Stage] = field(default_factory=list)
+
+    def modules(self) -> set[str]:
+        """The path of each Python module, without the ``.py`` or ``.cpython-*.so``."""
+        found = (p.rpartition("/") for p in self.files if p.endswith((".py", ".so")))
+        return {folder + slash + name.split(".")[0] for folder, slash, name in found}
+
+    def other_code(self, sources: Iterable[str]) -> str:
+        """Why the image's code may differ from the bot folder's ``sources``, or ""."""
+        names = {posixpath.basename(path) for path in self.files} - {"__init__.py"}
+        for rel in sorted(sources):
+            if posixpath.basename(rel) in names and rel not in self.files.values():
+                return f"the image has another {rel}, which may not need it"
+        return ""
 
 
-def _steps(chain: list[_Stage]) -> Iterator[tuple[str, str, str]]:
-    """Each step of the final image's stages, in order, with the WORKDIR it runs in."""
-    workdir = "?"
-    for stage in reversed(chain):
-        for keyword, arguments in stage.steps:
-            if keyword == "WORKDIR":
-                workdir = _in_folder(workdir, re.sub("[\"']", "", arguments))
-            yield keyword, arguments, workdir
+@dataclass
+class _Build:
+    #: The stages so far.
+    images: list[_Image]
+    #: Every file in the bot folder, and those the .dockerignore leaves out.
+    local: set[str]
+    ignored: set[str]
 
 
-def _in_folder(workdir: str, path: str) -> str:
-    # `$APP_HOME/x` is nearly always a full path.
-    return path if path.startswith("$") else posixpath.join(workdir, path)
+def _glob(pattern: list[str], parts: list[str]) -> set[int]:
+    """How many leading ``parts`` of a path the pattern can take up. Empty: no match."""
+    reach = {0}
+    for piece in pattern:
+        if piece == "**":
+            reach = set(range(min(reach, default=len(parts) + 1), len(parts) + 1))
+        else:
+            piece = piece.replace("[^", "[!")
+            reach = {i + 1 for i in reach if i < len(parts) and fnmatchcase(parts[i], piece)}
+    return reach
 
 
 def _clean(path: str) -> str:
     return posixpath.normpath(re.sub("/+", "/", path))
 
 
-def _beside_entry(chain: list[_Stage], rel: str, entry: str) -> bool | None:
-    """Whether ``chain`` copies ``rel`` to where the bot looks for it. None: cannot be told."""
-    places, entries = _places(chain, rel), _places(chain, entry)
-    seen = posixpath.relpath(rel, posixpath.dirname(entry) or ".")
-    wanted = [_clean(posixpath.join(posixpath.dirname(e), seen)) for e in entries if e]
-    if not entries:  # a build stage hands it over: to the folder of that COPY
-        for keyword, arguments, workdir in _steps(chain):
-            flags, operands = copy_operands(arguments) if keyword == "COPY" else ([], [])
-            if operands and any(flag.startswith("--from") for flag in flags):
-                to = _in_folder(workdir, operands[-1])
-                wanted += [_clean(posixpath.join(d, seen)) for d in (to, posixpath.dirname(to))]
-    # Python finds modules in its own folders too.
-    installed = re.compile(r".*/lib/python[\d.]+/(?:(?:site|dist)-packages/)?" + re.escape(seen))
-    if any(p in wanted or installed.fullmatch(p) for p in places if p):
-        return True
-    known = [p for p in (*places, *wanted) if p and "$" not in p and "/lib/python" not in p]
-    if not entries or len(known) < len(places) + len(wanted) or len({p[0] for p in known}) > 1:
-        return None
-    return False
+def _pieces(path: str) -> list[str]:
+    return [piece for piece in _clean(path).split("/") if piece not in ("", ".")]
 
 
-#: Commands that make no file a bot could import or read.
-_HARMLESS = frozenset(
-    "apt apt-get apk mkdir chmod chown chgrp useradd adduser usermod groupadd addgroup rm rmdir "
-    "echo printf true false test [ exit set cd export ls cythonize nuitka nuitka3 venv".split()
-)
+def _local_tree(bot_dir: Path) -> set[str]:
+    found = set()
+    for folder, folders, names in os.walk(bot_dir):
+        if "pyvenv.cfg" in names or Path(folder).name in (".git", "__pycache__"):
+            folders.clear()
+        else:
+            found |= {Path(folder, name).relative_to(bot_dir).as_posix() for name in names}
+    return found
 
 
-def _is_harmless(bot_dir: Path, words: list[str]) -> bool:
-    """Whether one shell command surely makes none of the bot's files."""
-    while words and (words[0] in ("{", "}", "!") or re.match(r"\w+=", words[0])):
-        words = words[1:]
-    if len(words) > 2 and re.fullmatch(r"(?:.*/)?python[\d.]*", words[0]) and words[1] == "-m":
-        words = words[2:]
-    elif words[:2] == ["uv", "pip"]:
-        words = words[1:]
-    if not words:
-        return True
-    name = posixpath.basename(words[0])
-    if re.fullmatch(r"pip[\d.]*", name):
-        # Installing a folder can install the bot's own modules.
-        installs = _Installs()
-        if "install" in words:
-            _read_pip_install(bot_dir, words[words.index("install") + 1 :], installs, set())
-        return not installs.opaque
-    if name == "find":
-        runs = [words[i + 1 : i + 2] for i, w in enumerate(words) if re.match("-(exec|ok)", w)]
-        return all(run and run[0] in _HARMLESS for run in runs) and "-fprint" not in " ".join(words)
-    return name in _HARMLESS
-
-
-def _run_is_harmless(bot_dir: Path, arguments: str) -> bool:
-    """Whether every command of a RUN surely makes none of the bot's files."""
-    while arguments.startswith("--"):
-        arguments = arguments.partition(" ")[2].lstrip()
-    if "`" in arguments:
-        return False
-    for line in arguments.splitlines():
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        words: list[str] = []
-        try:
-            for token in lexer:
-                if not token or token.strip("();<>|&"):
-                    words.append(token)
-                elif ">" in token:
-                    # `pip install a>=1` without quotes writes a file named "=1".
-                    if not re.match(r"/dev/|/etc/|=|\d$", next(lexer, "")):
-                        return False
-                elif "<" in token:
-                    next(lexer, None)
-                elif _is_harmless(bot_dir, words):
-                    words = []
-                else:
-                    return False
-        except ValueError:  # a quote that does not end on this line
-            return False
-        if not _is_harmless(bot_dir, words):
-            return False
-    return True
-
-
-def _may_make(bot_dir: Path, stages: list[_Stage], stage: _Stage, rel: str) -> str | None:
-    """The step that may put ``rel`` in the stage in another way than from the bot folder."""
-    name = posixpath.basename(rel)
-    for keyword, arguments in stage.steps:
-        step = " ".join(f"{keyword} {arguments}".split())
-        step = f"`{step[:57]}...`" if len(step) > 60 else f"`{step}`"
-        if keyword == "RUN" and not _run_is_harmless(bot_dir, arguments):
-            return step
-        if keyword not in ("COPY", "ADD"):
-            continue
-        flags, operands = copy_operands(arguments)
-        heredocs = [s.lstrip("<-") for s in operands[:-1] if s.startswith("<<")]
-        if heredocs and name in (*heredocs, posixpath.basename(operands[-1])):
-            return step
-        # ADD downloads, and unpacks archives.
-        if keyword == "ADD" and re.search(r"://|\bgit@|\.(?:tar|tgz|tbz2?|txz)\b", arguments):
-            return step
-        # Another image, whose files are not known here.
-        origin = next((f.partition("=")[2].lower() for f in flags if f.startswith("--from")), "")
-        if (
-            origin
-            and not origin.isdigit()
-            and origin not in [s.name for s in stages]
-            and not re.match(r"/(?:usr|s?bin|lib|etc)\b", operands[-1])
-            and any(
-                _is_folder(s) or fnmatchcase(name, posixpath.basename(s)) for s in operands[:-1]
-            )
-        ):
-            return step
-    return None
-
-
-def _taken_from_builders(chain: list[_Stage]) -> tuple[list[str], bool]:
-    """What the final image takes from other stages with ``COPY --from``.
-
-    ``(sources, packages)``: the sources that can hold the bot's own files, and
-    whether some other source is a folder of installed packages.
-    """
-    sources: list[str] = []
-    packages = False
-    for stage in chain:
-        for keyword, arguments in stage.steps:
-            flags, operands = copy_operands(arguments) if keyword == "COPY" else ([], [])
-            if any(flag.startswith("--from") for flag in flags):
-                for source in operands[:-1]:
-                    if source.startswith("/usr/") or "site-packages" in source or "venv" in source:
-                        packages = True
-                    else:
-                        sources.append(source)
-    return sources, packages
-
-
-def _is_folder(source: str) -> bool:
-    last = source.rstrip("/").rsplit("/", 1)[-1]
-    return "$" in source or ("*" not in last and "." not in last.lstrip("."))
-
-
-def _cython_patterns(stage: _Stage) -> list[str]:
-    """The files the stage hands to ``cythonize``, [] if it does not run it."""
-    patterns: list[str] = []
-    for words in _commands(stage):
-        for i, word in enumerate(words):
-            if word.rsplit("/", 1)[-1] == "cythonize":
-                patterns += [w.removeprefix("./") for w in words[i + 1 :] if w[0] != "-"]
-    return patterns
-
-
-def _dockerignored(bot_dir: Path, rel: str) -> bool:
-    path = bot_dir / ".dockerignore"
-    if not path.is_file():
-        return False
-    ignored = False
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+def _dockerignored(bot_dir: Path, local: set[str]) -> set[str]:
+    # Docker prefers the ignore file named after the Dockerfile.
+    paths = [bot_dir / "Dockerfile.dockerignore", bot_dir / ".dockerignore"]
+    path = next((p for p in paths if p.is_file()), None)
+    ignored: set[str] = set()
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines() if path else ():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        keep = line.startswith("!")
-        pattern = line.lstrip("!").strip().removeprefix("./").strip("/")
-        regex = ""
-        for token in re.findall(r"\*\*/|\*\*|\*|\?|[^*?]+", pattern):
-            wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
-            regex += wild.get(token) or re.escape(token)
-        if pattern and re.fullmatch(regex + r"(?:/.*)?", rel):
-            ignored = not keep
+        # `**.json` is `**/*.json`, and `data**` is `data*` with all that is in it.
+        pattern = re.sub(r"\*\*(?=[^/])", "**/*", line.lstrip("!").strip())
+        pieces = _pieces(re.sub(r"(?<=[^/])\*\*", "*", pattern))
+        matching = {rel for rel in local if pieces and _glob(pieces, rel.split("/"))}
+        ignored = ignored - matching if line.startswith("!") else ignored | matching
     return ignored
 
 
-def _missing_from_image(
-    bot_dir: Path, stages: list[_Stage], rel: str, entry: str = "", other_folders: bool = False
-) -> tuple[str, str] | None:
-    """Why ``rel`` will not be in the final image, or None if it will be.
-
-    ``(reason, doubt)``: ``doubt`` is why it may be there all the same, "" if it
-    surely is not. With ``entry``, ``rel`` must also land at its place beside that
-    file, unless the bot may import from ``other_folders``.
-    """
-    chain = _final_chain(stages)
-    taken, packages = _taken_from_builders(chain)
-    doubt = ""
-    if not re.fullmatch(r"(?:docker\.io/)?(?:library/)?[a-z][^/]*", chain[-1].base):
-        doubt = f"the base image {chain[-1].base} may bring it"
-    for stage in stages if taken or packages else chain:
-        step = _may_make(bot_dir, stages, stage, rel)
-        doubt = f"{step} may put it there" if step else doubt
-    if _dockerignored(bot_dir, rel):
-        return "the .dockerignore leaves it out", doubt
-    misplaced = (
-        f"the Dockerfile copies it, but not to {rel} beside {entry} "
-        "(COPY of a folder copies what is in it, not the folder)"
-    )
-    reason = "the Dockerfile does not copy it"
-
-    def wrong_place(found: bool | None) -> tuple[str, str]:
-        if found is None:
-            unclear = f"its text does not tell whether that is {rel} beside {entry}"
-            return "the Dockerfile copies it", doubt or unclear
-        other = "the bot may import from other folders too" if other_folders else ""
-        return misplaced, doubt or other
-
-    if _places(chain, rel):
-        beside = _beside_entry(chain, rel, entry) if entry else True
-        if beside:
-            return None
-        reason, doubt = wrong_place(beside)
-    name = rel.rsplit("/", 1)[-1]
-    for i, stage in enumerate(stages):
-        own_chain = _final_chain(stages[: i + 1])
-        if stage in chain or not _places(own_chain, rel):
-            continue
-        # One folder, or its *.so files, taken over: the files keep their places in it.
-        one = len(taken) == 1 and (_is_folder(taken[0]) or taken[0].endswith((".so", ".py")))
-        if entry and one and not _places(chain, entry) and _places(own_chain, entry):
-            beside = _beside_entry(own_chain, rel, entry)
-            if not beside:
-                reason, doubt = wrong_place(beside)
-                continue
-        if any(_is_folder(s) or fnmatchcase(name, s.rsplit("/", 1)[-1]) for s in taken):
-            return None
-        if not rel.endswith(".py") or not taken:
-            reason = "the Dockerfile copies it into a build stage, not into the final image"
-            continue
-        patterns = _cython_patterns(stage)
-        if not patterns or any("$" in p or fnmatchcase(rel, p) for p in patterns):
-            return None
-        reason = "the Dockerfile copies it but does not compile it (cythonize names other files)"
-    return reason, doubt
+def _build(bot_dir: Path, stages: list[_Stage]) -> _Build:
+    """Follow the Dockerfile's steps, stage by stage."""
+    local = _local_tree(bot_dir)
+    build = _Build([], local, _dockerignored(bot_dir, local))
+    for stage in stages:
+        parent = _stage(build, stage.base)
+        image = _Image(base=stage.base.removeprefix("docker.io/").removeprefix("library/"))
+        if parent is not None:
+            image = copy.deepcopy(parent)
+        elif not re.match("python([:@]|$)", image.base):
+            image.doubt = f"the base image {stage.base} may bring it"
+        image.name = stage.name
+        image.stages.append(stage)
+        for keyword, arguments in stage.steps:
+            if not _follow(bot_dir, build, image, keyword, arguments):
+                step = textwrap.shorten(f"{keyword} {arguments}", 60, placeholder="...")
+                image.doubt = f"validate cannot tell what `{step}` puts there"
+        build.images.append(image)
+    return build
 
 
-def _imports_from_other_folders(bot_dir: Path, stages: list[_Stage], usage: _Usage) -> bool:
-    """Whether the Dockerfile or the bot's code may change where Python looks for modules."""
-    command = start_command(bot_dir)
-    if command is None or _started_module(command) is None:
-        return True  # a script of the bot's own, which can set PYTHONPATH
-    if any("PYTHONPATH" in a or "sys.path" in a for s in stages for _, a in s.steps):
+def _stage(build: _Build, name: str) -> _Image | None:
+    if name.isdigit():
+        return dict(enumerate(build.images)).get(int(name))
+    return next((i for i in reversed(build.images) if i.name == name.lower() != ""), None)
+
+
+def _follow(bot_dir: Path, build: _Build, image: _Image, keyword: str, arguments: str) -> bool:
+    """Apply one step to ``image``. False if it may do more than what was applied."""
+    if keyword == "RUN":
+        return _follow_run(bot_dir, image, arguments)
+    known = image.variables
+    arguments = re.sub(r"\$(?:(\w+)|\{(\w+)\})", lambda m: known.get(m[1] or m[2], m[0]), arguments)
+    if keyword in ("COPY", "ADD"):
+        return _follow_copy(build, image, keyword, arguments)
+    if keyword == "WORKDIR":
+        path = re.sub("[\"']", "", arguments)
+        plain = "$" not in path and bool(image.workdir or path.startswith("/"))
+        image.workdir = posixpath.join(image.workdir, path)
+        return plain
+    if keyword in ("ENV", "ARG"):
+        if keyword == "ENV" and re.match(r"\w+\s", arguments):  # ENV name value
+            arguments = "=".join(arguments.split(None, 1))
+        for name, value in re.findall(r"(\w+)=(\"[^\"]*\"|'[^']*'|\S*)", arguments):
+            if keyword == "ENV" or name not in known:
+                known[name] = value.strip("\"'")
         return True
-    changes = re.compile(r"\bsys\.path\b|\bpath\.(?:insert|append|extend)\(|addsitedir|__path__")
-    return any(changes.search(ast.unparse(tree)) for tree in usage.trees.values())
+    return keyword != "SHELL"
 
 
-def _doubtful(what: str, rel: str, reason: str, doubt: str) -> str:
-    return (
-        f"{what}, and validate could not follow whether {rel} will be in the image where the bot "
-        f"looks for it: {reason}, but {doubt}. Check that the built image has it."
+def _follow_copy(build: _Build, image: _Image, keyword: str, arguments: str) -> bool:
+    flags, operands = copy_operands(arguments)
+    if len(operands) < 2:
+        return False
+    *sources, target = operands
+    origin = next((f.partition("=")[2] for f in flags if f.startswith("--from")), None)
+    parents = any(flag.startswith("--parents") for flag in flags)
+    plain = (
+        "$" not in "".join(operands)
+        and bool(image.workdir or target.startswith("/"))
+        and all(re.match("--(from|chown|chmod|link)", flag) for flag in flags)
+        # ADD unpacks archives.
+        and not (keyword == "ADD" and re.search(r"\.(tar|t[bgx]z|[gx]z|bz2)", arguments))
     )
+    present = {rel: rel for rel in build.local}
+    if origin is not None:
+        stage = _stage(build, origin)
+        if stage is None:
+            return False
+        image.doubt = image.doubt or stage.doubt
+        present = {path.strip("/"): rel for path, rel in stage.files.items()}
+        # A builder's packages (Cython, a compiler) stay behind unless a folder is copied over.
+        if any(re.search(r"^/usr/|venv|(^|/)\.*[^./*]*/?$", source) for source in sources):
+            image.stages += stage.stages
+    to = posixpath.join(image.workdir, target)
+    for source in sources:
+        pieces = _pieces(source)
+        if not parents:  # only there `**` is more than `*`
+            pieces = [piece.replace("**", "*") for piece in pieces]
+        taken = {path: _glob(pieces, path.split("/")) for path in present}
+        # Not in the folder: a heredoc, a URL, another build context, a file a step makes.
+        if not any(taken.values()) and not (origin and re.match("/(usr|opt|root|etc)/", source)):
+            plain = False
+        for path, reach in taken.items():
+            if not reach or (origin is None and path in build.ignored):
+                continue
+            rest = path if parents else "/".join(path.split("/")[max(reach) :])
+            places = [_clean(posixpath.join(to, rest or Path(path).name))]
+            # `COPY bot.py /app` makes the file /app, unless that is a folder by then.
+            if not rest and len(sources) == 1 and not target.endswith(("/", ".")):
+                places.append(_clean(to))
+            image.files |= dict.fromkeys(places, present[path])
+            # Python finds modules in its own folders too, and a .pth file there adds folders.
+            plain = plain and not re.search(r"/lib\d*/python|-packages/", places[0])
+    return plain
+
+
+#: Commands that make no file a bot could import or read.
+_HARMLESS = re.compile(
+    r"(/\S*bin/)?(apt|apt-get|apk|mkdir|chmod|chown|chgrp|useradd|adduser|usermod|groupadd|addgroup"
+    r"|rm|rmdir|echo|printf|true|false|test|\[|exit|set|cd|export|ls"
+    r"|find(?!.* (-fprint|-(exec|ok)\w* (?!rm |chmod |chown )))"
+    r"|python[\d.]* (--version$|-V$|-m (venv|compileall|py_compile)\b"
+    r"|-c (\s*((import|from)\s[\w.,* ]+|print\([^()]*\)\s*)(;|$))+$))( |$)",
+)
+_PIP = re.compile(r"(uv |(/\S*bin/)?python[\d.]* -m )?(/\S*bin/)?pip[\d.]*( |$)")
+
+
+def _shell_commands(arguments: str) -> list[list[str]] | None:
+    """The commands of a RUN, as words. None if they cannot be read, or write to a file."""
+    while arguments.startswith("--"):
+        arguments = arguments.partition(" ")[2].lstrip()
+    if arguments.startswith("["):
+        with contextlib.suppress(json.JSONDecodeError):
+            return [[str(word) for word in json.loads(arguments)]]
+    if "`" in arguments or "$(" in arguments:
+        return None
+    commands: list[list[str]] = []
+    for line in arguments.splitlines():
+        commands.append([])
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        for token in lexer:
+            if not token or token.strip("();<>|&"):
+                commands[-1].append(token)
+            elif ">" in token:
+                # `pip install a>=1` without quotes writes a file named "=1".
+                if not re.match(r"/dev/|/etc/|=|\d$", next(lexer, "")):
+                    return None
+            elif "<" in token:
+                next(lexer, None)
+            else:
+                commands.append([])
+    return commands
+
+
+def _follow_run(bot_dir: Path, image: _Image, arguments: str) -> bool:
+    try:
+        commands = _shell_commands(arguments)
+    except ValueError:  # a quote that does not end on its line
+        return False
+    for words in commands or ():
+        while words and (words[0] in ("{", "}", "!") or re.match(r"\w+=", words[0])):
+            words = words[1:]
+        command = " ".join(words)
+        if _PIP.match(command):
+            # Installing a folder can install the bot's own modules.
+            installs = _Installs()
+            if "install" in words:
+                _read_pip_install(bot_dir, words[words.index("install") + 1 :], installs, set())
+            plain = not installs.opaque
+        elif re.match(r"(/\S*bin/)?cythonize ", command):
+            plain = "cd" not in arguments.split() and _cythonize(image, words[1:])
+        else:
+            plain = not words or _HARMLESS.match(command) is not None
+        if not plain:
+            return False
+    return commands is not None
+
+
+def _cythonize(image: _Image, words: list[str]) -> bool:
+    """Put the compiled modules beside their source. False if the command is not a plain one."""
+    if not {"-i", "--inplace"} & set(words):
+        return False
+    for word in words:
+        if word in ("-i", "--inplace", "-3", "-f", "-q", "-k"):
+            continue
+        pattern = _clean(posixpath.join(image.workdir, word)).split("/")
+        same_depth = [p for p in image.files if p.count("/") == len(pattern) - 1]
+        found = [p for p in same_depth if p.endswith(".py") and _glob(pattern, p.split("/"))]
+        if not found or not re.fullmatch(r"(?!-)([^$*?{[]|\*(?!\*))+\.py", word):
+            return False
+        for path in found:
+            image.files[path[:-3] + ".cpython-3-linux-gnu.so"] = image.files[path]
+    return True
+
+
+_PLAIN_START = re.compile(
+    r"(python -I -S -u /opt/chipzen/log_cap\.py -- )?(/\S*bin/)?python[\d.]* (-[uBOsq]+ )*"
+    r"(-c [\"']?(from (\w+) import main; *|import (\w+); *\6\.)main\(\)[\"']?"
+    r"|-m \w+|[\w./-]+\.py)( [^;&|]*)?"
+)
+_OTHER_FOLDERS = re.compile(
+    r"\bsys\.(path|meta_path|modules)|from sys import|\bpath\.(insert|append|extend)\("
+    r"|addsitedir|__path__|chdir"
+)
+
+
+def _start_doubt(bot_dir: Path) -> str:
+    """What may happen before the bot starts, "" if the Dockerfile plainly starts Python."""
+    if _PLAIN_START.fullmatch(start_command(bot_dir) or ""):
+        return ""
+    return "validate cannot tell what the start command does before the bot starts"
+
+
+def _reason(build: _Build, rel: str, place: str) -> str:
+    """Why the final image does not have ``rel`` at its ``place``."""
+    if rel in build.ignored:
+        return "the .dockerignore leaves it out"
+    if rel in build.images[-1].files.values():
+        return f"the Dockerfile copies it to another place, not to {place}"
+    for image in build.images:
+        if rel in image.files.values():
+            compiled = {o for p, o in image.files.items() if p.endswith(".so")}
+            if rel.endswith(".py") and compiled and rel not in compiled:
+                return "the Dockerfile copies it and does not compile it (cythonize names others)"
+            return "the Dockerfile copies it into a build stage, not into the final image"
+    return "the Dockerfile does not copy it"
+
+
+def _result(name: str, what: str, rel: str, reason: str, stops: str, doubt: str) -> Result:
+    if doubt:
+        message = (
+            f"{what}, and validate could not follow whether {rel} will be in the image where the "
+            f"bot looks for it: {reason}. This is not certain: {doubt}. Check that the built image "
+            "has it."
+        )
+        return "warn", name, message
+    return "fail", name, f"{what}, but {rel} will not be in the image: {reason}. {stops}"
 
 
 # ---------------------------------------------------------------------------
@@ -554,10 +536,13 @@ _SDK_BRINGS = {_SDK_PACKAGE, "websockets"}
 
 #: pip options that take a value as the next word.
 _PIP_VALUE_OPTIONS = frozenset(
-    "-c --constraint -i --index-url --extra-index-url -f --find-links -t --target --prefix "
-    "--root --platform --python-version --implementation --abi --only-binary --no-binary "
+    "-c --constraint -i --index-url --extra-index-url "
+    "--platform --python-version --implementation --abi --only-binary --no-binary "
     "--timeout --retries --progress-bar --trusted-host --cache-dir --upgrade-strategy".split()
 )
+
+#: pip options that install from, or to, a folder.
+_PIP_FOLDER_OPTIONS = frozenset("-e --editable -f --find-links -t --target --prefix --root".split())
 
 _OPAQUE_INSTALLERS = frozenset({"conda", "mamba", "micromamba", "poetry", "pipenv", "pdm", "pixi"})
 
@@ -578,14 +563,10 @@ class _Installs:
     def add(self, requirement: str) -> None:
         requirement = requirement.split(";")[0].strip()
         match = re.match(r"([A-Za-z0-9][\w.-]*)\s*(\[)?", requirement)
-        path_like = (
-            "/" in requirement
-            or requirement.startswith(".")
-            or requirement.endswith((".whl", ".gz", ".zip"))
-        )
-        if match is None or (path_like and "@" not in requirement):
-            self.opaque = True
-        else:
+        # A folder, an archive or `name @ url` can bring modules with any name.
+        path_like = "/" in requirement or requirement.endswith((".", ".whl", ".gz", ".zip"))
+        self.opaque = self.opaque or path_like or match is None
+        if match and (not path_like or "@" in requirement):
             name = _normal(match.group(1))
             self.packages[name] = self.packages.get(name, False) or bool(match.group(2))
 
@@ -605,19 +586,10 @@ def _read_requirements(path: Path, installs: _Installs, seen: set[Path]) -> None
             installs.add(re.split(r"\s--hash", line)[0].rstrip("\\"))
 
 
-def _installs(bot_dir: Path, stages: list[_Stage]) -> _Installs:
-    installs = _Installs()
+def _installs(bot_dir: Path, image: _Image) -> _Installs:
+    installs = _Installs(opaque=not image.base.startswith("python:"))
     seen: set[Path] = set()
-    chain = _final_chain(stages)
-    base = chain[-1].base.removeprefix("docker.io/").removeprefix("library/")
-    if not base.startswith("python:"):
-        installs.opaque = True
-    # A builder's packages (Cython, a compiler) stay behind unless a folder of
-    # them is copied over.
-    taken, packages = _taken_from_builders(chain)
-    if packages or any(_is_folder(source) for source in taken):
-        chain = stages
-    for stage in chain:
+    for stage in image.stages:
         for words in _commands(stage):
             names = {w.rsplit("/", 1)[-1] for w in words}
             if names & _OPAQUE_INSTALLERS or any(w.startswith(("python3-", "py3-")) for w in words):
@@ -641,7 +613,7 @@ def _read_pip_install(
         elif word.startswith(("--requirement=", "-r")):
             name = word.removeprefix("--requirement=").removeprefix("-r")
             _add_requirements_file(bot_dir, name, installs, seen)
-        elif word in ("-e", "--editable"):
+        elif word.split("=")[0] in _PIP_FOLDER_OPTIONS:
             installs.opaque = True
         elif word in _PIP_VALUE_OPTIONS:
             next(arguments, None)
@@ -728,17 +700,6 @@ def _package_results(usage: _Usage, installs: _Installs) -> list[Result]:
                 )
             continue
         named = " or ".join(packages)
-        if optional:
-            problems.append(
-                (
-                    "warn",
-                    "image_packages",
-                    f"{importer} imports {module} if it can. This computer has it ({named}), the "
-                    f"image will not: the Dockerfile does not install it. Add it to {where} if "
-                    "the bot should have it.",
-                )
-            )
-            continue
         message = (
             f"{importer} imports {module}. This computer has it ({named}), but the Dockerfile "
             f"does not install it, so the bot would stop with ModuleNotFoundError: No module "
@@ -748,9 +709,10 @@ def _package_results(usage: _Usage, installs: _Installs) -> list[Result]:
         if installs.opaque or unknown:
             sure = f" ({', '.join(unknown)} may bring it)" if unknown else ""
             message += f" Ignore this if your image gets it another way{sure}."
-        problems.append(
-            ("warn" if installs.opaque or unknown else "fail", "image_packages", message)
-        )
+        elif optional:
+            message += " Ignore this if the bot runs without it."
+        doubtful = installs.opaque or unknown or optional
+        problems.append(("warn" if doubtful else "fail", "image_packages", message))
     return problems or [
         ("pass", "image_packages", "The Dockerfile installs every package the bot imports")
     ]
@@ -768,48 +730,83 @@ def check_image_contents(bot_dir: Path, entry_point: Path, tree: ast.Module) -> 
         return []
     usage = _usage(bot_dir, entry_point, tree)
     entry = entry_point.relative_to(bot_dir).as_posix()
+    build = _build(bot_dir, stages)
+    image = build.images[-1]
+    modules = image.modules()
+    doubt = image.doubt or _start_doubt(bot_dir) or image.other_code(usage.trees)
+    if any("PYTHONPATH" in a for stage in stages for _, a in stage.steps) or any(
+        _OTHER_FOLDERS.search(ast.unparse(module)) for module in usage.trees.values()
+    ):
+        doubt = doubt or "the bot may import from other folders too"
     results: list[Result] = []
 
-    missing = _missing_from_image(bot_dir, stages, entry)
-    if missing:
-        reason, doubt = missing
-        message = f"{entry} will not be in the image: {reason}. Fix its COPY."
-        if doubt:
-            message = _doubtful(f"The bot starts from {entry}", entry, reason, doubt)
-        results.append(("warn" if doubt else "fail", "image_files", message))
-    other_folders = _imports_from_other_folders(bot_dir, stages, usage)
-    lost = {
-        rel: missing
-        for rel in sorted(usage.files)
-        if (missing := _missing_from_image(bot_dir, stages, rel, entry, other_folders))
-    }
-    for rel, (reason, doubt) in lost.items():
+    folders = {posixpath.dirname(m) for m in modules if posixpath.basename(m) == entry_point.stem}
+    folders |= {posixpath.dirname(p) for p, o in image.files.items() if o == entry}
+    if not folders:
+        reason = _reason(build, entry, entry)
+        stops = "Fix the .dockerignore." if entry in build.ignored else "Fix its COPY."
+        what = f"The bot starts from {entry}"
+        results.append(_result("image_files", what, entry, reason, stops, doubt))
+
+    def arrives(rel: str) -> bool:
+        seen = posixpath.relpath(rel, posixpath.dirname(entry) or ".").removesuffix(".py")
+        installed = re.compile(r".*/lib/python[\d.]+/(site|dist)-packages/" + re.escape(seen))
+        beside = {_clean(posixpath.join(folder, seen)) for folder in folders}
+        return bool(beside & modules) or any(map(installed.fullmatch, modules))
+
+    lost = [rel for rel in sorted(usage.files) if not arrives(rel)]
+    installs = _installs(bot_dir, image)
+    for rel in lost:
         importer, optional = usage.files[rel]
         module = rel.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
         folder = rel.removesuffix("__init__.py")
-        if folder != rel and any(f.startswith(folder) and f not in lost for f in usage.files):
-            # Python imports the folder's other files without it.
-            if rel in usage.trees and not usage.trees[rel].body:
-                continue
-            doubt = doubt or f"the other files in {folder} work without it if none of them needs it"
-        message = (
-            f"{importer} imports {module}, but {rel} will not be in the image: {reason}. "
-            f"The bot would stop with ModuleNotFoundError: No module named '{module}'. "
-            "Copy the file next to where the Dockerfile copies "
-            f"{entry}, and compile it there too if the Dockerfile runs cythonize."
+        siblings = folder != rel and any(
+            f.startswith(folder) and f not in lost for f in usage.files
         )
-        if doubt:
-            message = _doubtful(f"{importer} imports {module}", rel, reason, doubt)
-        results.append(("warn" if optional or doubt else "fail", "image_files", message))
+        if siblings and rel in usage.trees and not usage.trees[rel].body:
+            continue  # Python imports the folder's other files without it
+        why = doubt or _package_named(rel, installs)
+        if siblings or optional or (importer.endswith("__init__.py") and importer in lost):
+            why = why or "the bot may run without it"
+        elif rel not in build.local:
+            why = why or "it is behind a link"
+        reason = _reason(build, rel, f"{rel} beside {entry}")
+        if rel in build.ignored:
+            fix = "Take it out of the .dockerignore."
+        elif "/" in rel:
+            top = rel.split("/")[0]
+            fix = f"Copy the folder as a folder, beside {entry}: COPY {top} ./{top}"
+        else:
+            fix = f"Copy the file next to where the Dockerfile copies {entry}"
+            fix += ", and compile it there too if the Dockerfile runs cythonize."
+        stops = f"The bot would stop with ModuleNotFoundError: No module named '{module}'. {fix}"
+        what = f"{importer} imports {module}"
+        results.append(_result("image_files", what, rel, reason, stops, why))
     if not results:
         results.append(
             ("pass", "image_files", "Every local file the bot imports is copied into the image")
         )
-    return results + _package_results(usage, _installs(bot_dir, stages))
+    return results + _package_results(usage, installs)
+
+
+def _package_named(rel: str, installs: _Installs) -> str:
+    """Why the import of the bot folder's ``rel`` may find something else in the image, or ""."""
+    top = rel.split("/")[0].removesuffix(".py")
+    have, unknown = _with_dependencies(installs)
+    names = {_normal(name) for name in (top, *_packages_with_module(top))}
+    if top in sys.stdlib_module_names or names & have or unknown:
+        return f"Python or an installed package may have a module named {top}"
+    return ""
 
 
 #: Files ``validate`` reads itself, or that belong on the builder's computer only.
 _NOT_DATA = ("Dockerfile", ".dockerignore", "chipzen.toml", ".env", ".env.*", "requirements*.txt")
+
+#: The bot looks whether the file is there, or goes on without it.
+_CAN_DO_WITHOUT = re.compile(
+    r"exists\(|is_?file\(|is_?dir\(|access\(|glob|listdir|scandir|iterdir|suppress|chdir"
+    r"|\bexcept\b(?! (KeyboardInterrupt|ImportError|ModuleNotFoundError)\b)"
+)
 
 
 def check_image_data(bot_dir: Path, opened: set[str]) -> list[Result]:
@@ -818,33 +815,35 @@ def check_image_data(bot_dir: Path, opened: set[str]) -> list[Result]:
     Only problems are reported: a bot that opens nothing gets no line.
     """
     stages = _stages(bot_dir) if (bot_dir / "Dockerfile").is_file() else []
-    if not stages:
-        return []
-    known = set(_installs(bot_dir, stages).files)
     root = bot_dir.resolve()
+    paths = {Path(name).resolve() for name in opened}
+    rels = {
+        path.relative_to(root).as_posix()
+        for path in paths
+        if path.is_relative_to(root)
+        and path.is_file()
+        and path.suffix not in (".py", ".pyc", ".so", ".pyd")
+        and not any(fnmatchcase(path.name, pattern) for pattern in _NOT_DATA)
+    }
+    if not stages or not rels:
+        return []
+    build = _build(root, stages)
+    image = build.images[-1]
+    rels -= set(_installs(root, image).files)
+    code = [rel for rel in build.local if rel.endswith(".py") and Path(rel).name != "log_cap.py"]
+    doubt = image.doubt or _start_doubt(bot_dir) or image.other_code(code)
+    if any(_CAN_DO_WITHOUT.search((root / rel).read_text("utf-8", "replace")) for rel in code):
+        doubt = doubt or "the bot may run without it"
     results: list[Result] = []
-    for name in sorted(opened):
-        path = Path(name).resolve()
-        if not path.is_relative_to(root) or not path.is_file():
+    for rel in sorted(rels):
+        if any(o == rel or f"/{p}".endswith(f"/{rel}") for p, o in image.files.items()):
             continue
-        rel = path.relative_to(root).as_posix()
-        if (
-            path.suffix in (".py", ".pyc", ".so", ".pyd")
-            or rel in known
-            or any(fnmatchcase(path.name, pattern) for pattern in _NOT_DATA)
-        ):
-            continue
-        missing = _missing_from_image(bot_dir, stages, rel)
-        if missing:
-            reason, doubt = missing
-            message = (
-                f"The bot opens {rel}, but it will not be in the image: {reason}. The bot "
-                f"would get FileNotFoundError. Add a line to the Dockerfile's last stage: "
-                f"COPY {rel} /bot/{rel}"
-            )
-            if doubt:
-                message = _doubtful(f"The bot opens {rel}", rel, reason, doubt)
-            results.append(("warn" if doubt else "fail", "image_data", message))
+        fix = f"Add a line to the Dockerfile's last stage: COPY {rel} /bot/{rel}"
+        fix = "Take it out of the .dockerignore." if rel in build.ignored else fix
+        stops = f"The bot would get FileNotFoundError. {fix}"
+        why = doubt or ("" if rel in build.local else "it is behind a link or in a .venv")
+        reason = _reason(build, rel, rel)
+        results.append(_result("image_data", f"The bot opens {rel}", rel, reason, stops, why))
     return results
 
 

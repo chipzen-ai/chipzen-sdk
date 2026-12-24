@@ -9,6 +9,7 @@ themselves must pass.
 
 from __future__ import annotations
 
+import ast
 import re
 import shutil
 import sys
@@ -16,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from chipzen.image_contents import check_image_contents, check_image_data
 from chipzen.validate import validate_bot
 
 REPO = Path(__file__).parents[3]
@@ -445,8 +447,8 @@ def test_modules_that_arrive_beside_the_bot_pass(tmp_path, dockerfile):
         ("COPY bot.py ./\nADD https://example.com/helper.py ./\n", "ADD https"),
         ("COPY bot.py ./\nCOPY --from=example/tools /lib/helper.py ./\n", "--from=example/tools"),
         ("ENV PYTHONPATH=/lib\nCOPY bot.py ./\nCOPY helper.py /lib/\n", "from other folders"),
-        ("ARG TO=/bot\nCOPY bot.py ./\nCOPY helper.py $TO/\n", "does not tell whether"),
-        ("ARG FILE=helper.py\nCOPY bot.py ./\nCOPY $FILE ./\n", "does not tell whether"),
+        ("ARG TO\nCOPY bot.py ./\nCOPY helper.py $TO/\n", "COPY helper.py $TO/"),
+        ("ARG FILE\nCOPY bot.py ./\nCOPY $FILE ./\n", "COPY $FILE ./"),
     ],
 )
 def test_a_module_that_may_arrive_another_way_only_warns(tmp_path, steps, why):
@@ -501,6 +503,265 @@ def test_a_data_file_the_build_makes_only_warns(bot):
     assert _fails(bot) == []
     [(severity, message)] = _found(bot, "image_data")
     assert severity == "warn" and "The bot opens ranges.json" in message
+
+
+# ---------------------------------------------------------------------------
+# Small bots, one per way to get a file into the image (or not)
+# ---------------------------------------------------------------------------
+
+_BOT = "import helper\n\ndef main():\n    pass\n"
+_PLAIN = "FROM python:3.12\nWORKDIR /bot\nRUN pip install chipzen-bot\n"
+_B = "FROM python:3.12 AS b\nWORKDIR /build\nCOPY . .\n"
+_CYTHON = _B + "RUN pip install cython && cythonize -i {} \n" + _PLAIN
+_SO = "COPY --from=b /build/*.so ./\n"
+_ALONE = _PLAIN + "COPY bot.py ./\n"
+_PACK_BOT = "from pack.odds import X\n\ndef main():\n    pass\n"
+_CMD = 'CMD ["python", "-c", "from bot import main; main()"]\n'
+
+#: (Dockerfile, bot code, other files, expected ``image_files`` result)
+SMALL_BOTS = {
+    # Surely broken.
+    "not copied": (_ALONE, _BOT, {}, "fail"),
+    "elsewhere": (_ALONE + "COPY helper.py /elsewhere/\n", _BOT, {}, "fail"),
+    "flattened": (_PLAIN + "COPY bot.py pack ./\n", _PACK_BOT, {}, "fail"),
+    "ignored": (_PLAIN + "COPY . .\n", _BOT, {".dockerignore": "helper.py\n"}, "fail"),
+    "left in the builder": (_B + _PLAIN + "COPY --from=b /build/bot.py ./\n", _BOT, {}, "fail"),
+    "not compiled": (_CYTHON.format("bot.py") + _SO, _BOT, {}, "fail"),
+    "flattened by a variable": (_PLAIN + "ARG D=pack\nCOPY bot.py $D ./\n", _PACK_BOT, {}, "fail"),
+    **{
+        f"harmless: {command}": (_ALONE + f"RUN {command}\n", _BOT, {}, "fail")
+        for command in (
+            'python -c "import chipzen"',
+            'python -c "import chipzen; print(chipzen.__version__)"',
+            "python --version",
+            "python -m compileall .",
+            "python -m py_compile bot.py",
+            '["python", "--version"]',
+        )
+    },
+    # The start command may do more.
+    "entry script": (_ALONE + 'ENTRYPOINT ["/bot/entry.sh"]\n' + _CMD, _BOT, {}, "warn"),
+    "sourced file": (
+        _ALONE + 'CMD . ./env.sh && python -c "from bot import main; main()"\n',
+        _BOT,
+        {},
+        "warn",
+    ),
+    "shell form": (_ALONE + "CMD python -u bot.py\n", _BOT, {}, "fail"),
+    # A RUN that may make the file.
+    "cp in JSON": (_ALONE + 'RUN [ "cp", "/x/helper.py", "/bot/" ]\n', _BOT, {}, "warn"),
+    "substitution": (_ALONE + 'RUN echo "$(cp /x/helper.py /bot/)"\n', _BOT, {}, "warn"),
+    "nuitka folder": (
+        _B
+        + "RUN python -m nuitka --module bot.py --output-dir=/out\n"
+        + _PLAIN
+        + "COPY --from=b /out/*.so ./\n",
+        _BOT,
+        {},
+        "warn",
+    ),
+    "cythonize folder": (
+        _B + "RUN cythonize -b bot.py helper.py\n" + _PLAIN + "COPY --from=b /build/build/ ./\n",
+        _BOT,
+        {},
+        "warn",
+    ),
+    "cythonize full paths": (
+        _CYTHON.format("/build/bot.py /build/helper.py") + _SO,
+        _BOT,
+        {},
+        "pass",
+    ),
+    "cythonize a folder's files": (
+        _CYTHON.format("src/*.py") + "COPY --from=b /build/src/*.so ./\n",
+        _BOT,
+        {"src/bot.py": _BOT, "src/helper.py": ""},
+        "pass",
+    ),
+    "cythonize **": (_CYTHON.format("'**/*.py'") + _SO, _BOT, {}, "warn"),
+    "cythonize braces": (_CYTHON.format("'{bot,helper}.py'") + _SO, _BOT, {}, "warn"),
+    # Build stages.
+    "three stages": (
+        _B
+        + "FROM python:3.12 AS c\nCOPY --from=b /build/bot.py /build/helper.py /out/\n"
+        + _PLAIN
+        + "COPY --from=c /out/ ./\n",
+        _BOT,
+        {},
+        "pass",
+    ),
+    "three stages, moved by a RUN": (
+        _B + "FROM b AS c\nRUN mkdir /out && mv *.py /out\n" + _PLAIN + "COPY --from=c /out/ ./\n",
+        _BOT,
+        {},
+        "warn",
+    ),
+    "a pattern for folders": (
+        _B + _PLAIN + "COPY --from=b /build/*/*.py ./\n",
+        _BOT,
+        {"x/bot.py": _BOT, "y/helper.py": ""},
+        "pass",
+    ),
+    "copy from without paths": (_ALONE + "COPY --from=b\n", _BOT, {}, "warn"),
+    # Renames and overlays.
+    "renamed": (_ALONE + "COPY helper_prod.py helper.py\n", _BOT, {"helper_prod.py": ""}, "pass"),
+    "overlay": (_ALONE + "COPY docker/ ./\n", _BOT, {"docker/helper.py": ""}, "pass"),
+    "renamed folder": (
+        _ALONE + "COPY prod pack\n",
+        _PACK_BOT,
+        {"prod/__init__.py": "", "prod/odds.py": "X = 1\n"},
+        "pass",
+    ),
+    "another bot.py": (_PLAIN + "COPY bot_prod.py bot.py\n", _BOT, {"bot_prod.py": ""}, "warn"),
+    "src copied": (
+        _PLAIN + "COPY src/ .\n",
+        _BOT,
+        {"src/bot.py": _BOT, "src/helper.py": ""},
+        "pass",
+    ),
+    "parents with **": (_PLAIN + "COPY --parents **/*.py ./\n", _BOT, {}, "pass"),
+    # Other folders to import from.
+    "pth file": (
+        _ALONE + "COPY helper.py /lib2/\nCOPY my.pth /usr/local/lib/python3.12/site-packages/\n",
+        _BOT,
+        {"my.pth": "/lib2\n"},
+        "warn",
+    ),
+    "another Python": (_ALONE + "COPY helper.py /usr/lib/python3/\n", _BOT, {}, "warn"),
+    "chdir": (_ALONE + "COPY helper.py /lib2/\n", "import os\nos.chdir('.')\n" + _BOT, {}, "warn"),
+    "own base image": (_ALONE.replace("python:3.12", "mybot-base"), _BOT, {}, "warn"),
+    # Imports that may never run.
+    "under if": (_ALONE, _BOT.replace("import", "if not main:\n    import", 1), {}, "warn"),
+    "in a function": (_ALONE, "def f():\n    import helper\n\ndef main():\n    pass\n", {}, "warn"),
+    "suppressed": (
+        _ALONE,
+        "import contextlib\nwith contextlib.suppress(ImportError):\n    " + _BOT,
+        {},
+        "warn",
+    ),
+    # Another module of that name.
+    "like a module of Python": (
+        _ALONE,
+        _BOT.replace("helper", "graphlib"),
+        {"graphlib.py": ""},
+        "warn",
+    ),
+    "like a package": (
+        _ALONE,
+        _BOT.replace("helper", "websockets"),
+        {"websockets/__init__.py": "", "websockets/x.py": ""},
+        "warn",
+    ),
+    **{
+        f"requirement: {line}": (
+            _ALONE + "COPY requirements.txt .\nRUN pip install -r requirements.txt\n",
+            _BOT,
+            {"requirements.txt": line + "\n"},
+            "warn",
+        )
+        for line in (
+            "helperlib @ file:///src/helperlib",
+            "git+https://example.com/helperlib.git",
+            "helperlib @ git+https://example.com/helperlib.git",
+        )
+    },
+    "wheels folder": (_ALONE + "RUN pip install -f /wheels chipzen-bot\n", _BOT, {}, "warn"),
+    # Ignore files.
+    "Dockerfile.dockerignore": (
+        _PLAIN + "COPY . .\n",
+        _BOT,
+        {".dockerignore": "helper.py\n", "Dockerfile.dockerignore": "*.md\n"},
+        "pass",
+    ),
+    "ignored by a class": (
+        _PLAIN + "COPY . .\n",
+        _BOT,
+        {".dockerignore": "[bh]*.py\n!bot.py\n!helper.py\n"},
+        "pass",
+    ),
+    "class that ignores": (_PLAIN + "COPY . .\n", _BOT, {".dockerignore": "[gh]*.py\n"}, "fail"),
+    "slow pattern": (
+        _PLAIN + "COPY . .\n",
+        _BOT.replace("helper", "a" * 60),
+        {".dockerignore": "a*" * 12 + "b\n", "a" * 60 + ".py": ""},
+        "pass",
+    ),
+    "a name of the package": (
+        _PLAIN + "COPY bot.py .\nCOPY pack/__init__.py pack/\n",
+        "from pack import odds\n",
+        {"pack/__init__.py": "odds = 1\n"},
+        "pass",
+    ),
+    # Ordinary variables.
+    "APP_HOME": (
+        "FROM python:3.12\nENV APP_HOME=/bot\nWORKDIR $APP_HOME\nRUN pip install chipzen-bot\n"
+        "COPY bot.py ${APP_HOME}/\nCOPY helper.py /bot\n",
+        _BOT,
+        {},
+        "pass",
+    ),
+    "ARG folder": (_ALONE + "ARG D=pack\nCOPY $D ./${D}\n", _PACK_BOT, {}, "pass"),
+}
+
+
+def _small_bot(folder: Path, dockerfile: str, code: str, files: dict[str, str]) -> None:
+    start = "" if "CMD" in dockerfile else _CMD
+    package = {"pack/__init__.py": "", "pack/odds.py": "X = 1\n", "helper.py": ""}
+    for name, text in {
+        **package,
+        **files,
+        "bot.py": code,
+        "Dockerfile": dockerfile + start,
+    }.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text, "utf-8")
+
+
+def _image_files(folder: Path) -> list[tuple[str, str]]:
+    entry = folder / "bot.py"
+    results = check_image_contents(folder, entry, ast.parse(entry.read_text("utf-8")))
+    return [(severity, message) for severity, name, message in results if name == "image_files"]
+
+
+@pytest.mark.parametrize("name", SMALL_BOTS)
+def test_small_bots(tmp_path, name):
+    dockerfile, code, files, expected = SMALL_BOTS[name]
+    _small_bot(tmp_path, dockerfile, code, files)
+    results = _image_files(tmp_path)
+    assert {severity for severity, _ in results} == {expected}, results
+
+
+@pytest.mark.parametrize(
+    ("name", "advice"),
+    [
+        ("not copied", "Copy the file next to where the Dockerfile copies bot.py"),
+        ("flattened", "COPY pack ./pack"),
+        ("ignored", "Take it out of the .dockerignore."),
+    ],
+)
+def test_the_advice_fits_the_reason(tmp_path, name, advice):
+    _small_bot(tmp_path, *SMALL_BOTS[name][:3])
+    for _, message in _image_files(tmp_path):
+        assert advice in message
+        assert all(sentence.count(" but ") <= 1 for sentence in message.split(". "))
+
+
+@pytest.mark.parametrize(
+    ("steps", "code", "expected"),
+    [
+        ("", "", ["fail"]),
+        ("COPY prod.json r.json\n", "", []),
+        ("COPY data/ ./\n", "", []),
+        ("RUN python -c 'import json'\n", "", ["fail"]),
+        ("RUN make data\n", "", ["warn"]),
+        ("", "import os\nos.path.exists('r.json')\n", ["warn"]),
+    ],
+)
+def test_small_bots_with_a_data_file(tmp_path, steps, code, expected):
+    files = {"r.json": "{}", "prod.json": "{}", "data/r.json": "{}"}
+    _small_bot(tmp_path, _ALONE + steps, code + _BOT, files)
+    results = check_image_data(tmp_path, {str(tmp_path / "r.json")})
+    assert [severity for severity, _, _ in results] == expected
 
 
 def test_two_bots_with_the_same_helper_name_do_not_mix(tmp_path):
