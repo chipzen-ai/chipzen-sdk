@@ -2,7 +2,7 @@
 """Check: a poker starter's image starts and plays, the way an upload would.
 
 Building an image does not prove that the bot in it starts: a binary built on a
-newer Debian than the one it runs on builds without a word and stops at once. So
+newer Debian than the one it runs on can build without a word and then not start. So
 this runs the SDK's package check (``validate --package-check``) on the starter
 folder, whatever its language: it builds the image, starts the bot and plays it a
 recorded hand.

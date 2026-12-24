@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`init`'s Dockerfile builds on Debian 12, the release it runs on.** It named
+  `rust:1-slim`, which has moved to Debian 13. That works for the starter, but a bot that
+  uses a newer system function would build and then not start. In an older project, change
+  the first `FROM` to `rust:1-slim-bookworm`.
 - **The package check also asks a question at a table of three players** (#369). It
   starts the bot a second time for it. A bot that panics with more than one opponent
   now fails.
