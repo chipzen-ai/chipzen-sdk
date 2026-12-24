@@ -251,10 +251,15 @@ async def play(args: list[Any], cwd: Path, match: Any, toml: Path) -> None:
 
 
 async def check_python(work: Path) -> None:
+    from importlib.metadata import version
+
     from chipzen.scaffold import TEMPLATES
     from fake_remote_platform import ChessMatch
 
     sdk = work / "venv" / "bin" / "chipzen-sdk"
+    for name in ("chipzen-sdk", "chipzen"):
+        output = await command([sdk.with_name(name), "--version"], work)
+        assert output == f"chipzen-bot {version('chipzen-bot')}\n", output
     matches = {
         "python": poker_match,
         "chess": lambda: ChessMatch("chess-1", 0),

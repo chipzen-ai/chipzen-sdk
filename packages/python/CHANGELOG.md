@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`chipzen-sdk --version`** prints the installed version of the package.
 - **`Bot.on_challenge`: answer direct challenges over the lobby connection**
   (#280). Return `True` to accept, `False` to decline or `None` to let the
   challenge expire. `run_external_bot` also takes `on_challenge=`, and
