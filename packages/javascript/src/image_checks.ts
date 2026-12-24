@@ -41,27 +41,52 @@ const CALLS_MAIN = /(?:^|[\s;{(])(?:await\s+|void\s+)?main\s*\(\s*\)\s*(?:;|\.|$
 // indented inside a function body.
 const TOP_LEVEL_RUN_BOT = /^(?:await\s+|void\s+)?runBot\s*\(/m;
 
-/** A comment, a string, a template or a regular expression: what may hold the others' marks. */
-const LITERAL = new RegExp(
-  [
-    /\/\*[\s\S]*?\*\/|\/\/[^\n]*/,
-    /"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`/,
-    /(?<=(?:^|[(,=:[!&|?{;]|\breturn)\s*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\//,
-  ]
-    .map((part) => part.source)
-    .join("|"),
-  "gm",
-);
+/** Where a comment, a string, a template or a regular expression starts. */
+const LITERAL_START = /\/\*|\/\/|["'`]|\/(?<=(?:^|[(,=:[!&|?{;>]|\breturn)\s*\/)/gm;
+
+/** What the literal may hold, by its mark. In pieces: the stack is too small for a long one. */
+const LITERAL_BODY: Record<string, RegExp> = {
+  '"': /(?:[^"\\\n]|\\[\s\S]){1,50000}/y,
+  "'": /(?:[^'\\\n]|\\[\s\S]){1,50000}/y,
+  "`": /(?:[^`\\]|\\[\s\S]){1,50000}/y,
+  "/": /(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.){0,5000}\]){1,5000}/y,
+};
+
+/** Where the literal that starts at `start` ends, or -1 if it does not. */
+function literalEnd(source: string, start: number, mark: string): number {
+  if (mark === "//") {
+    const end = source.indexOf("\n", start);
+    return end < 0 ? source.length : end;
+  }
+  if (mark === "/*") {
+    const end = source.indexOf("*/", start + 2);
+    return end < 0 ? -1 : end + 2;
+  }
+  const body = new RegExp(LITERAL_BODY[mark]!);
+  let end = start + 1;
+  for (body.lastIndex = end; body.test(source); ) end = body.lastIndex;
+  return source[end] === mark ? end + 1 : -1;
+}
 
 /** `source` without its comments. `onString` can replace each string and template. */
 export function stripComments(
   source: string,
   onString: (literal: string) => string = (literal) => literal,
 ): string {
-  return source.replace(LITERAL, (literal) => {
-    if (literal.startsWith("/*") || literal.startsWith("//")) return "";
-    return literal.startsWith("/") ? literal : onString(literal);
-  });
+  const starts = new RegExp(LITERAL_START);
+  let out = "";
+  let from = 0;
+  for (let found = starts.exec(source); found; found = starts.exec(source)) {
+    const [mark] = found;
+    const end = literalEnd(source, found.index, mark);
+    if (end < 0) continue;
+    const literal = source.slice(found.index, end);
+    out += source.slice(from, found.index);
+    if (mark === "/") out += literal;
+    else if (mark.length === 1) out += onString(literal);
+    from = starts.lastIndex = end;
+  }
+  return out + source.slice(from);
 }
 
 function commandWords(args: string): string[] {

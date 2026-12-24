@@ -868,7 +868,7 @@ exits non-zero on any failure. Categories:
   installs. Any package may be used: the platform runs your image as it is and
   installs nothing. The JavaScript SDK follows relative `import` lines and
   `import("./x.js")` with a plain string, not `require()` or a path that is put
-  together at run time, and does not fail when it cannot tell what the
+  together at run time, and only warns when it cannot follow what the
   `Dockerfile` does.
 - **Imports** — your bot module imports cleanly under the same Python
   version the platform uses, with only the SDK + your stated deps on the

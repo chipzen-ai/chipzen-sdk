@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`image_files`), as the Python one does. A bot split into `bot.js` and
   `strategy.js` passed, and its image could not be built or did not start. It checks
   relative `import` lines and `import("./x.js")` with a plain string, not `require()`
-  or a path that is put together at run time, and does not fail when it cannot tell
+  or a path that is put together at run time, and only warns when it cannot follow
   what the Dockerfile does.
 - **`validate` reads more Dockerfiles**: quoted file names, `[...]` patterns and
   heredocs. A `/*` in a string or a line comment no longer hides the code after it.
