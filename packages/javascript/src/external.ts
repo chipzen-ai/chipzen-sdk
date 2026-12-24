@@ -49,6 +49,7 @@ import type { Bot } from "./bot.js";
 import {
   _ownGames,
   _NodeWebSocketReader,
+  _BigBadBotsSeat,
   _runSession,
   _seatReplacedLog,
   type AsyncMessageReader,
@@ -468,6 +469,7 @@ interface PlayMatchParams {
 async function playOneMatch(params: PlayMatchParams): Promise<Record<string, unknown> | null> {
   const { gatewayUrl, matchId, token, bot, policy, transport } = params;
   let attempt = 0;
+  const bigBadBots = new _BigBadBotsSeat();
   for (;;) {
     let conn: ExternalConnection | null = null;
     let reason: string;
@@ -491,6 +493,7 @@ async function playOneMatch(params: PlayMatchParams): Promise<Record<string, unk
           clientVersion: params.clientVersion,
           safeMode: params.safeMode,
           supportedGames: params.supportedGames,
+          bigBadBots,
         },
         conn.reader,
       );

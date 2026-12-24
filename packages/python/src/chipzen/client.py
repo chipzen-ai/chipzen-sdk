@@ -34,7 +34,7 @@ from typing import Any
 from chipzen import __version__ as _VERSION  # noqa: N812
 from chipzen.bigbadbots import STATE_SHAPE as BIGBADBOTS_STATE_SHAPE
 from chipzen.bigbadbots import StateParseError, parse_bigbadbots_turn_request
-from chipzen.bigbadbots_bot import BigBadBotsBot, fallback_action, is_answer_shaped
+from chipzen.bigbadbots_bot import BigBadBotsBot, checked_answer, fallback_action
 from chipzen.bot import ChipzenBot
 from chipzen.chess import MAX_ANSWERS_PER_REQUEST as CHESS_MAX_ANSWERS
 from chipzen.chess import STATE_SHAPE as CHESS_STATE_SHAPE
@@ -297,6 +297,8 @@ class _StepSeat:
         #: server's default for a missed tick repeats it if it was
         #: block/move_in/move_out and resets every round (protocol section 3.5).
         self.last_fight: dict[str, Any] = {"round": None, "action": None}
+        #: What ``last_fight`` was before the last answer, in case that is rejected.
+        self.fight_before: dict[str, Any] = dict(self.last_fight)
 
     def deciding(self, request_id: Any) -> bool:
         """Whether ``decision`` is the one for ``request_id``."""
@@ -720,15 +722,15 @@ async def _session_loop(
                 request_id,
             )
             return
+        if seat.request.get("request_id") != request_id:
+            seat.fight_before = dict(seat.last_fight)
         seat.request = dict(request)
         if action is None:
             return
         seat.keep(request_id, action)
         seat.unreported_ms = decision_ms
-        state = request.get("state")
-        if is_bigbadbots and isinstance(state, dict) and state.get("phase") == "fight":
-            seat.last_fight["round"] = state.get("round")
-            seat.last_fight["action"] = action.action
+        if is_bigbadbots:
+            _remember_fight(request, action)
         await _send_kept_answer()
 
     async def _think(request_id: Any, state: Any, started: float, budget_ms: int) -> Any:
@@ -780,6 +782,12 @@ async def _session_loop(
     # --- Big Bad Bots turn handling -------------------------------------
     # Only used when the server hello declares ``state_shape: bigbadbots``.
 
+    def _remember_fight(request: dict, action: Action) -> None:
+        """An answer to a fight tick is what the server repeats on the next miss."""
+        state = request.get("state")
+        if isinstance(state, dict) and state.get("phase") == "fight":
+            seat.last_fight = {"round": state.get("round"), "action": action.action}
+
     def _previous_fight_action(request: dict) -> str | None:
         state = request.get("state")
         current_round = state.get("round") if isinstance(state, dict) else None
@@ -807,7 +815,8 @@ async def _session_loop(
         Never sends a silent wrong action. The protocol default (section 3.5)
         replaces the bot's answer, with a warning, when the payload fails to
         parse, ``decide`` raises (``safe_mode``), ``decide`` returns something
-        that is not one of ``valid_actions``, or ``decide`` is still running
+        malformed (:func:`~chipzen.bigbadbots_bot.checked_answer`), or
+        ``decide`` is still running
         ``BIGBADBOTS_SEND_MARGIN_MS`` before ``timeout_ms`` ends. A timed-out
         ``decide`` cannot be interrupted (it runs on a worker thread), so
         while it is still running every later request gets the default
@@ -847,11 +856,12 @@ async def _session_loop(
             replaced.crashed(exc, _told(default))
             return default, _elapsed()
 
-        if not is_answer_shaped(action, state.valid_actions):
-            answer = action.action if isinstance(action, Action) else type(action).__name__
-            message = f"decide() returned {answer}, not one of {', '.join(state.valid_actions)}"
+        try:
+            action = checked_answer(action, state.valid_actions)
+        except ValueError as exc:
+            message = f"decide() returned {exc}"
             if not safe_mode:
-                raise BotDecisionError(message)
+                raise BotDecisionError(message) from exc
             default = _bbb_default(request)
             replaced.report(message, _told(default))
             return default, _elapsed()
@@ -1186,8 +1196,11 @@ async def _session_loop(
                 logger.warning("No retry for rejected request %s", request_id)
                 continue
             rejected, seat.request = seat.request, {}
+            # The default repeats the tick before this one, not the rejected answer.
+            seat.last_fight = dict(seat.fight_before)
             retry = _bbb_fallback(rejected, "the answer was rejected")
             if retry is not None:
+                _remember_fight(rejected, retry)
                 seat.keep(request_id, retry, retry=True)
                 await _send_kept_answer()
 

@@ -25,6 +25,7 @@ refer to it.
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 from abc import abstractmethod
 from collections.abc import Mapping
@@ -85,8 +86,8 @@ class BigBadBotsBot(ChipzenBot):
     :meth:`act` until just short of ``timeout_ms``; past that it sends the
     protocol's default for the call (see :func:`fallback_action`) and logs a
     warning. The same default is sent when a method raises (under
-    ``safe_mode``) or returns something that is not one of the call's
-    ``valid_actions``. While a timed-out call is still running, later
+    ``safe_mode``) or returns something that does not have the shape of an
+    answer to the call (see :func:`checked_answer`). While a timed-out call is still running, later
     requests are answered with the default without calling your method again.
 
     The lifecycle hooks of :class:`chipzen.Bot` (``on_match_start``,
@@ -337,11 +338,76 @@ def is_answer_shaped(action: object, valid_actions: list[str]) -> bool:
     return isinstance(action, Action) and action.action in valid_actions
 
 
+#: The longest id or slot key, and the most ``fit`` entries, that today's server
+#: takes. The table in section 4.4 is stricter. An answer between the two is sent
+#: as it is: the server reads it, and may use the rest of a fitting.
+_MAX_TEXT = _MAX_FIT_ENTRIES = 64
+#: A bot message is at most 4096 bytes; a longer one closes the connection. The
+#: rest is for the envelope.
+_MAX_ANSWER_BYTES = 3584
+
+
+def checked_answer(action: object, valid_actions: list[str]) -> Action:
+    """A copy of ``action`` as it goes on the wire, if it has the shape of an answer.
+
+    The rules are those of section 4.4. A legal answer is not required: the
+    server corrects a body that is not on the offer or a bid that is too high.
+    The copy is the SDK's own, so nothing the bot does later can change it.
+
+    Raises:
+        ValueError: the server would take the answer for malformed. The message
+            continues "decide() returned".
+    """
+    if not isinstance(action, Action):
+        raise ValueError(f"{type(action).__name__}, not one of {', '.join(valid_actions)}")
+    try:
+        text = json.dumps(action.to_wire(), allow_nan=False)
+        wire = json.loads(text)
+    except Exception as exc:  # noqa: BLE001 - what is in it is the bot's own
+        raise ValueError(f"an action that cannot be sent as JSON ({type(exc).__name__})") from exc
+    if not isinstance(wire, dict) or not set(wire) <= {"action", "params"}:
+        raise ValueError("an action with fields of its own")
+    name, params = wire.get("action"), wire.get("params", {})
+    if name not in valid_actions:
+        raise ValueError(f"{str(name)[:_MAX_TEXT]}, not one of {', '.join(valid_actions)}")
+    if len(text) > _MAX_ANSWER_BYTES:
+        raise ValueError(f"{name} with more than {_MAX_ANSWER_BYTES} bytes")
+    if not _params_shaped(name, params):
+        raise ValueError(f"{name} with malformed params {json.dumps(params)[:100]}")
+    return Action(action=name, params=params)
+
+
+def _params_shaped(name: str, params: Any) -> bool:
+    """Whether ``params``, as read from JSON, are those of the answer ``name``."""
+    if not isinstance(params, dict):
+        return False
+    if name == "choose_body":
+        return set(params) == {"body"} and _is_short_text(params["body"])
+    if name == "bid":
+        amount = params.get("amount")
+        # ``type``, because ``True`` is an ``int`` too.
+        return set(params) == {"amount"} and type(amount) is int and -(2**63) <= amount < 2**63
+    if name == "fit":
+        fit = params.get("fit")
+        return (
+            set(params) == {"fit"}
+            and isinstance(fit, dict)
+            and len(fit) <= _MAX_FIT_ENTRIES
+            and all(_is_short_text(slot) and _is_short_text(part) for slot, part in fit.items())
+        )
+    return not params  # a fight action
+
+
+def _is_short_text(value: Any) -> bool:
+    return isinstance(value, str) and len(value) <= _MAX_TEXT
+
+
 __all__ = [
     "BigBadBotsBot",
     "FIGHT_ACTIONS",
     "REPEATED_ON_MISS",
     "STATE_SHAPE",
+    "checked_answer",
     "fallback_action",
     "is_answer_shaped",
 ]
