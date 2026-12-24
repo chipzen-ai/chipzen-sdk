@@ -19,6 +19,7 @@ import { copyOperands } from "./bigbadbots_dockerfile.js";
 import { stripComments } from "./image_checks.js";
 import {
   finalChain,
+  ignoreList,
   isIgnored,
   matches,
   readIfThere,
@@ -246,7 +247,7 @@ export function checkImageFiles(dir: string, entryPoint: string): ValidationResu
   const entry = path.relative(root, path.resolve(entryPoint)).split(path.sep).join("/");
   const stages = stagesOf(readIfThere(path.join(root, "Dockerfile")));
   if (stages.length === 0) return [];
-  const dockerignore = readIfThere(path.join(root, ".dockerignore"));
+  const dockerignore = ignoreList(root);
   // `npm install` runs these, and they can make files.
   const hooks = /"(?:(?:pre|post)?install|prepare)"\s*:/.test(
     readIfThere(path.join(root, "package.json")),

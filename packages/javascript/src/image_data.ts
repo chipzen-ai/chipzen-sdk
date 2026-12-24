@@ -90,6 +90,12 @@ function copies(stage: Stage, rel: string): boolean {
   });
 }
 
+/** The ignore list Docker uses: `Dockerfile.dockerignore`, if there is one, replaces the other. */
+export function ignoreList(dir: string): string {
+  const own = path.join(dir, "Dockerfile.dockerignore");
+  return readIfThere(fs.existsSync(own) ? own : path.join(dir, ".dockerignore"));
+}
+
 /** What the image takes from other stages with `COPY --from`. */
 function takenFromBuilders(chain: Stage[]): string[] {
   return chain.flatMap(({ steps }) =>
@@ -156,7 +162,7 @@ export function readIfThere(file: string): string {
 export function checkImageData(dir: string, opened: Iterable<string>): ValidationResult[] {
   const stages = stagesOf(readIfThere(path.join(dir, "Dockerfile")));
   if (stages.length === 0) return [];
-  const dockerignore = readIfThere(path.join(dir, ".dockerignore"));
+  const dockerignore = ignoreList(dir);
   const root = fs.realpathSync(dir);
   const files = new Set<string>();
   for (const name of opened) {

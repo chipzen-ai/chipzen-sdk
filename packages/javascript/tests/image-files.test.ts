@@ -143,6 +143,16 @@ describe("the Dockerfile", () => {
     expect(found[1]!.message).toContain(reason);
   });
 
+  it("Dockerfile.dockerignore replaces the .dockerignore", async () => {
+    const dir = await project('import "./strategy.js";');
+    writeFileSync(path.join(dir, "Dockerfile"), `FROM node:22\nCOPY . .\n${START}`);
+    writeFileSync(path.join(dir, ".dockerignore"), "strategy.js");
+    writeFileSync(path.join(dir, "Dockerfile.dockerignore"), "");
+    expect((await check(dir)).map((r) => r.severity)).toEqual(["pass"]);
+    writeFileSync(path.join(dir, "Dockerfile.dockerignore"), "strategy.js");
+    expect((await check(dir)).map((r) => r.severity)).toEqual(["fail"]);
+  });
+
   it("COPY of a folder copies what is in it", async () => {
     const dir = await project('import "./strategy.js";');
     edit(dir, "Dockerfile", COPY, "COPY package.json *.js data ./");
