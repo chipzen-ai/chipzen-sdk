@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-24
+
+Released in lockstep with `chipzen-bot` 0.7.0, which it now requires
+(`chipzen-bot = "0.7"`). Install with
+`cargo install chipzen-sdk --version 0.7.0`.
+
 ### Added
 
 - **`validate` can test the finished package.** As its last step it offers to
@@ -18,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it. Without a terminal, or without Docker, it is skipped, which is not a
   failure. "Ready to upload" now appears only after this check passed. See
   DEV-MANUAL section 4.3.
+
+### Changed
+
+- **`chipzen-sdk init` pins `chipzen-bot = "0.7"`**, and the `validate` hint for a
+  missing `chipzen-bot` dependency names `"0.7"` too.
 
 ## [0.6.0] — 2026-12-07
 

@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-24
+
+Minor release (pre-1.0). A remote bot comes back after an outage of the platform,
+and `run_external_bot` returns an error when it gives up for good, where it used to
+return `Ok`. The `Error` enum gains a variant. Upgrade with `chipzen-bot = "0.7"`
+in `Cargo.toml`.
+
 ### Added
 
 - `Error::LobbyClosed`, for a lobby connection that is over for good.

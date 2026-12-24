@@ -396,7 +396,7 @@ the match up again on its next lobby connect, and the seat forfeits on the turn 
 (the server caps takeovers per seat at 3); restart the process to rejoin.
 
 **What the runner does when the lobby connection is lost** (all three SDKs,
-releases after Python 0.8.1, JavaScript 0.7.0 and Rust 0.6.0):
+from Python 0.9.0, JavaScript 0.8.0 and Rust 0.7.0):
 
 - **It keeps trying, with no limit.** The first tries follow the `RetryPolicy`
   (by default 5, after 0.5 to 8 seconds). After those it waits 20, 40, and then
@@ -449,7 +449,7 @@ overlapping matches. (Releases up to Python 0.7.0 and JavaScript 0.6.0 passed on
 shared instance; on those, call `run_external_bot` / `runExternalBot` from your
 own script with a factory.)
 
-**One connection can play more than one game (Python, releases after 0.8.1).** Pass
+**One connection can play more than one game (Python, from 0.9.0).** Pass
 a mapping from `game_type` to a bot or factory, and each match gets the bot of its
 own game:
 
