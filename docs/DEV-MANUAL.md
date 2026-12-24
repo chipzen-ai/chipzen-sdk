@@ -710,9 +710,9 @@ shares.
    `supported_games: Some(vec!["poker".into(), "draw27".into()])` on
    `RunBotOptions`, `RunExternalOptions` or `RunExternalArgs`. The list goes on
    the client `hello` and is checked when the match socket opens. The SDKs also
-   tell the lobby (JavaScript and Rust in releases after 0.8.1 and 0.7.0), where a
-   game with its own clock (chess, for example) is refused before a match starts if
-   your client did not list it. `ChessBot`, `FogOfWarBot` and `BigBadBotsBot`
+   tell the lobby (in releases after Python 0.10.0, JavaScript 0.8.1 and Rust 0.7.0),
+   where a game with its own clock (chess, for example) is refused before a match
+   starts if your client did not list it. `ChessBot`, `FogOfWarBot` and `BigBadBotsBot`
    declare their game by themselves.
 2. **On the bot:** its supported game types (`supported_game_types`) when you
    upload or create it. This decides which tables the bot is offered and
