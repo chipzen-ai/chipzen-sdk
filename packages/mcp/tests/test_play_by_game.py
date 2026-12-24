@@ -218,6 +218,19 @@ def test_a_refused_pairing_has_a_next_step(code: str, error: str, step: str) -> 
     assert HOSTILE not in reply["note"]
     assert ("reset_at" in reply) is bool(reset)
     assert ("Don't join again before reset_at" in reply["note"]) is bool(reset)
+    assert "retry_after_s" not in reply and "retry_after_s" not in reply["note"]
+
+
+@pytest.mark.parametrize("sent", [120, None, 0, -5, True, "120"])
+def test_a_refused_pairing_says_how_long_to_wait(sent: Any) -> None:
+    code = "TOKEN_AT_CONCURRENT_MATCH_CAP"
+    body = {"status": "refused", "game_type": "chess", "error_code": code, "retry_after_s": sent}
+    reply = rated_queue_status_impl(CONFIG, game_type="chess", request=_Platform(body=body))
+    if sent == 120:
+        assert reply["retry_after_s"] == 120
+        assert "try again in 120 seconds (retry_after_s), not earlier" in reply["note"]
+    else:
+        assert "retry_after_s" not in reply and "retry_after_s" not in reply["note"]
 
 
 @pytest.mark.parametrize(
