@@ -11,8 +11,8 @@
  * both, so they did not see that the command and the library each had their own
  * `Bot` class (chipzen-ai/chipzen-sdk#380).
  *
- * It also checks what else a new builder meets in the installed package: a new
- * project started with `node bot.js`.
+ * It also checks what else a new builder meets in the installed package: the
+ * types, and a new project started with `node bot.js`.
  */
 
 import { execFileSync, spawn } from "node:child_process";
@@ -43,6 +43,14 @@ const BIG_BAD_BOTS = `import { Action, BigBadBotsBot } from "@chipzen-ai/bot";
 export class MyBot extends BigBadBotsBot {
   act() {
     return Action.act("idle");
+  }
+}
+`;
+
+const TYPESCRIPT = `import { Action, Bot, type GameState } from "@chipzen-ai/bot";
+export class MyBot extends Bot {
+  decide(state: GameState): Action {
+    return state.validActions.includes("check") ? Action.check() : Action.fold();
   }
 }
 `;
@@ -207,6 +215,22 @@ try {
     if (shared) passed.push(/\[PASS\] connectivity_full_match: .*"raise"/);
     const missing = passed.filter((line) => !line.test(validate.output));
     report(`validate: ${name}`, missing.length ? `no line like ${missing[0]}` : "", validate.output);
+  }
+
+  const tsc = path.join(PACKAGE, "node_modules/typescript/bin/tsc");
+  for (const [name, file, module, resolution] of [
+    ["ESM, node16", "bot.mts", "node16", "node16"],
+    ["CommonJS, node16", "bot.cts", "node16", "node16"],
+    ["ESM, nodenext", "bot.mts", "nodenext", "nodenext"],
+    ["CommonJS, nodenext", "bot.cts", "nodenext", "nodenext"],
+    ["bundler", "bot.ts", "esnext", "bundler"],
+    ["CommonJS, node10", "bot.ts", "commonjs", "node10"],
+  ]) {
+    fs.writeFileSync(path.join(project, file), TYPESCRIPT);
+    const options = ["--noEmit", "--strict", "--target", "es2022"];
+    options.push("--module", module, "--moduleResolution", resolution);
+    const check = await run(process.execPath, [tsc, ...options, file], project);
+    report(`types: ${name}`, check.code === 0 ? "" : `exit code ${check.code}`, check.output);
   }
 
   const parent = path.join(project, "a folder with spaces");

@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The types work in a CommonJS TypeScript project.** With `"module": "node16"`,
+  `tsc` stopped with TS1479 on the import of this package.
 - **`npm start` and `node bot.js` start the bot in any folder.** On Node 20 a
   starter did nothing, without an error, when its path had a space or a letter such
   as `ü` in it. In a bot you already have, copy the lines above
