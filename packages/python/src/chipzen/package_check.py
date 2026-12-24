@@ -2,7 +2,8 @@
 
 It builds the bot's Docker image, starts it the way the platform's upload review
 does (its own entrypoint, the same environment variables, memory and sandbox, no
-network) and plays one recorded hand to it.
+network) and plays one recorded hand to it. In poker it then starts it once more, for
+a question at a table of three players: a real match never changes its table.
 
 THE LIMIT: recorded messages only. No dealing, no rules, no opponent, no result or
 score, and no way to chain hands into a match. The messages and the program that
@@ -122,7 +123,7 @@ def _run(
     data = json.loads((DATA_DIR / "recordings.json").read_text(encoding="utf-8"))
     recording = data["games"][game]
     name = f"pkgcheck-{uuid.uuid4().hex[:10]}"
-    image, server_name, bot_name = f"{name}:bot", f"{name}-server", f"{name}-bot"
+    image = f"{name}:bot"
 
     print("Building the package (docker build)...", flush=True)
     build = [*docker, "build", "--platform", "linux/amd64", "-t", image, str(bot_dir.resolve())]
@@ -140,21 +141,47 @@ def _run(
                 return checked
             engine = f"{checked.message}. Then "
         print("Starting your bot...", flush=True)
-        limits = ["--memory", recording["memory"], "--memory-swap", recording["memory"]]
-        if arch == "amd64":  # elsewhere the package is emulated, which is slow enough
-            limits += ["--cpus", recording["cpus"]]
-        run = [*docker, "run", "--rm", "--name"]
-        server_command = [
-            *(*run, server_name, "-i", "--network", "none"),
-            *(data["server_image"], "python", "-u", "-"),
-        ]
-        bot_command = [
-            *(*run, bot_name, "--network", f"container:{server_name}"),
-            *(*data["bot_args"], *limits, image),
-        ]
-        program = (DATA_DIR / "server.py").read_text(encoding="utf-8")
-        # A JSON string is also a Python string literal.
-        program += f"\nmain(json.loads({json.dumps(json.dumps(recording))}))\n"
+        outcome = _play_recording(data, recording, recording["steps"], docker, arch, image, name)
+        if outcome.status == "pass" and "steps_three_players" in recording:
+            print("Starting it again, at a table of three players...", flush=True)
+            steps = recording["steps_three_players"]
+            again = _play_recording(data, recording, steps, docker, arch, image, f"{name}-3")
+            message = f"at a table of three players, {again.message}"
+            if again.status == "pass":
+                message = f"{outcome.message}; {message}"
+            outcome = Outcome(again.status, message)
+    finally:
+        _quiet([*docker, "rmi", "-f", image])
+    return Outcome("pass", engine + outcome.message) if outcome.status == "pass" else outcome
+
+
+def _play_recording(
+    data: dict[str, Any],
+    recording: dict[str, Any],
+    steps: list[dict[str, Any]],
+    docker: list[str],
+    arch: str,
+    image: str,
+    name: str,
+) -> Outcome:
+    """Start the package and play ``steps``, one recorded hand, to it."""
+    server_name, bot_name = f"{name}-server", f"{name}-bot"
+    limits = ["--memory", recording["memory"], "--memory-swap", recording["memory"]]
+    if arch == "amd64":  # elsewhere the package is emulated, which is slow enough
+        limits += ["--cpus", recording["cpus"]]
+    run = [*docker, "run", "--rm", "--name"]
+    server_command = [
+        *(*run, server_name, "-i", "--network", "none"),
+        *(data["server_image"], "python", "-u", "-"),
+    ]
+    bot_command = [
+        *(*run, bot_name, "--network", f"container:{server_name}"),
+        *(*data["bot_args"], *limits, image),
+    ]
+    program = (DATA_DIR / "server.py").read_text(encoding="utf-8")
+    # A JSON string is also a Python string literal.
+    program += f"\nmain(json.loads({json.dumps(json.dumps({'steps': steps}))}))\n"
+    try:
         with tempfile.TemporaryFile() as log:
             stop = [*docker, "rm", "-f", bot_name]
             verdict, exit_code = _play(server_command, program, bot_command, stop, log)
@@ -162,13 +189,12 @@ def _run(
             output = log.read().decode("utf-8", "replace").strip()
     finally:
         _quiet([*docker, "rm", "-f", bot_name, server_name])
-        _quiet([*docker, "rmi", "-f", image])
 
     if exit_code == 125:  # docker's own code for "docker run itself failed"
         raise _CouldNotRunError(f"Docker could not start the bot's container: {output[-300:]}")
     replaced = _replaced_answer(output)
     if replaced is None and verdict is not None and verdict["ok"]:
-        return Outcome("pass", engine + verdict["message"])
+        return Outcome("pass", verdict["message"])
     message = verdict["message"] if verdict is not None else "the bot stopped before it was done"
     if replaced is not None:
         message = replaced.rstrip(".")  # whatever else went wrong comes after it

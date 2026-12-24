@@ -60,7 +60,8 @@ fn assert_skip(outcome: Outcome, reason: &str) {
 
 fn assert_pass(outcome: Outcome) {
     assert!(
-        matches!(&outcome, Outcome::Pass(report) if report.contains("all 4 recorded questions in time")),
+        matches!(&outcome, Outcome::Pass(report) if report.contains("all 4 recorded questions in time")
+            && report.contains("; at a table of three players, it connected after")),
         "{outcome:?}"
     );
 }
@@ -167,6 +168,18 @@ fn fails_a_bot_whose_answers_the_sdk_replaced() {
     assert!(
         matches!(&outcome, Outcome::Fail(why) if why.starts_with(
             "the SDK had to answer in place of your bot: decide() crashed: no file. Sent check"
+        )),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn fails_a_bot_that_crashes_only_with_three_players() {
+    let line = "chipzen-sdk: your bot's answer was replaced: decide() crashed: x. Sent fold.";
+    let outcome = check(Some(true), None, &[("FAKE_SAYS_THREE", line)]);
+    assert!(
+        matches!(&outcome, Outcome::Fail(why) if why.starts_with(
+            "at a table of three players, the SDK had to answer in place of your bot: decide()"
         )),
         "{outcome:?}"
     );

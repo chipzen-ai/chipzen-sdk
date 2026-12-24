@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`run_conformance_checks` has a fifth scenario, `three_player_table`** (#369): one
+  question with two opponents. A bot whose `decide()` panics there fails, so
+  `cargo test` can now fail for a bot that passed before.
 - **One line on stderr whenever the SDK answers in place of your bot** (#367),
   because `decide()` panicked or returned an action that was not offered:
   `chipzen-sdk: your bot's answer was replaced: <reason>. Sent <action> instead.`

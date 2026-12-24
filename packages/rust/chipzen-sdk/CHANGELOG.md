@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The package check also asks a question at a table of three players** (#369). It
+  starts the bot a second time for it. A bot that panics with more than one opponent
+  now fails.
 - `init` and the README it writes say which packages Debian and Ubuntu need, and that
   PowerShell corrupts the `docker save | gzip` archive (#368).
 

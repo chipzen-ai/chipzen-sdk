@@ -41,13 +41,14 @@ pub enum Command {
     /// Note: there is no `--check-connectivity` flag (cf. the Python
     /// and JavaScript SDKs). In Rust the protocol-conformance harness
     /// ships as a library function — `chipzen_bot::run_conformance_checks`
-    /// — which runs 4 canned scenarios:
+    /// — which runs 5 canned scenarios:
     ///
     /// * `connectivity_full_match` — handshake + 1 hand + match_end
     /// * `multi_turn_request_id_echo` — 3 turn_requests, request_id echo
     /// * `action_rejected_recovery` — safe-fallback retry on rejection
     /// * `retry_storm_bounded` — reactive response to 3 back-to-back
     ///   action_rejected messages
+    /// * `three_player_table` — one question with two opponents; a panic fails
     ///
     /// Run your bot through these with `cargo test`: a project from `init`
     /// has the test at the end of `src/main.rs`.
