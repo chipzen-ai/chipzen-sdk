@@ -10,5 +10,7 @@ export default defineConfig({
       exclude: ["**/*.d.ts"],
     },
     pool: "forks",
+    // A test file that needs more memory than this fails on every computer, not only in CI.
+    execArgv: ["--max-old-space-size=1024"],
   },
 });

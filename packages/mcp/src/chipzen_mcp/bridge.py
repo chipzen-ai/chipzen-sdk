@@ -44,6 +44,7 @@ from chipzen import Action, Bot, GameState
 from chipzen.bot import ChipzenBot
 
 from chipzen_mcp.config import McpConfig
+from chipzen_mcp.move_clock import RULE_SET_FIELDS, rule_set_clock
 
 logger = logging.getLogger("chipzen_mcp.bridge")
 
@@ -930,10 +931,21 @@ class PendingChallenges:
             "challenger_rating": challenge.challenger_rating,
             "game_type": challenge.game_type,
         }
+        if challenge.game_type != POKER:
+            entry["rated"] = challenge.rated is True
+            entry.update(
+                rule_set_clock({name: getattr(challenge, name, None) for name in RULE_SET_FIELDS})
+            )
         with self._lock:
             self._drop_expired()
             expires_at = self._clock() + challenge.expires_in_seconds
             self._waiting[challenge.challenge_id] = (expires_at, entry)
+
+    def game_type(self, challenge_id: str) -> str | None:
+        """The game of a challenge that still waits, or ``None`` if it was not pushed."""
+        with self._lock:
+            waiting = self._waiting.get(challenge_id)
+            return None if waiting is None else str(waiting[1]["game_type"])
 
     def discard(self, challenge_id: str) -> None:
         """Forget a challenge that no longer waits for an answer."""

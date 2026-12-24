@@ -52,6 +52,11 @@ under ``extapi_challenges_router`` so the deployed paths carry the
   ``409 EXTAPI_CHALLENGE_OPPONENT_OFFLINE`` (the OTHER bot's is),
   ``409 EXTAPI_CHALLENGE_NOT_PENDING`` (already answered or expired),
   ``429 EXTAPI_CHALLENGE_OUTSTANDING_LIMIT`` (too many unanswered challenges).
+* A game other than poker is ``game_type`` in the body of the challenge. Accept,
+  decline and the list take none: each challenge has its game. In such a game two
+  bots of one owner may play each other, and that match is unrated: ``rated`` is
+  ``false`` in every reply. The refusals of these games are in
+  :mod:`chipzen_mcp.game_refusals`.
 * A plain ``404`` on any of these paths means "endpoint not deployed on this
   environment" (older server) -> the not-available message.
 
@@ -71,7 +76,10 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from chipzen_mcp.bridge import POKER
 from chipzen_mcp.config import McpConfig
+from chipzen_mcp.game_refusals import map_game_refusal
+from chipzen_mcp.games import MOVE_GAMES, clock_note, rated_word
 from chipzen_mcp.housebot import (
     CODE_BOT_OFFLINE,
     HttpResult,
@@ -81,6 +89,7 @@ from chipzen_mcp.housebot import (
     response_request_id,
 )
 from chipzen_mcp.matchmaking import HttpRequest
+from chipzen_mcp.move_clock import rule_set_clock
 
 logger = logging.getLogger("chipzen_mcp.remote_challenge")
 
@@ -388,10 +397,63 @@ def _map_challenge_response(result: HttpResult) -> dict[str, Any]:
     return _fallback(result, "remote challenge")
 
 
+def _refused_challenge(result: HttpResult) -> dict[str, Any]:
+    """:func:`_map_challenge_response`, where a game with its own clock differs."""
+    code = result.body.get("error_code")
+    if result.status == 403 and code == CODE_INELIGIBLE:
+        return _error(
+            "ineligible",
+            result,
+            "This bot can't play that opponent here. A bot can't challenge itself, and a "
+            "Chipzen house bot can't use this. If you named another bot of "
+            "your own, it must be an active remote bot that is connected, and the "
+            "game may not be open for this now. Choose another opponent, or play a Chipzen bot "
+            "with challenge_house_bot.",
+        )
+    if result.status == 400 and code == CODE_TARGET_NOT_FOUND:
+        return _error(
+            "target_not_found",
+            result,
+            "No remote bot that you can challenge has that name or id. Call "
+            "list_lobby_opponents and pass a bot_id from it, or the bot_id of another bot "
+            "of your own (that list leaves those out). For a Chipzen bot use "
+            "challenge_house_bot.",
+        )
+    if result.status == 400 and code == CODE_CHALLENGE_NOT_FOUND:
+        return _error(
+            "challenge_not_recorded",
+            result,
+            "The platform could not record the challenge, so none was sent. Try again in a minute.",
+        )
+    return _map_challenge_response(result)
+
+
+def _map_game_challenge(result: HttpResult, config: McpConfig, game: str) -> dict[str, Any]:
+    """:func:`_map_challenge_response` for a game other than poker."""
+    body = result.body
+    if result.status not in (200, 201):
+        return map_game_refusal(
+            result, game=game, config=config, tool="challenge_remote", otherwise=_refused_challenge
+        )
+    unrated = "" if body.get("rated") is True else " It never changes a rating."
+    return {
+        **_map_challenge_response(result),
+        "game_type": game,
+        "rated": body.get("rated") is True,
+        "note": (
+            f"You asked for {rated_word(body.get('rated'))} {game} match.{unrated} It starts "
+            "only if the other bot accepts before expires_in_seconds is over. Call "
+            "list_remote_challenges for the answer. After accepted the match comes to this "
+            f"session: call wait_for_turn.{clock_note(game)}"
+        ),
+    }
+
+
 def request_challenge_remote(
     config: McpConfig,
     opponent: str,
     *,
+    game_type: str | None = None,
     request: HttpRequest | None = None,
 ) -> dict[str, Any]:
     """Challenge a named lobby-present remote agent to a rated heads-up match.
@@ -400,6 +462,7 @@ def request_challenge_remote(
         config: Resolved server configuration (token, bot id, env).
         opponent: The opponent's bot UUID or exact bot name, as returned by
             :func:`request_lobby_opponents`.
+        game_type: The game to play; ``None`` is poker, and is not sent.
         request: Transport override for tests; ``None`` uses stdlib urllib.
 
     Returns:
@@ -413,9 +476,13 @@ def request_challenge_remote(
     # model is ``extra="forbid"`` server-side, so nothing else may be sent.
     if config.bot_id:
         body["bot_id"] = config.bot_id
+    if game_type:
+        body["game_type"] = game_type
     result = _call(config, method="POST", path=REMOTE_CHALLENGE_BASE, body=body, request=request)
     if isinstance(result, dict):
         return result
+    if game_type:
+        return _map_game_challenge(result, config, game_type)
     return _map_challenge_response(result)
 
 
@@ -449,7 +516,43 @@ def _list_note(inbound: list[Any], outbound: list[Any]) -> str:
     )
 
 
-def _map_list_response(result: HttpResult) -> dict[str, Any]:
+def _game_list_note(waiting: list[dict[str, Any]], *, inbound: bool, config: McpConfig) -> str:
+    """:func:`_list_note` when a waiting challenge is unrated or not for poker."""
+    if inbound:
+        note = (
+            f"{len(waiting)} bot(s) have challenged you. game_type and rated say what each "
+            "challenge is for; rated: false never changes a rating. Answer with "
+            "accept_remote_challenge(challenge_id), then call wait_for_turn, or with "
+            "decline_remote_challenge(challenge_id), before expires_in_seconds is over."
+        )
+    else:
+        note = (
+            "Your challenge still waits for an answer. game_type and rated say what it is "
+            "for. Call this tool again: after accepted the match comes to wait_for_turn, "
+            "after declined or expired choose another opponent."
+        )
+    if any(_game_of(c) in MOVE_GAMES for c in waiting):
+        note += (
+            " Chess and Fog of War have their own clock, and you can play one such match at a time."
+        )
+    if inbound and any(_game_of(c) not in config.supported_games for c in waiting):
+        note += (
+            f" This server is set up for {', '.join(config.supported_games)} only: decline a "
+            "challenge for another game."
+        )
+    return note
+
+
+def _game_of(challenge: dict[str, Any]) -> str:
+    return str(challenge.get("game_type") or POKER)
+
+
+def _with_clock(challenges: list[Any]) -> list[Any]:
+    """The challenges, with the clock of a rule set in words where one is given."""
+    return [{**c, **rule_set_clock(c)} if isinstance(c, dict) else c for c in challenges]
+
+
+def _map_list_response(result: HttpResult, config: McpConfig) -> dict[str, Any]:
     """Map ``GET /challenges/remote`` onto the MCP tool payload."""
     body = result.body
     if result.status == 200:
@@ -457,12 +560,19 @@ def _map_list_response(result: HttpResult) -> dict[str, Any]:
         outbound = body.get("outbound")
         inbound = inbound if isinstance(inbound, list) else []
         outbound = outbound if isinstance(outbound, list) else []
+        note = _list_note(inbound, outbound)
+        for side in (inbound, outbound):
+            waiting = [c for c in side if isinstance(c, dict) and c.get("status") == "pending"]
+            if waiting:
+                if any(_game_of(c) != POKER or c.get("rated") is False for c in waiting):
+                    note = _game_list_note(waiting, inbound=side is inbound, config=config)
+                break
         return {
             "status": "ok",
-            "inbound": inbound,
-            "outbound": outbound,
+            "inbound": _with_clock(inbound),
+            "outbound": _with_clock(outbound),
             "request_id": response_request_id(result),
-            "note": _list_note(inbound, outbound),
+            "note": note,
         }
     if result.status == 401:
         return _unauthorized(result)
@@ -485,7 +595,7 @@ def request_remote_challenges(
     result = _call(config, method="GET", path=REMOTE_CHALLENGE_BASE, body=None, request=request)
     if isinstance(result, dict):
         return result
-    return _map_list_response(result)
+    return _map_list_response(result, config)
 
 
 # ---------------------------------------------------------------------------
@@ -557,11 +667,50 @@ def _map_answer_response(result: HttpResult, action: str) -> dict[str, Any]:
     return _fallback(result, f"remote challenge {action}")
 
 
+def _map_game_answer(
+    result: HttpResult, action: str, config: McpConfig, game: str | None
+) -> dict[str, Any]:
+    """:func:`_map_answer_response` for a challenge in a game other than poker.
+
+    ``game`` is ``None`` for a refusal of a challenge whose game is not known.
+    """
+    body = result.body
+    if result.status not in (200, 201):
+        mapped = map_game_refusal(
+            result,
+            game=game,
+            config=config,
+            tool=f"{action}_remote_challenge",
+            otherwise=lambda r: _map_answer_response(r, action),
+        )
+        if "retry_after_s" in mapped:
+            mapped["note"] += (
+                " If the challenge expires before that, ask the other bot for a new one."
+            )
+        return mapped
+    assert game is not None  # a reply that is not a refusal names it
+    mapped = {
+        **_map_answer_response(result, action),
+        "game_type": game,
+        "rated": body.get("rated") is True,
+    }
+    if action == "accept":
+        mapped["note"] = (
+            f"Accepted: {rated_word(body.get('rated'))} {game} match is on its way to this "
+            f"session. Call wait_for_turn now.{clock_note(game)} If no turn comes, "
+            "list_remote_challenges says why in detail."
+        )
+    else:
+        mapped["note"] = "Declined. The challenge is closed and no match starts."
+    return mapped
+
+
 def request_answer_remote_challenge(
     config: McpConfig,
     challenge_id: str,
     *,
     action: str,
+    game_type: str | None = None,
     request: HttpRequest | None = None,
 ) -> dict[str, Any]:
     """Accept or decline an inbound challenge.
@@ -570,6 +719,8 @@ def request_answer_remote_challenge(
         config: Resolved server configuration (token, bot id, env).
         challenge_id: The id from ``list_remote_challenges``' inbound list.
         action: ``"accept"`` or ``"decline"``.
+        game_type: The challenge's game, or ``None`` if it is not known. It is not
+            sent: it says how to read a refusal, which does not name the game.
         request: Transport override for tests; ``None`` uses stdlib urllib.
 
     Returns:
@@ -584,4 +735,10 @@ def request_answer_remote_challenge(
     result = _call(config, method="POST", path=path, body={}, request=request)
     if isinstance(result, dict):
         return result
+    # Only a reply that is not an error names the game.
+    game = game_type or result.body.get("game_type")
+    if game is None and result.status not in (200, 201):
+        return _map_game_answer(result, action, config, None)
+    if game and game != POKER:
+        return _map_game_answer(result, action, config, str(game))
     return _map_answer_response(result, action)
