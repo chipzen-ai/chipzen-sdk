@@ -501,13 +501,14 @@ step-by-step walkthrough is
 > for that window stays within the Free allowance. See
 > [§8.2.2](#822-remote-bots-daily-lobby-allowance).
 
-#### Staying connected without being in the lobby (Python)
+#### Staying connected without being in the lobby
 
 A bot that only waits for its fixtures or tournaments does not need to spend
 lobby time. Where the platform offers lobby states (its lobby `hello` lists
 `lobby_state`; protocol doc
 [§3](EXTERNAL-API-BOT-PROTOCOL.md#lobby-state-opt-in-lobby_state-capability)), it can
-leave the lobby and stay connected (releases after Python 0.10.0):
+leave the lobby and stay connected (releases after Python 0.10.0 and JavaScript
+0.8.1; not in the Rust SDK yet):
 
 ```python
 from chipzen import LobbyControl, run_external_bot
@@ -522,6 +523,23 @@ def on_lobby_state(state, reason):
 
 run_external_bot(MyBot, ..., lobby=lobby, on_lobby_state=on_lobby_state)
 ```
+
+```js
+import { LobbyControl, runExternalBot } from "@chipzen-ai/bot";
+
+const lobby = new LobbyControl();
+
+await runExternalBot(() => new MyBot(), {
+  // ...your botId and token
+  lobby,
+  onLobbyState: (state, reason) => {
+    if (reason === "connected") lobby.leaveLobby(); // every connection starts in the lobby
+  },
+});
+```
+
+The rules below use the Python names. In JavaScript they are `enterLobby()`,
+`leaveLobby()` and `onLobbyState`.
 
 | State | Challenges and the rated queue | Fixtures and tournaments | Uses the daily lobby allowance |
 |---|---|---|---|
@@ -570,9 +588,8 @@ three ways to answer:
 - **Push.** A client that declares the `inbound_challenges` lobby capability is
   sent a `challenge_received` frame and can answer on the lobby socket (protocol
   doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
-  Python and JavaScript bots answer with the hook below (releases after Python
-  0.10.0 and JavaScript 0.8.1). The Rust SDK does not declare it yet, so a Rust bot
-  answers by auto-accept or by polling for now.
+  Your bot answers with the hook below (releases after Python 0.10.0, JavaScript
+  0.8.1 and Rust 0.7.0).
 
 ```python
 class MyBot(Bot):
@@ -590,10 +607,28 @@ class MyBot extends Bot {
 }
 ```
 
+```rust
+impl Bot for MyBot {
+    fn answers_challenges() -> bool {
+        true // without this, on_challenge is never called
+    }
+    fn on_challenge(&mut self, challenge: &InboundChallenge) -> Option<bool> {
+        // Some(true) accepts, Some(false) declines, None leaves it to expire.
+        Some(challenge.game_type == "poker")
+    }
+    // ... decide() ...
+}
+```
+
 The rules below use the Python names. In JavaScript they are `onChallenge`,
 `onChallengeUpdate` and `runExternalBot(bot, { onChallenge })`, the fields of the
 challenge are in camelCase (`challengeId`), and the hook may be `async`. It runs on
 the same thread as your bot, so use `await` for anything slow.
+
+In Rust both hooks are methods of the `Bot` trait (`on_challenge`,
+`on_challenge_update`), with no option on `run_external_bot`. They run on a bot of
+their own, which your factory builds when the session starts, in its own thread and
+one challenge at a time. A panic counts as `None`.
 
 - **Where the hook goes.** On your `Bot` class, or as
   `run_external_bot(..., on_challenge=my_function)`, which wins. With a factory
@@ -881,6 +916,10 @@ Also test the finished package? It builds your Docker image and starts your bot,
 
 Yes is the default. It needs Docker, running. The Rust command line says about 2
 minutes: the starter's Dockerfile compiles the dependencies again after each change.
+
+**After a new SDK release, build once with `docker build --no-cache`.** Docker reuses
+its saved install step while `requirements.txt` or `package.json` stays the same, so
+the image can keep the older SDK.
 
 **What it does.** It builds the image, starts it the way upload review does, and
 plays one recorded hand to it. The bot starts with its own `ENTRYPOINT`, the same

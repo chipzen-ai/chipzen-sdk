@@ -13,13 +13,6 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Bot } from "../src/bot.js";
-import {
-  type ExternalConnection,
-  runExternalBot,
-  type RunExternalBotOptions,
-  type Transport,
-} from "../src/external.js";
 import {
   _setHookTimeoutMs,
   HOOK_TIMEOUT_MS,
@@ -27,10 +20,19 @@ import {
   ownChallengeHook,
   parseInboundChallenge,
 } from "../src/lobby_challenges.js";
-import { Action } from "../src/models.js";
-import { RetryPolicy } from "../src/retry.js";
 import { runExternalCli } from "../src/run_external.js";
 import { VERSION } from "../src/version.js";
+import {
+  type Condition,
+  DROP,
+  EVICT,
+  type Frame,
+  Lobby,
+  PING,
+  PlainBot,
+  play,
+  run,
+} from "./lobby-harness.js";
 
 const cli = vi.hoisted(() => ({ options: undefined as Record<string, unknown> | undefined }));
 vi.mock("../src/external.js", async (importOriginal) => {
@@ -46,14 +48,8 @@ vi.mock("../src/external.js", async (importOriginal) => {
   };
 });
 
-type Frame = Record<string, unknown>;
-type Condition = (lobby: Lobby) => boolean;
-
 const HELLO: Frame = { type: "hello", endpoint: "lobby", capabilities: ["inbound_challenges"] };
 const OLD_HELLO: Frame = { type: "hello", endpoint: "lobby" };
-const PING: Frame = { type: "ping" };
-const EVICT: Frame = { type: "evict" };
-const DROP = null;
 const CHALLENGE: Frame = {
   type: "challenge_received",
   challenge_id: "c1",
@@ -70,77 +66,15 @@ const CHALLENGE: Frame = {
 const ACCEPT = { type: "challenge_accept", challenge_id: "c1" };
 const DECLINE = { type: "challenge_decline", challenge_id: "c1" };
 
-class PlainBot extends Bot {
-  decide(): Action {
-    return Action.fold();
-  }
-}
 class YesBot extends PlainBot {
   override onChallenge(): boolean {
     return true;
   }
 }
 
-/** One scripted lobby connection; records what the bot sent. */
-class Lobby implements ExternalConnection {
-  sent: Frame[] = [];
-  /** Frame types whose send fails, as on a socket that just closed. */
-  failing: string[] = [];
-  constructor(private readonly script: Array<Frame | Condition | null>) {}
-  send(data: string): void {
-    const frame = JSON.parse(data) as Frame;
-    if (this.failing.includes(frame.type as string)) throw new Error("socket closed");
-    this.sent.push(frame);
-  }
-  close(): void {}
-  reader = {
-    next: async (): Promise<string | null> => {
-      while (typeof this.script[0] === "function") {
-        while (!this.script[0](this)) await new Promise((r) => setTimeout(r, 1));
-        this.script.shift();
-      }
-      const item = this.script.shift() as Frame | null | undefined;
-      return item ? JSON.stringify(item) : null;
-    },
-  };
-  get kinds(): unknown[] {
-    return this.sent.map((m) => m.type);
-  }
-  get answers(): Frame[] {
-    return this.sent.filter((m) => /^challenge_(accept|decline)$/.test(String(m.type)));
-  }
-  get declared(): unknown[] {
-    return this.sent.filter((m) => m.type === "hello").map((m) => m.capabilities);
-  }
-}
-
-async function run(bot: Bot, lobbies: Lobby[], options: RunExternalBotOptions = {}): Promise<void> {
-  const pending = [...lobbies];
-  const transport: Transport = async () => pending.shift()!;
-  await runExternalBot(bot, {
-    url: "wss://staging.chipzen.ai/ws/external/bot/test-bot-uuid",
-    token: "cz_extbot_x",
-    retryPolicy: new RetryPolicy({
-      maxReconnectAttempts: 3,
-      initialBackoffMs: 1,
-      maxBackoffMs: 1,
-    }),
-    transport,
-    ...options,
-  });
-}
-
-async function play(
-  bot: Bot,
-  script: Array<Frame | Condition | null>,
-  options: RunExternalBotOptions = {},
-): Promise<Lobby> {
-  const lobby = new Lobby(script);
-  await run(bot, [lobby], options);
-  return lobby;
-}
-
-const answered: Condition = (lobby) => lobby.answers.length > 0;
+const answers = (lobby: Lobby): Frame[] =>
+  lobby.sent.filter((m) => /^challenge_(accept|decline)$/.test(String(m.type)));
+const answered: Condition = (lobby) => answers(lobby).length > 0;
 let lines: string[] = [];
 const logged =
   (text: string): Condition =>
@@ -212,7 +146,7 @@ describe("answers", () => {
         return answer;
       },
     });
-    expect(lobby.answers).toEqual([frame]);
+    expect(answers(lobby)).toEqual([frame]);
     expect(lobby.declared).toEqual([["inbound_challenges"]]);
     expect(seen).toEqual([
       {
@@ -234,7 +168,7 @@ describe("answers", () => {
     const lobby = await play(new PlainBot(), [HELLO, CHALLENGE, answered, EVICT], {
       onChallenge: async () => true,
     });
-    expect(lobby.answers).toEqual([ACCEPT]);
+    expect(answers(lobby)).toEqual([ACCEPT]);
   });
 
   it.each([
@@ -275,7 +209,7 @@ describe("answers", () => {
       ],
       { onChallenge: () => late },
     );
-    expect(lobby.answers).toEqual([]);
+    expect(answers(lobby)).toEqual([]);
   });
 
   it("a hook that blocks past its time sends nothing", async () => {
@@ -291,7 +225,7 @@ describe("answers", () => {
         },
       },
     );
-    expect(lobby.answers).toEqual([]);
+    expect(answers(lobby)).toEqual([]);
   });
 
   it.each([
@@ -316,7 +250,7 @@ describe("answers", () => {
       onChallenge,
     });
     expect(onChallenge).not.toHaveBeenCalled();
-    expect(lobby.answers).toEqual([]);
+    expect(answers(lobby)).toEqual([]);
   });
 
   it("the heartbeat is answered while the hook thinks", async () => {
@@ -338,7 +272,7 @@ describe("answers", () => {
     const challenge = { ...CHALLENGE, auto_accepted: true };
     const lobby = await play(new PlainBot(), [HELLO, challenge, PING, EVICT], { onChallenge });
     expect(onChallenge).not.toHaveBeenCalled();
-    expect(lobby.answers).toEqual([]);
+    expect(answers(lobby)).toEqual([]);
     expect(lines.some((line) => line.includes("auto_accepted=true"))).toBe(true);
   });
 
@@ -346,14 +280,14 @@ describe("answers", () => {
     const lobby = new Lobby([HELLO, CHALLENGE, logged("the connection closed"), EVICT]);
     lobby.failing = ["challenge_accept"];
     await run(new YesBot(), [lobby]);
-    expect(lobby.answers).toEqual([]);
+    expect(answers(lobby)).toEqual([]);
   });
 
   it("a session that ends drops a hook that is still running", async () => {
     const lobby = await play(new PlainBot(), [HELLO, CHALLENGE, EVICT], {
       onChallenge: () => new Promise(() => {}),
     });
-    expect(lobby.answers).toEqual([]);
+    expect(answers(lobby)).toEqual([]);
   });
 });
 
@@ -465,7 +399,7 @@ describe("whose hook", () => {
     const lobby = await play(new YesBot(), [HELLO, CHALLENGE, answered, EVICT], {
       onChallenge: () => false,
     });
-    expect(lobby.answers).toEqual([DECLINE]);
+    expect(answers(lobby)).toEqual([DECLINE]);
   });
 
   it.each([

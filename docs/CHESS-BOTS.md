@@ -37,7 +37,8 @@ smaller (48 s against White's 60 s). A match plays it only when its
 
 **No chess rules in the SDK.** Chipzen's chess engine runs on the platform
 only. The SDK never works out which moves are legal: every request lists them.
-Test your bot on Chipzen once chess is live; the SDK has no local simulator.
+To see your bot play, test it on Chipzen, where chess is in beta; the SDK has no
+local simulator.
 
 ### Colour-reversed pairs
 
@@ -210,7 +211,8 @@ What the Python SDK does for you:
 
 ## 5. The starters
 
-**Have a UCI engine? Plug it in as is.** With Docker running:
+**Have a UCI engine? Plug it in.** [Section 5.2](#52-what-the-engine-must-support)
+says what it must support. With Docker running:
 
 ```
 chipzen-sdk chess-pack ./my-engine
@@ -243,12 +245,13 @@ changes `/bot/engine/net.nnue` to a Windows path otherwise. PowerShell needs not
 |---|---|
 | `--with <path>` | A file or folder the engine loads. In the image it is `/bot/engine/<name>`. Repeatable. |
 | `--option Name=Value` | A UCI option, sent at start-up. Repeatable. `Threads=1` and `Hash=64` are set unless you change them. |
+| `--clock-times` | Send the engine the clocks (`go wtime ... btime ...`) in place of `go movetime`, for an engine that reads only the clock (section 5.2). |
 | `--name <name>` | The package's name, in place of the engine file's. |
 | `--out <folder>` | Where the bot folder and the file go. Default: the current folder. |
 | `--no-build` | Stop when the bot folder is ready, to change `bot.py` first. Needs no Docker, and does not run the engine. |
 | `--force` | Replace the files an earlier `chess-pack` wrote, with any changes you made to them. Your other files stay. |
 
-`chess-pack` is in `chipzen-bot` from 0.10.0.
+`chess-pack` is in `chipzen-bot` from 0.10.0, `--clock-times` from the release after it.
 
 Both starters are in [`packages/python/starters/chess/`](../packages/python/starters/chess/).
 
@@ -280,25 +283,60 @@ In `bot.py`, replace the `LegalMover` class with this one. Then change
 |---|---|
 | Before connecting (`start_engine()`, which the starter's `main()` calls) | `uci` / `uciok`, a `setoption` per `uci_options` entry, `ucinewgame`, `isready` / `readyok` |
 | Match start (in a background thread) | `ucinewgame`, `isready` / `readyok` (and the start-up above if the engine is not running yet) |
-| Each move | `position fen <start_fen> moves <moves...>`, then `go movetime <ms>` |
+| Each move | `position fen <start_fen> moves <moves...>`, then `go movetime <ms>`, or the clocks with `clock_times = True` |
 | Answer | `bestmove e2e4` becomes `{"action": "move", "params": {"move": "e2e4"}}` |
 | Match end | `quit` |
 
 `<ms>` is the window plus `my_bank_ms / moves_to_go`, less the margins, and
 never more than the request allows. When fewer moves than `moves_to_go` are
 left before the ply cap (`state.own_moves_left`), the bank is shared over
-those instead. To let the engine manage its own clock,
-override `go_command(state)` and return the clock form,
-`go wtime <ms> btime <ms> winc <window_ms> binc <window_ms>`, with White's and
-Black's banks taken from `my_bank_ms` and `opp_bank_ms` by `state.side`.
+those instead.
+
+With `clock_times = True` in `bot.py` (what `chess-pack --clock-times` writes) the
+engine gets `go wtime <ms> btime <ms> winc <ms> binc <ms>` and decides itself how long
+it thinks. UCI has no word for the free window, so each side's time is its bank plus
+the window, and the window is also the increment; the margins are taken off your own
+numbers. The bridge sends `stop` when a move has used the window and half of the bank,
+so that a search that hangs does not cost all of it. To send something else, override
+`go_command(state)`.
 
 The bridge plays `fallback_move(state)` and logs a warning when the engine
 answers a move that is not in `legal_moves`, answers `bestmove (none)`, gives
 no answer in time (it sends `stop` and drops the late answer before the next
-search), or has crashed (it restarts the engine at the next move). Set the
+search), or has crashed (it restarts the engine at the next move). An engine that has
+not answered once after 3 moves is not asked again in that match: one error in the log
+says so and names `--clock-times`, and every move is the fallback. Set the
 engine with `engine_path` or the `CHIPZEN_UCI_ENGINE` environment variable.
 
 Check your engine's licence before you put it in a bot image.
+
+### 5.2 What the engine must support
+
+| Command | What the engine must do |
+|---|---|
+| `uci` | Answer `uciok` within 10 seconds, together with `isready`. |
+| `setoption name <name> value <value>` | Set the option, or ignore one it does not have. `Threads` and `Hash` are always sent. |
+| `isready` | Answer `readyok`. |
+| `ucinewgame` | Accept it. No answer. |
+| `position fen <FEN> moves <moves...>` | Set up the position. The bridge always sends the FEN form, never `startpos`, and leaves out `moves` before the first move. |
+| `go movetime <ms>` | Answer `bestmove <move>` within that time. |
+| `go wtime <ms> btime <ms> winc <ms> binc <ms>` | The same, in a time the engine chooses. Only with `--clock-times`, which then replaces `go movetime`. |
+| `stop` | Answer `bestmove` at once. An engine that does not read commands while it searches loses only the moves on which it is late. |
+| `quit` | Exit. |
+
+- Moves are in UCI form, in lower case: `e2e4`, `e7e8q`, castling as `e1g1`.
+- Each answer is one line on stdout, flushed at once.
+
+**`go movetime` or the clocks?** Most engines read both; keep the default for those. Some
+small engines, 4ku for example, read only `wtime` and `btime` and never answer
+`go movetime`. Package those with:
+
+```
+chipzen-sdk chess-pack ./my-engine --clock-times
+```
+
+If you are not sure, run the command without the option. An engine that does not answer
+fails the check, and the message names the option.
 
 ## 6. Checking a bot: `chipzen-sdk validate`
 
@@ -308,7 +346,9 @@ fixtures: real `move` requests recorded from Chipzen's chess engine, for White
 and Black, from the start, middle and end of games, with castling, promotion
 and en passant on offer. It judges each answer as the platform does (section
 4), and reports a crash, a change to the state it was handed, and an answer
-slower than the free window (warning) or than `timeout_ms` (failure). The
+slower than `timeout_ms` (failure). Using the bank is normal. `chess_timing` warns
+only when the bank would run out in a long game (80 moves) and the bot does not
+slow down when little of it is left. The
 fixtures are data only: they cannot tell you the legal moves of any other
 position. At the end it offers to test the finished package too
 ([`DEV-MANUAL.md` section 4.3](DEV-MANUAL.md#43-the-package-check)).
@@ -317,13 +357,15 @@ For a `UciBridgeBot`, `validate` runs your engine: `engine/engine` in the bot
 folder (the image's `/bot/engine/engine`), or the one `CHIPZEN_UCI_ENGINE`
 names. `chess_engine` fails, and no move is checked, when the file is missing, is
 not executable, is built for another system or processor than a seat's, or stops
-at the start.
+at the start. It also fails when the engine gives no usable move on more than half of the
+requests, and says what to change; with fewer misses it is a warning.
 
 The engine for the image is a Linux x86-64 program, which Windows and macOS cannot
 run. There `chess_engine` is a warning, the exit code stays 0, and the last line
 says that your engine was not tested. To test it, start Docker and run
 `chipzen-sdk validate <folder> --package-check`: it runs the engine inside your
-image, as `chess-pack` does. You can also set `CHIPZEN_UCI_ENGINE` to a build of
+image, as `chess-pack` does. After a new SDK release, run `docker build --no-cache`
+once in the bot folder first: Docker may otherwise keep the older SDK in the image. You can also set `CHIPZEN_UCI_ENGINE` to a build of
 the same engine that runs on your computer; the package check then still runs the
 one in the image.
 

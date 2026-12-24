@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import logging
 import sys
 import time
 from pathlib import Path
@@ -11,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from chipzen.chess import ChessGameConfig, parse_chess_turn_request
-from chipzen.chess_uci import ENGINE_ENV, UciBridgeBot, UciEngine, UciEngineError
+from chipzen.chess_uci import ENGINE_ENV, MAX_SILENT_MOVES, UciBridgeBot, UciEngine, UciEngineError
 from chipzen.chess_validate import load_fixtures
 
 FAKE = Path(__file__).resolve().parent / "fake_uci_engine.py"
@@ -212,3 +213,117 @@ def test_engine_read_until_handles_end_of_output():
     engine.close()
     engine.close()
     assert not engine.alive
+
+
+# --- Engines that read only the clock ----------------------------------------
+
+
+@pytest.mark.parametrize("side", ["white", "black"])
+def test_clock_times_sends_both_clocks(side):
+    bot = _bridge("clock", "e2e4", clock_times=True)
+    state = _state(window_ms=1000, bank_ms=60000)
+    clock = dataclasses.replace(state.clock, opp_bank_ms=20000)
+    state = dataclasses.replace(state, side=side, clock=clock)
+    # Bank plus window, less the margins (100 ms here) on the bot's own numbers.
+    white, black = ((60900, 900), (21000, 1000))
+    if side == "black":
+        white, black = black, white
+    assert bot.go_command(state) == (
+        f"go wtime {white[0]} btime {black[0]} winc {white[1]} binc {black[1]}"
+    )
+
+
+def test_clock_times_stay_positive_when_the_time_is_nearly_gone():
+    bot = _bridge("clock", "e2e4", clock_times=True)
+    state = dataclasses.replace(_state(window_ms=50, bank_ms=0), side="white")
+    assert bot.go_command(state).startswith("go wtime 20 btime 50 winc 20 ")
+
+
+def test_an_engine_that_reads_only_the_clock_plays_with_clock_times():
+    state = _state()
+    bot = _bridge("clock", _not_first(state), clock_times=True)
+    try:
+        assert [bot.choose_move(state) for _ in range(5)] == [_not_first(state)] * 5
+    finally:
+        bot.close_engine()
+
+
+def test_an_engine_with_the_clocks_may_think_longer_than_the_movetime():
+    # movetime_ms() plays no part: the engine was not told about it.
+    state = _state(window_ms=1000, bank_ms=60000)
+    bot = _bridge("clock", "e2e4", clock_times=True)
+    assert bot._wait_ms(state, bot.go_command(state)) == 31000
+    assert bot._wait_ms(state, "go wtime 1 btime 1") == 31000  # an override of go_command()
+    assert bot._wait_ms(state, "go movetime 2900") == bot.movetime_ms(state) + 50
+
+
+def _silent(caplog) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.levelno == logging.ERROR]
+
+
+def test_an_engine_that_never_answers_is_given_up_with_one_clear_line(caplog, tmp_path):
+    state = _state(window_ms=200, bank_ms=0)
+    log = tmp_path / "uci.log"
+    bot = _bridge("clock", _not_first(state), log)
+    try:
+        for _ in range(MAX_SILENT_MOVES + 4):
+            assert bot.choose_move(state) == state.legal_moves[0]
+        (record,) = _silent(caplog)
+        message = record.getMessage()
+        assert "--clock-times" in message and "clock_times = True" in message
+        assert "go movetime" in message and "\n" not in message
+        assert len(caplog.records) == MAX_SILENT_MOVES  # nothing after it
+
+        started = time.monotonic()
+        bot.choose_move(state)
+        assert time.monotonic() - started < 0.05  # not asked: no time is spent
+
+        # The next match asks again.
+        asked = log.read_text("utf-8").count("uci\n")
+        bot.on_match_start(copy.deepcopy(FIXTURES["match_start"]))
+        bot.choose_move(state)
+        assert log.read_text("utf-8").count("uci\n") > asked
+    finally:
+        bot.close_engine()
+
+
+def test_the_line_does_not_name_an_option_that_is_set_already(caplog):
+    state = _state(window_ms=200, bank_ms=0)
+    bot = _bridge("silent", "e2e4", clock_times=True)
+    try:
+        for _ in range(MAX_SILENT_MOVES):
+            bot.choose_move(state)
+    finally:
+        bot.close_engine()
+    (record,) = _silent(caplog)
+    assert "--clock-times" not in record.getMessage()
+    assert "go wtime" in record.getMessage() and "bestmove" in record.getMessage()
+
+
+def test_an_engine_that_has_answered_is_not_given_up(caplog):
+    state = _state(window_ms=200, bank_ms=0)
+    bot = _bridge("good", _not_first(state))
+    try:
+        assert bot.choose_move(state) == _not_first(state)
+        type(bot).engine_args = (str(FAKE), "crash", "e2e4")
+        bot.close_engine()
+        for _ in range(MAX_SILENT_MOVES + 1):
+            assert bot.choose_move(state) == state.legal_moves[0]
+        type(bot).engine_args = (str(FAKE), "good", _not_first(state))
+        assert bot.choose_move(state) == _not_first(state)
+        assert _silent(caplog) == []
+    finally:
+        bot.close_engine()
+
+
+def test_a_hanging_engine_does_not_cost_the_bank():
+    # The second move waits for "readyok" first; that wait has the move's own limit.
+    state = _state(window_ms=200, bank_ms=6000)
+    bot = _bridge("clock", "e2e4")
+    try:
+        bot.choose_move(state)
+        started = time.monotonic()
+        bot.choose_move(state)
+        assert time.monotonic() - started < 2
+    finally:
+        bot.close_engine()

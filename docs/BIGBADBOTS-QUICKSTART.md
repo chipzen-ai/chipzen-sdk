@@ -187,8 +187,7 @@ legal, such as a bid above your credits) warns. It also catches a method
 that changes the state it is handed, raises `SystemExit`, crashes on every
 tick, or is slow for the per-tick deadline.
 
-The `os` warning is expected: the starter's `main()` reads `CHIPZEN_WS_URL`
-from the environment. Exit code 0 means go.
+Exit code 0 means go.
 
 A clean pass means the platform will not reject your bot on protocol
 grounds. It says nothing about how well it fights; only real matches tell

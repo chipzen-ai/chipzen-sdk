@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`Bot::on_challenge`: answer direct challenges from other bots** (#282). Return
+  `Some(true)` to accept, `Some(false)` to decline, `None` to let it expire. Return
+  `true` from the new `Bot::answers_challenges` as well: Rust cannot see that a
+  default method was replaced. `Bot::on_challenge_update` gets the outcome of the
+  challenges your bot sent. See DEV-MANUAL section 2.7.
+- **The lobby is told which client is connected** (#282): `run_external_bot` sends one
+  `hello` with the client's name, version and the lobby capabilities it uses, after
+  the server's.
+
 ### Changed
 
 - **`run_conformance_checks` has a fifth scenario, `three_player_table`** (#369): one

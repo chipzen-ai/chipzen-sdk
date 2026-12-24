@@ -121,8 +121,7 @@ An uploaded bot is started by the platform, which hands it its match URL
 (`CHIPZEN_WS_URL`), so the image itself needs no prod or staging setting.
 Before you build, run `chipzen validate .` in this folder: it hands each
 method real requests from recorded matches and judges every answer the way
-the server does. The `imports: ... os` warning is expected (`main()` reads
-`CHIPZEN_WS_URL`). The platform's review then runs its own checks on the
+the server does. The platform's review then runs its own checks on the
 upload. After that, challenge the platform bots and read the replays (see
 [`BIGBADBOTS-QUICKSTART.md`](../../../../../docs/BIGBADBOTS-QUICKSTART.md)
 section 9).

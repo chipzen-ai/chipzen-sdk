@@ -73,6 +73,12 @@ _PARSERS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
 #: Layer 1 cap on a bot message, as sent (TRANSPORT-PROTOCOL section 3.5).
 MAX_BOT_MESSAGE_BYTES = 4096
 
+#: The moves of one seat in a long game. A bank that lasts this many is enough.
+LONG_GAME_MOVES = 80
+#: With a tenth of the bank left, a bot that spends more than a tenth of that on
+#: one move does not adapt to its clock.
+LOW_BANK_DIVISOR = 10
+
 
 def judge_answer(request: Mapping[str, Any], message: object) -> tuple[str, str | None]:
     """How the platform treats ``message`` (a decoded ``turn_action``) for ``request``.
@@ -138,6 +144,50 @@ def _answer_of(bot: ChipzenBot, state: Any) -> object:
     return answer
 
 
+def _bank_warning(
+    bot: ChipzenBot,
+    parse: Callable[[Mapping[str, Any]], Any],
+    requests: Sequence[Mapping[str, Any]],
+    spent: Sequence[tuple[float, int]],
+) -> str | None:
+    """Why the bank would not last for a long game, or ``None`` if it would.
+
+    ``spent`` has, per answer, the bank it used (ms) and its request's index. The
+    recorded requests have a full bank, so a bot that seems to spend too much is
+    asked one of them again with little bank left: an engine that shares out its
+    clock slows down there.
+    """
+    mean_ms = sum(ms for ms, _ in spent) / len(spent)
+    slow = sorted(item for item in spent if item[0] > 0)
+    if not slow:
+        return None
+    request = copy.deepcopy(dict(requests[slow[len(slow) // 2][1]]))
+    clock = request["state"]["clock"]
+    bank_ms = clock["my_bank_ms"]
+    if mean_ms * LONG_GAME_MOVES <= bank_ms:
+        return None
+    low_ms = bank_ms // LOW_BANK_DIVISOR
+    clock["my_bank_ms"] = low_ms
+    request["timeout_ms"] = clock["window_ms"] + low_ms
+    state = parse(request)
+    start = time.perf_counter()
+    try:
+        _answer_of(bot, state)
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:  # noqa: BLE001 - SystemExit included, on purpose
+        return f"with {low_ms / 1000:g}s of the bank left the bot raised {_short(exc)}"
+    used_ms = (time.perf_counter() - start) * 1000 - clock["window_ms"]
+    if used_ms * LOW_BANK_DIVISOR <= low_ms:
+        return None
+    return (
+        f"the bank would run out in a long game: a move uses {mean_ms:.0f}ms of it on average, "
+        f"so {bank_ms / 1000:g}s last about {bank_ms / mean_ms:.0f} moves, and with "
+        f"{low_ms / 1000:g}s left a move still used {used_ms:.0f}ms. Spend less when "
+        "state.clock.my_bank_ms is low"
+    )
+
+
 def _snapshot(state: Any) -> str:
     return json.dumps(state.to_state(), sort_keys=True)
 
@@ -167,11 +217,11 @@ def run_chess_checks(
     rejected: list[str] = []
     crashes: list[str] = []
     mutated: list[str] = []
-    slow: list[str] = []
+    spent: list[tuple[float, int]] = []
     over_budget: list[str] = []
     margin = getattr(bot, "send_margin_ms", 150)
-    for pair in data["pairs"]:
-        request = pair["request"]
+    requests = [pair["request"] for pair in data["pairs"]]
+    for index, request in enumerate(requests):
         where = str(request.get("request_id"))
         try:
             state = parse(request)
@@ -193,8 +243,7 @@ def run_chess_checks(
             mutated.append(where)
         if elapsed_ms > state.timeout_ms - margin:
             over_budget.append(f"{where}: {elapsed_ms:.0f}ms")
-        elif elapsed_ms > state.clock.window_ms:
-            slow.append(f"{where}: {elapsed_ms:.0f}ms")
+        spent.append((max(0.0, elapsed_ms - state.clock.window_ms), index))
         verdict, code = judge_answer(request, answer)
         if verdict != "ok":
             rejected.append(f"{where} ({state.side}): {_short(answer, 60)} -> {code}")
@@ -242,13 +291,14 @@ def run_chess_checks(
                 f"so the SDK would send the fallback move: {'; '.join(over_budget[:3])}",
             )
         )
-    elif slow:
+    elif spent and (warning := _bank_warning(bot, parse, requests, spent)):
+        results.append(("warn", f"{game}_timing", warning))
+    elif used := sum(1 for ms, _ in spent if ms > 0):
         results.append(
             (
-                "warn",
+                "pass",
                 f"{game}_timing",
-                f"{len(slow)} answers took longer than the free window, so each spends bank: "
-                f"{'; '.join(slow[:3])}",
+                f"The bank lasts for a long game ({used} answers used some of it)",
             )
         )
     else:
@@ -373,10 +423,22 @@ def run_uci_engine_checks(
     so here the bot folder stands in for ``/bot``. ``CHIPZEN_UCI_ENGINE`` still wins.
     Adds a ``chess_engine`` result: a failure when no engine starts (the moves
     are then not checked: they would all be the SDK's fallback), or when the
-    engine gave no usable move. A Linux engine on a computer that cannot run one
-    is a warning, because nothing is wrong with it; see :func:`engine_not_tested`.
+    engine gave no usable move on more than half of the requests. A Linux engine on
+    a computer that cannot run one is a warning, because nothing is wrong with it;
+    see :func:`engine_not_tested`.
     """
     name = f"{game}_engine"
+    if getattr(bot, "clock_times", False) and not hasattr(UciBridgeBot, "clock_times"):
+        # Only inside an image, whose SDK can be older than this module.
+        return [
+            (
+                "fail",
+                name,
+                "bot.py sets clock_times, but the chipzen-bot in the image is too old to know "
+                "it, so the engine would get go movetime. Ask for a newer chipzen-bot in "
+                "requirements.txt. No move was tested.",
+            )
+        ]
     path = bot.engine_path or ""
     shown = ""
     if bot_dir is not None and path.startswith(_IMAGE_BOT_DIR) and not Path(path).exists():
@@ -431,11 +493,22 @@ def run_uci_engine_checks(
 
     asked = len(load_fixtures(game)["pairs"])
     if fallbacks:
-        severity = "fail" if fallbacks >= asked else "warn"
+        severity = "fail" if fallbacks * 2 > asked else "warn"
         message = (
             f"The engine started ({command[0]}) but gave no usable move on {fallbacks} of {asked} "
             "requests, so the SDK played its fallback move there. See the messages above."
         )
+        if severity == "fail" and not getattr(bot, "clock_times", False):
+            message += (
+                " If the engine gives no answer at all, it may read only the clock (wtime and "
+                "btime) and not go movetime: use chess-pack's --clock-times, or set clock_times = "
+                "True in bot.py."
+            )
+        elif severity == "fail":
+            message += (
+                " The engine must answer 'go wtime <ms> btime <ms> winc <ms> binc <ms>' with "
+                "'bestmove <move>'."
+            )
         return [(severity, name, message), *results]
     return [("pass", name, f"The engine answered every request ({command[0]})"), *results]
 

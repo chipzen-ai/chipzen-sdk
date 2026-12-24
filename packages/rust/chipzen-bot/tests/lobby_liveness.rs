@@ -199,6 +199,7 @@ async fn test_pinging_lobby_is_not_reconnected() {
             next_json(&mut ws).await; // authenticate
             let hello = json!({"type": "hello", "endpoint": "lobby"});
             ws.send(Message::Text(hello.to_string())).await.unwrap();
+            next_json(&mut ws).await; // the client's hello
             for _ in 0..8 {
                 // 8 x 100ms = 4x the 200ms silence timeout.
                 tokio::time::sleep(Duration::from_millis(100)).await;
