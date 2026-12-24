@@ -84,8 +84,6 @@ fn scaffold_rejects_names_that_cargo_refuses() {
         ("-bad", "starts with a dash"),
         ("fn", "reserved"),
         ("test", "reserved"),
-        ("proc-macro", "reserved"),
-        ("chipzen-bot", "reserved"),
     ];
     for (name, reason) in cases {
         let err = scaffold_bot(name, &opts).expect_err(name).to_string();

@@ -177,4 +177,5 @@ The `chipzen-sdk init` scaffold pin lives in
 [`chipzen-sdk/src/scaffold.rs`](chipzen-sdk/src/scaffold.rs). It is only
 read by projects scaffolded from a published CLI, which is always
 published after the matching `chipzen-bot`, so it moves straight to the
-new minor in the bump PR.
+new minor in the bump PR. So do the versions in
+[`chipzen-sdk/Cargo.toml`](chipzen-sdk/Cargo.toml) and [`README.md`](README.md).
