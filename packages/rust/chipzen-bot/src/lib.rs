@@ -30,6 +30,9 @@
 //! # Ok(()) }
 //! ```
 //!
+//! For **Big Bad Bots** (robot fighting), implement [`BigBadBotsBot`] instead: one
+//! method per phase, see [`bigbadbots`].
+//!
 //! To run a bot on the **external-API remote-play** path (your machine,
 //! the platform matches and dispatches you), use
 //! [`run_external_bot`] with a `cz_extbot_` token — see its docs.
@@ -41,6 +44,17 @@
 //!
 //! [`docs/protocol/`]: https://github.com/chipzen-ai/chipzen-sdk/tree/main/docs/protocol
 
+/// Compiles the Rust in the Big Bad Bots guides. `cargo test` in the repo runs
+/// this; the published crate has neither file.
+#[cfg(doctest)]
+mod guides {
+    #[doc = include_str!("../../../../docs/BIGBADBOTS-QUICKSTART-RUST.md")]
+    mod quickstart {}
+    #[doc = include_str!("../../starters/bigbadbots/AGENTS.md")]
+    mod agents {}
+}
+
+pub mod bigbadbots;
 mod bot;
 mod client;
 mod close_codes;
@@ -56,6 +70,7 @@ mod models;
 mod replaced;
 mod retry;
 
+pub use bigbadbots::BigBadBotsBot;
 pub use bot::Bot;
 pub use client::{
     default_user_agent, run_bot, MessageReader, MessageWriter, RunBotOptions, SessionContext,

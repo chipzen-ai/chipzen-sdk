@@ -23,6 +23,7 @@ toml = { workspace = true }
 url = { workspace = true }
 async-trait = { workspace = true }
 thiserror = { workspace = true }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

@@ -6,6 +6,7 @@
 //! `#[doc(hidden)]` for the conformance harness — they are not part
 //! of the supported API.
 
+use crate::bigbadbots::session as bigbadbots;
 use crate::bot::Bot;
 use crate::close_codes::{protocol_close_log, terminal_close_of};
 use crate::error::Error;
@@ -40,6 +41,11 @@ pub(crate) fn seat_replaced_log(match_id: &str) -> String {
         "chipzen-sdk: match {match_id}: seat taken over by another connection of this bot; \
          not reconnecting"
     )
+}
+
+/// The one line logged when a match is over for this bot without a result.
+pub(crate) fn match_over_log(match_id: &str, error: &Error) -> String {
+    format!("chipzen-sdk: match {match_id}: {error}; not reconnecting")
 }
 
 const DEFAULT_CLIENT_NAME: &str = "chipzen-sdk-rust";
@@ -95,6 +101,8 @@ pub struct RunBotOptions {
     /// branch on `state.is_draw_phase`, see [`crate::Bot::decide_draw`]) and
     /// `ofc` (Pineapple OFC: branch on `"place"` in `state.valid_actions`,
     /// see [`crate::Bot::decide_placement`]).
+    ///
+    /// A [`crate::BigBadBotsBot`] declares `["bigbadbots"]` when this is `None`.
     pub supported_games: Option<Vec<String>>,
 }
 
@@ -166,9 +174,13 @@ impl SessionContext {
 /// `safe_mode = false`. Returns [`Error::ProtocolClose`] at once, logged once
 /// and never retried, if the server closes with a terminal 4xxx code such as
 /// `4013` (see [`TERMINAL_CLOSE_CODES`](crate::TERMINAL_CLOSE_CODES)).
+///
+/// For a [`BigBadBotsBot`](crate::BigBadBotsBot), also [`Error::GameUnsupported`]
+/// and [`Error::ConnectionLost`], logged once and never retried. The attempts
+/// start again from zero once a connection brought a new request.
 pub async fn run_bot<B: Bot>(
     url: &str,
-    mut bot: B,
+    bot: B,
     options: RunBotOptions,
 ) -> Result<Option<Value>, Error> {
     let match_id = options
@@ -199,6 +211,7 @@ pub async fn run_bot<B: Bot>(
     let policy = options.retry_policy;
     let max_attempts = policy.max_reconnect_attempts;
 
+    let mut player = Player::new(bot, ctx.safe_mode)?;
     let mut retries: u32 = 0;
     loop {
         let result: Result<Option<Value>, Error> = async {
@@ -213,7 +226,7 @@ pub async fn run_bot<B: Bot>(
             let mut writer = WsWriter {
                 inner: &mut write_half,
             };
-            _run_session(&mut reader, &mut writer, &mut bot, &ctx).await
+            player.session(&mut reader, &mut writer, &ctx).await
         }
         .await;
 
@@ -235,7 +248,15 @@ pub async fn run_bot<B: Bot>(
                 eprintln!("{}", protocol_close_log(&ctx.match_id, &e));
                 return Err(e);
             }
+            // The server would refuse a reconnect the same way.
+            Err(e @ (Error::GameUnsupported { .. } | Error::ConnectionLost)) => {
+                eprintln!("{}", match_over_log(&ctx.match_id, &e));
+                return Err(e);
+            }
             Err(err) => {
+                if player.progressed() {
+                    retries = 0; // the session got going: a fresh budget
+                }
                 retries += 1;
                 if retries > max_attempts {
                     return Err(Error::RetriesExhausted {
@@ -245,6 +266,55 @@ pub async fn run_bot<B: Bot>(
                 }
                 let backoff_ms = policy.backoff_ms(retries);
                 tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+            }
+        }
+    }
+}
+
+/// A bot and what the client keeps of its match, for all of its connections.
+pub(crate) enum Player<B> {
+    /// Decides on the session loop.
+    Inline(B),
+    /// Big Bad Bots: decides on a thread of its own.
+    BigBadBots(Box<bigbadbots::Seat>),
+}
+
+impl<B: Bot> Player<B> {
+    pub(crate) fn new(bot: B, safe_mode: bool) -> Result<Self, Error> {
+        Ok(match B::_own_game() {
+            None => Player::Inline(bot),
+            Some(_) => Player::BigBadBots(Box::new(bigbadbots::Seat::new(bot, safe_mode)?)),
+        })
+    }
+
+    /// Whether this game has its own clock, which runs on while the bot is
+    /// not connected.
+    pub(crate) fn has_own_clock(&self) -> bool {
+        matches!(self, Player::BigBadBots(_))
+    }
+
+    /// Whether the last connection of a game with its own clock brought a new
+    /// request. Asking resets it.
+    pub(crate) fn progressed(&mut self) -> bool {
+        match self {
+            Player::Inline(_) => false,
+            Player::BigBadBots(seat) => std::mem::take(&mut seat.progressed),
+        }
+    }
+
+    /// Play one connection.
+    pub(crate) async fn session<R: MessageReader, W: MessageWriter>(
+        &mut self,
+        reader: &mut R,
+        writer: &mut W,
+        ctx: &SessionContext,
+    ) -> Result<Option<Value>, Error> {
+        match self {
+            Player::Inline(bot) => _run_session(reader, writer, bot, ctx).await,
+            Player::BigBadBots(seat) => {
+                let mut replaced =
+                    ReplacedAnswers::new(ctx.token.as_deref(), ctx.ticket.as_deref());
+                bigbadbots::run(reader, writer, seat, ctx, &mut replaced).await
             }
         }
     }
@@ -367,76 +437,16 @@ where
     W: MessageWriter,
     B: Bot,
 {
-    // --- Layer 1 handshake ----------------------------------------------------
-    let mut auth = json!({
-        "type": "authenticate",
-        "match_id": ctx.match_id,
-        "client_name": ctx.client_name,
-        "client_version": ctx.client_version,
-    });
-    if let Some(t) = ctx.token.as_deref().filter(|s| !s.is_empty()) {
-        auth["token"] = Value::String(t.to_string());
-    } else if let Some(t) = ctx.ticket.as_deref().filter(|s| !s.is_empty()) {
-        auth["ticket"] = Value::String(t.to_string());
-    } else {
-        auth["token"] = Value::String(String::new());
-    }
-    writer.send(auth.to_string()).await?;
-
-    let Some(hello_raw) = reader.next().await? else {
-        if reader.close_code() == Some(CLOSE_REPLACED_BY_NEW_CONNECTION) {
-            return Err(Error::SeatReplaced);
-        }
-        if let Some(err) = terminal_close_of(reader) {
-            return Err(err);
-        }
-        return Err(Error::ConnectionClosed {
-            context: "server hello",
-        });
-    };
-    let hello: Value = serde_json::from_str(&hello_raw)?;
-    if hello.get("type").and_then(|v| v.as_str()) == Some("error")
-        && hello.get("code").and_then(|v| v.as_str()) == Some(REPLACED_BY_NEW_CONNECTION)
-    {
-        // Taken over during the handshake; a 4000 close follows.
-        return Err(Error::SeatReplaced);
-    }
-    if hello.get("type").and_then(|v| v.as_str()) != Some("hello") {
+    if let Some(game) = B::_own_game() {
         return Err(Error::Protocol(format!(
-            "expected server hello, got {:?}",
-            hello.get("type")
+            "a {game} bot cannot be driven here; use run_bot() or run_external_bot(), or \
+             run_bigbadbots_checks() to test it"
         )));
     }
-
-    // LAYER2-COMMON section 2: branch on `state_shape` before parsing any
-    // state. An NLHE hello carries no `game` descriptor (shape `None`), so
-    // every poker table keeps the path it has always taken. A shape this
-    // release cannot parse ends the session (as in the Python and JavaScript
-    // SDKs) rather than being read as NLHE.
-    match state_shape_of(&hello) {
-        Err(detail) => {
-            eprintln!("chipzen-sdk: server hello has a malformed game descriptor: {detail}");
-            return Ok(None);
-        }
-        Ok(shape) if !POKER_STATE_SHAPES.contains(&shape) => {
-            eprintln!(
-                "chipzen-sdk: cannot parse state_shape {shape:?}: this SDK release does not \
-                 know it, so it cannot play this table"
-            );
-            return Ok(None);
-        }
-        Ok(_) => {}
+    let supported_games = ctx.supported_games.as_deref();
+    if !handshake(reader, writer, ctx, None, supported_games).await? {
+        return Ok(None);
     }
-
-    let client_hello = ClientHello {
-        client_name: &ctx.client_name,
-        client_version: &ctx.client_version,
-        match_id: &ctx.match_id,
-        supported_versions: SUPPORTED_PROTOCOL_VERSIONS,
-        kind: "hello",
-        supported_games: ctx.supported_games.as_deref(),
-    };
-    writer.send(serde_json::to_string(&client_hello)?).await?;
 
     // --- Message loop ---------------------------------------------------------
     let mut last_seq: i64 = 0;
@@ -606,6 +616,102 @@ where
     Ok(None)
 }
 
+/// The Layer 1 handshake: authenticate, the server's `hello`, the client's.
+/// `plays` is the one `state_shape` the bot plays, `None` for a poker bot.
+/// `false`: this bot cannot play the table, and the client `hello` was not sent.
+pub(crate) async fn handshake<R, W>(
+    reader: &mut R,
+    writer: &mut W,
+    ctx: &SessionContext,
+    plays: Option<&str>,
+    supported_games: Option<&[String]>,
+) -> Result<bool, Error>
+where
+    R: MessageReader,
+    W: MessageWriter,
+{
+    // --- Layer 1 handshake ----------------------------------------------------
+    let mut auth = json!({
+        "type": "authenticate",
+        "match_id": ctx.match_id,
+        "client_name": ctx.client_name,
+        "client_version": ctx.client_version,
+    });
+    if let Some(t) = ctx.token.as_deref().filter(|s| !s.is_empty()) {
+        auth["token"] = Value::String(t.to_string());
+    } else if let Some(t) = ctx.ticket.as_deref().filter(|s| !s.is_empty()) {
+        auth["ticket"] = Value::String(t.to_string());
+    } else {
+        auth["token"] = Value::String(String::new());
+    }
+    writer.send(auth.to_string()).await?;
+
+    let Some(hello_raw) = reader.next().await? else {
+        if reader.close_code() == Some(CLOSE_REPLACED_BY_NEW_CONNECTION) {
+            return Err(Error::SeatReplaced);
+        }
+        if let Some(err) = terminal_close_of(reader) {
+            return Err(err);
+        }
+        return Err(Error::ConnectionClosed {
+            context: "server hello",
+        });
+    };
+    let hello: Value = serde_json::from_str(&hello_raw)?;
+    if hello.get("type").and_then(|v| v.as_str()) == Some("error")
+        && hello.get("code").and_then(|v| v.as_str()) == Some(REPLACED_BY_NEW_CONNECTION)
+    {
+        // Taken over during the handshake; a 4000 close follows.
+        return Err(Error::SeatReplaced);
+    }
+    if hello.get("type").and_then(|v| v.as_str()) != Some("hello") {
+        return Err(Error::Protocol(format!(
+            "expected server hello, got {:?}",
+            hello.get("type")
+        )));
+    }
+
+    // LAYER2-COMMON section 2: branch on `state_shape` before parsing any
+    // state. An NLHE hello carries no `game` descriptor (shape `None`), so
+    // every poker table keeps the path it has always taken. A shape this
+    // release cannot parse ends the session (as in the Python and JavaScript
+    // SDKs) rather than being read as NLHE.
+    let shape = state_shape_of(&hello);
+    match (shape, plays) {
+        (Err(detail), _) => {
+            eprintln!("chipzen-sdk: server hello has a malformed game descriptor: {detail}");
+            return Ok(false);
+        }
+        (Ok(shape), Some(game)) if shape != Some(game) => {
+            eprintln!(
+                "chipzen-sdk: this bot plays only {game}, but the table's state_shape is \
+                 {shape:?}; it cannot play here"
+            );
+            return Ok(false);
+        }
+        (Ok(_), Some(_)) => {}
+        (Ok(shape), None) if !POKER_STATE_SHAPES.contains(&shape) => {
+            eprintln!(
+                "chipzen-sdk: cannot parse state_shape {shape:?}: this SDK release does not \
+                 know it, so it cannot play this table"
+            );
+            return Ok(false);
+        }
+        (Ok(_), None) => {}
+    }
+
+    let client_hello = ClientHello {
+        client_name: &ctx.client_name,
+        client_version: &ctx.client_version,
+        match_id: &ctx.match_id,
+        supported_versions: SUPPORTED_PROTOCOL_VERSIONS,
+        kind: "hello",
+        supported_games,
+    };
+    writer.send(serde_json::to_string(&client_hello)?).await?;
+    Ok(true)
+}
+
 /// The `state_shape`s this release parses with [`parse_game_state`]: `None`
 /// is a server `hello` with no `game` descriptor, which means NLHE,
 /// `"27tripledraw"` is 2-7 Triple Draw and `"pineapple"` is Pineapple OFC.
@@ -763,10 +869,10 @@ struct ClientHello<'a> {
 }
 
 /// Send a `turn_action` envelope echoing `request_id`.
-async fn send_turn_action<W: MessageWriter>(
+pub(crate) async fn send_turn_action<W: MessageWriter>(
     writer: &mut W,
     match_id: &str,
-    request_id: &str,
+    request_id: impl Serialize,
     action: FallbackAction,
 ) -> Result<(), Error> {
     let (action_str, params) = action.to_wire();
@@ -865,7 +971,7 @@ fn decide_timed<B: Bot>(
 /// panic hook has already printed the panic location/backtrace); the
 /// session continues. Under `safe_mode = false` (dev/eval) it surfaces as
 /// [`Error::BotDecision`] so the bug is terminal — mirroring `decide()`.
-fn call_hook<F: FnOnce()>(name: &str, safe_mode: bool, hook: F) -> Result<(), Error> {
+pub(crate) fn call_hook<F: FnOnce()>(name: &str, safe_mode: bool, hook: F) -> Result<(), Error> {
     match std::panic::catch_unwind(AssertUnwindSafe(hook)) {
         Ok(()) => Ok(()),
         Err(payload) => {

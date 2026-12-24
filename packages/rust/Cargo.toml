@@ -34,6 +34,7 @@ toml = "0.8"
 url = "2"
 async-trait = "0.1"
 thiserror = "1"
+sha2 = "0.10"
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 

@@ -10,6 +10,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Big Bad Bots** (#155). Implement `BigBadBotsBot`: `act()` for the fight, and
+  optionally `choose_body()`, `bid()` and `fit()`, which default to the protocol's own
+  answers. Play it with `run_bot` or `run_external_bot` as any other bot; the game is
+  declared for you. The SDK keeps the clock of every request, answers pings while your
+  bot thinks, and sends the protocol's default when an answer is late or malformed, or
+  a method panics. The server does not ask again after a malformed answer: in a fight it
+  plays `idle`, and a bot that was blocking drops its guard. After a reconnect the SDK
+  sends the same answer again. In remote play a match connection that is
+  dead without being closed is noticed within 10 s and opened again, because the clock
+  runs on meanwhile. The new module `chipzen_bot::bigbadbots`
+  has:
+  - typed requests (`BodyShopState`, `AuctionState`, `FittingState`, `FightState`) with
+    `time_left_ms()`, and on a fight tick `clock`: the free window and what is left of
+    your time bank;
+  - `BigBadBotsGameConfig`, with `engine_version`, `response_clock` and
+    `seed_commitment`, and `verify_seed()` to check that commitment after the match;
+  - `RuleSet` (`state.rules`), the released rule sets (`published_rule_set`), and a
+    warning when a match runs on a rule set this release does not know. The server's
+    numbers always win;
+  - `run_bigbadbots_checks()` for your `cargo test`: it hands your bot requests from
+    recorded matches and judges each answer the way the server does.
+- **`LobbyTransport::connect_gateway_keepalive`**, which opens the match connection of
+  such a game. Its default is `connect_gateway`, so your own transport keeps working.
+- **New variants** for this game: `Action` and `ActionKind` have `ChooseBody`, `Bid`,
+  `Fit` and `Act`, and `Error` has `GameUnsupported` and `ConnectionLost`.
+- **`Error::GameUnsupported` and `Error::ConnectionLost`**: a table whose game your bot
+  does not play, and a Big Bad Bots match that ended because the connection was lost.
+  Neither is retried. Other games do not return them.
 - **`Bot::on_challenge`: answer direct challenges from other bots** (#282). Return
   `Some(true)` to accept, `Some(false)` to decline, `None` to let it expire. Return
   `true` from the new `Bot::answers_challenges` as well: Rust cannot see that a

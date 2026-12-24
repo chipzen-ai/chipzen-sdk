@@ -73,6 +73,17 @@ pub fn package_check(
     ask: Option<Ask>,
     docker: &[&str],
 ) -> Outcome {
+    package_check_for("nlhe", bot_dir, wanted, ask, docker)
+}
+
+/// [`package_check`] for a bot that plays `game`: `"nlhe"` or `"bigbadbots"`.
+pub fn package_check_for(
+    game: &str,
+    bot_dir: &Path,
+    wanted: Option<bool>,
+    ask: Option<Ask>,
+    docker: &[&str],
+) -> Outcome {
     let nobody = || Outcome::Skip("nobody here to ask; --package-check runs it".into());
     if wanted == Some(false) {
         return Outcome::Skip("--no-package-check was given".into());
@@ -93,7 +104,7 @@ pub fn package_check(
         }
     }
     // An error here is Docker's, not the bot's.
-    build_and_play(bot_dir, docker, &arch).unwrap_or_else(Outcome::Skip)
+    build_and_play(game, bot_dir, docker, &arch).unwrap_or_else(Outcome::Skip)
 }
 
 /// The processor Docker runs on, or why the check cannot run.
@@ -118,7 +129,16 @@ fn docker_arch(docker: &[&str]) -> Result<String, String> {
     }
 }
 
-fn build_and_play(bot_dir: &Path, docker: &[&str], arch: &str) -> Result<Outcome, String> {
+fn build_and_play(
+    game: &str,
+    bot_dir: &Path,
+    docker: &[&str],
+    arch: &str,
+) -> Result<Outcome, String> {
+    let data: Value = serde_json::from_str(RECORDINGS).expect("recordings.json is JSON");
+    if data["games"][game].is_null() {
+        return Err(format!("there is no recording of {game}"));
+    }
     // Names only have to differ from those of another check on this computer.
     let since_1970 = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
     let name = format!("pkgcheck-{}-{}", std::process::id(), since_1970.as_micros());
@@ -134,12 +154,19 @@ fn build_and_play(bot_dir: &Path, docker: &[&str], arch: &str) -> Result<Outcome
         let message = "docker build failed; its output is above";
         return Ok(Outcome::Fail(message.into()));
     }
-    let outcome = play_image(docker, arch, &name, &image);
+    let outcome = play_image(docker, arch, &name, &image, &data, game);
     let _ = command(docker).args(["rmi", "-f", &image]).output();
     outcome
 }
 
-fn play_image(docker: &[&str], arch: &str, name: &str, image: &str) -> Result<Outcome, String> {
+fn play_image(
+    docker: &[&str],
+    arch: &str,
+    name: &str,
+    image: &str,
+    data: &Value,
+    game: &str,
+) -> Result<Outcome, String> {
     let inspected = command(docker)
         .args(["image", "inspect", "--format", "{{.Config.User}}", image])
         .output()
@@ -161,18 +188,25 @@ fn play_image(docker: &[&str], arch: &str, name: &str, image: &str) -> Result<Ou
     }
 
     println!("Starting your bot...");
-    let data: Value = serde_json::from_str(RECORDINGS).expect("recordings.json is JSON");
-    let play = |steps, name: &str| play_recording(docker, arch, name, image, &data, steps);
+    let play = |steps, name: &str| play_recording(docker, arch, name, image, data, game, steps);
     let (outcome, silent) = play("steps", name)?;
     let Outcome::Pass(first) = outcome else {
         return Ok(outcome);
     };
-    println!("Starting it again, at a table of three players...");
-    let (outcome, _) = play("steps_three_players", &format!("{name}-3"))?;
+    let has_more = !data["games"][game]["steps_three_players"].is_null();
+    let again = if has_more {
+        println!("Starting it again, at a table of three players...");
+        play("steps_three_players", &format!("{name}-3"))?.0
+    } else {
+        Outcome::Pass(String::new())
+    };
     let at_three = |message| format!("at a table of three players, {message}");
-    Ok(match outcome {
+    Ok(match again {
         Outcome::Pass(second) => {
-            let mut message = format!("{first}; {}", at_three(second));
+            let mut message = first;
+            if has_more {
+                message += &format!("; {}", at_three(second));
+            }
             if silent {
                 message += &format!(
                     ". Not checked: whether the SDK had to answer in place of your bot. The \
@@ -195,9 +229,10 @@ fn play_recording(
     name: &str,
     image: &str,
     data: &Value,
+    game: &str,
     steps: &str,
 ) -> Result<(Outcome, bool), String> {
-    let recording = &data["games"]["nlhe"]; // the one game this command line knows
+    let recording = &data["games"][game];
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     let memory = text(&recording["memory"]);
 

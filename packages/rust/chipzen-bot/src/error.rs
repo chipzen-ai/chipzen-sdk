@@ -71,6 +71,28 @@ pub enum Error {
     )]
     ProtocolClose { code: u16, reason: String },
 
+    /// The server refused this client because it did not declare the match's
+    /// game in `supported_games`. The same `hello` would be refused again, so
+    /// callers do NOT reconnect. `game_type` is the match's game, `None` when
+    /// the server did not name it.
+    #[error(
+        "this client cannot play the match's game ({}): {reason}",
+        .game_type.as_deref().unwrap_or("not named")
+    )]
+    GameUnsupported {
+        game_type: Option<String>,
+        reason: String,
+    },
+
+    /// The connection to a game with its own clock (Big Bad Bots) was lost and
+    /// the server did not give the seat back, so how the match ended is not
+    /// known here. Callers do NOT reconnect.
+    #[error(
+        "connection lost: the server did not give the seat back, and how the match ended is \
+         not known here"
+    )]
+    ConnectionLost,
+
     /// The external-API lobby connection is over for good: the server ended it
     /// with a final close, such as 4002 (token revoked), or it was lost and
     /// `max_reconnect_attempts` is 0. The text says which.

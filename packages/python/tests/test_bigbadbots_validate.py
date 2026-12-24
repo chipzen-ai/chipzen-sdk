@@ -672,6 +672,14 @@ def test_the_javascript_starter_dockerfile_passes_the_log_cap_check():
     assert severity == "pass", message
 
 
+def test_the_rust_starter_dockerfile_passes_the_log_cap_check():
+    from chipzen.validate import check_bigbadbots_dockerfile
+
+    rust = Path(__file__).parents[2] / "rust" / "starters" / "bigbadbots" / "rusher"
+    [(severity, _, message)] = check_bigbadbots_dockerfile(rust)
+    assert severity == "pass", message
+
+
 def test_a_good_dockerfile_passes(tmp_path):
     results = validate_bot(_b3_dir(tmp_path, _GOOD_DOCKERFILE))
     assert [sev for sev, _ in _dockerfile_entry(results)] == ["pass"]

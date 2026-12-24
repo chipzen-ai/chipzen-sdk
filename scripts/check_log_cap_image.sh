@@ -7,7 +7,7 @@
 #     scripts/check_log_cap_image.sh <tag> <interpreter>
 #
 # <interpreter> is the ENTRYPOINT's first word: `python` for the Python
-# starters, `python3` for the JavaScript one. The checks:
+# starters, `python3` for the JavaScript and Rust ones. The checks:
 #
 # 1. `docker inspect`: the ENTRYPOINT is exactly
 #    [<interpreter>, "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]
