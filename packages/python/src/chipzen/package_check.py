@@ -60,11 +60,15 @@ def package_check(
     wanted: bool | None = None,
     ask: Callable[[str], str] | None = None,
     docker: Sequence[str] = ("docker",),
+    engine_check: Callable[[Sequence[str], str, str], Outcome] | None = None,
 ) -> Outcome:
     """Offer the check, and run it unless something says not to.
 
     ``wanted`` is what the flags say (``None``: neither was given). ``ask`` puts
     the question to the person; ``None`` when nobody is there to answer.
+    ``engine_check`` runs a chess engine in the image, given docker, the image and
+    docker's processor: a bridge bot whose engine is dead answers the recorded
+    hand well, with the SDK's fallback moves.
     """
     if wanted is False:
         return Outcome("skip", f"{OFF_FLAG} was given")
@@ -84,7 +88,7 @@ def package_check(
         if answer not in ("", "y", "yes"):
             return Outcome("skip", f"you chose to skip it; {ON_FLAG} runs it")
     try:
-        return _run(bot_dir, game, list(docker), arch)
+        return _run(bot_dir, game, list(docker), arch, engine_check)
     except _CouldNotRunError as problem:
         return Outcome("skip", str(problem))
 
@@ -102,7 +106,13 @@ def _docker_arch(docker: Sequence[str]) -> str | None:
     return arch if done.returncode == 0 and system == "linux" else ""
 
 
-def _run(bot_dir: Path, game: str, docker: list[str], arch: str) -> Outcome:
+def _run(
+    bot_dir: Path,
+    game: str,
+    docker: list[str],
+    arch: str,
+    engine_check: Callable[[Sequence[str], str, str], Outcome] | None = None,
+) -> Outcome:
     data = json.loads((DATA_DIR / "recordings.json").read_text(encoding="utf-8"))
     recording = data["games"][game]
     name = f"pkgcheck-{uuid.uuid4().hex[:10]}"
@@ -116,6 +126,13 @@ def _run(bot_dir: Path, game: str, docker: list[str], arch: str) -> Outcome:
         root = _root_problem(docker, image)
         if root is not None:
             return Outcome("fail", root)
+        engine = ""
+        if engine_check is not None:
+            print("Running your engine in the image, about 2 minutes...", flush=True)
+            checked = engine_check(docker, image, arch)
+            if checked.status != "pass":
+                return checked
+            engine = f"{checked.message}. Then "
         print("Starting your bot...", flush=True)
         limits = ["--memory", recording["memory"], "--memory-swap", recording["memory"]]
         if arch == "amd64":  # elsewhere the package is emulated, which is slow enough
@@ -143,7 +160,7 @@ def _run(bot_dir: Path, game: str, docker: list[str], arch: str) -> Outcome:
     if exit_code == 125:  # docker's own code for "docker run itself failed"
         raise _CouldNotRunError(f"Docker could not start the bot's container: {output[-300:]}")
     if verdict is not None and verdict["ok"]:
-        return Outcome("pass", verdict["message"])
+        return Outcome("pass", engine + verdict["message"])
     message = verdict["message"] if verdict is not None else "the bot stopped before it was done"
     if exit_code is not None:
         message += f"; it exited with code {exit_code}"

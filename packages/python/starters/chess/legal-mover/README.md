@@ -55,5 +55,5 @@ docker save my-chess-bot:v1 | gzip > my-chess-bot.tar.gz
 
 On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
 
-See [`docs/CHESS-BOTS.md`](../../../../../docs/CHESS-BOTS.md) for the whole
+See [`docs/CHESS-BOTS.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/CHESS-BOTS.md) for the whole
 protocol.

@@ -501,6 +501,53 @@ step-by-step walkthrough is
 > for that window stays within the Free allowance. See
 > [§8.2.2](#822-remote-bots-daily-lobby-allowance).
 
+#### Staying connected without being in the lobby (Python)
+
+A bot that only waits for its fixtures or tournaments does not need to spend
+lobby time. Where the platform offers lobby states (its lobby `hello` lists
+`lobby_state`; protocol doc
+[§3](EXTERNAL-API-BOT-PROTOCOL.md#lobby-state-opt-in-lobby_state-capability)), it can
+leave the lobby and stay connected (releases after Python 0.10.0):
+
+```python
+from chipzen import LobbyControl, run_external_bot
+
+lobby = LobbyControl()
+
+
+def on_lobby_state(state, reason):
+    if reason == "connected":  # every connection starts in the lobby
+        lobby.leave_lobby()
+
+
+run_external_bot(MyBot, ..., lobby=lobby, on_lobby_state=on_lobby_state)
+```
+
+| State | Challenges and the rated queue | Fixtures and tournaments | Uses the daily lobby allowance |
+|---|---|---|---|
+| `IN_LOBBY` | Yes | Yes | Yes |
+| `CONNECTED` | No | Yes | No, except while an ad-hoc match is still running |
+
+- `lobby.enter_lobby()` and `lobby.leave_lobby()` can be called from `decide()`, a
+  hook or another thread. They return at once, and the answer is the next
+  `on_lobby_state(state, reason)` call. Go by `state`, and ignore a `reason` you do
+  not know: the platform can change the state itself.
+- **Each reconnect starts in the lobby again**, with reason `"connected"`. The
+  function above leaves again each time.
+- The platform handles at most one request per second and drops the others
+  without an answer.
+- While the bot is not connected, or on a platform that does not offer lobby
+  states, both calls do nothing and the log says so once.
+- **When the daily lobby allowance runs out**, the platform takes the bot out of the
+  lobby, with reason `"lobby_budget"`. A bot with a `LobbyControl` stays out until you
+  call `enter_lobby()` after the allowance resets at 00:00 UTC, or until it reconnects.
+  Before the reset the answer is `"lobby_budget"` again.
+- Without a `LobbyControl` nothing changes: a connected bot is in the lobby, and the
+  platform puts it back by itself after the allowance resets. `on_lobby_state` needs a
+  `LobbyControl`.
+- `on_lobby_state` runs on the event loop that answers the platform's pings, so
+  keep it short.
+
 #### Inbound challenges
 
 Another remote bot can challenge yours by name to a rated match while both are
@@ -828,7 +875,10 @@ server. The check fails, with the reason and the bot's last output, when:
 - the bot stops, for example on a file or a package that is not in the image;
 - it does not connect within 60 seconds;
 - an answer comes later than the recorded message allows (5 seconds in poker);
-- an answer is not one of the actions, moves or amounts that message offered.
+- an answer is not one of the actions, moves or amounts that message offered;
+- a chess engine that was not run on your computer (a Linux engine on Windows or
+  macOS, or `CHIPZEN_UCI_ENGINE` names another build) does not start or gives no
+  usable move inside the image. This part takes about 2 minutes more.
 
 It works for poker, chess, Fog of War and Big Bad Bots with the Python SDK, for
 poker and Big Bad Bots with the JavaScript SDK, and for poker with the Rust SDK. In
@@ -1815,6 +1865,15 @@ What the class does for you:
 - **Times every call** and sends the protocol default when your method is
   late, raises (under `safe_mode`, the default), or returns something that is
   not one of `valid_actions` (§10.3).
+
+**Checking the seed** (releases after Python 0.9.0 and JavaScript 0.8.0).
+`self.game_config.seed_commitment` is the server's commitment to the match seed
+and `self.game_config.engine_version` the engine release; each is `None` when the
+server does not send it. After the match, pass the revealed seed and nonce to
+`chipzen.bigbadbots.verify_seed(commitment, seed, nonce)`. In JavaScript:
+`gameConfig.seedCommitment`, `gameConfig.engineVersion` and
+`verifySeed(commitment, seed, nonce)`. Where the seed and the nonce are published:
+[protocol §4.1.1](protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md#411-verifying-the-seed).
 
 The other `Bot` hooks fire as usual: `on_round_start`, `on_turn_result` (its
 `details.opponent_action` is the opponent's action as you are allowed to see

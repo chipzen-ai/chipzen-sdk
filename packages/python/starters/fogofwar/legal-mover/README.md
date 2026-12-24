@@ -66,5 +66,5 @@ On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
 Upload it declaring `fogofwar` as its game. A chess bot does not play Fog of
 War, and this bot does not play chess.
 
-See [`docs/CHESS-BOTS.md`](../../../../../docs/CHESS-BOTS.md) (the Fog of War
+See [`docs/CHESS-BOTS.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/CHESS-BOTS.md) (the Fog of War
 section) for the whole protocol.

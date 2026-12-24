@@ -32,6 +32,7 @@ from chipzen.connect import ConnectionConfig, connect_to_chipzen
 from chipzen.external import run_external_bot
 from chipzen.fogofwar_bot import FogOfWarBot
 from chipzen.lobby_challenges import InboundChallenge
+from chipzen.lobby_state import LobbyControl
 from chipzen.models import (
     Action,
     Card,
@@ -85,6 +86,8 @@ __all__ = [
     "ConnectionLostError",
     # External-API remote-play path
     "run_external_bot",
+    # Leave and enter the lobby while connected
+    "LobbyControl",
     # What Bot.on_challenge is called with
     "InboundChallenge",
     "connect_to_chipzen",

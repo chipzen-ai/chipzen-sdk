@@ -34,8 +34,11 @@ import copy
 import functools
 import json
 import os
+import platform
+import subprocess
+import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -253,8 +256,112 @@ def run_chess_checks(
     return results
 
 
+def why_engine_failed(command: Sequence[str]) -> tuple[str, int | None]:
+    """Start an engine that failed once more, for the reason: a text and its exit code.
+
+    The bridge drops the engine's stderr, and that is where the reason is.
+    ``chess-pack`` runs this inside the image too.
+    """
+    try:
+        done = subprocess.run(
+            list(command),
+            input=b"uci\nquit\n",
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=10,
+        )
+    except subprocess.TimeoutExpired:
+        return (
+            "it runs, but does not answer 'uci' with 'uciok' and 'isready' with 'readyok' "
+            "within 10 seconds"
+        ), None
+    except OSError as problem:
+        return str(problem), None
+    return done.stderr.decode("utf-8", "replace").strip()[-600:], done.returncode
+
+
+def explain_engine_failure(why: str, code: int | None, *, in_image: bool) -> str:
+    """What :func:`why_engine_failed` found, and what to do about it."""
+    if code is not None and code < 0:
+        why = f"{why} (stopped by signal {-code})".strip()
+        if code == -4:
+            why += (
+                ": it uses instructions this processor does not have. Build for the x86-64 baseline"
+            )
+    where = "in the image" if in_image else "on this computer"
+    message = f"The engine does not start {where}: {why or f'it exited with code {code}'}."
+    if "No such file" in why:
+        message += (
+            " The file is there, so what is missing is the program that starts it: a script's "
+            "interpreter, or the loader of an engine built for another C library, such as musl. "
+            "Link the engine statically (-static)."
+        )
+    elif "shared librar" in why or code == 127:
+        message += (
+            f" {'The image' if in_image else 'This computer'} does not have every library it "
+            "needs. Link the engine statically (-static)."
+        )
+    return message
+
+
 #: Where the bot's folder is inside the image (the starters' WORKDIR).
 _IMAGE_BOT_DIR = "/bot/"
+
+
+def _other_computer() -> str | None:
+    """What this computer is, when it is not the Linux x86-64 of a chess seat."""
+    machine = platform.machine()
+    if sys.platform == "win32":
+        return "Windows"
+    if sys.platform == "darwin":
+        return "macOS"
+    if sys.platform == "linux" and machine.lower() in ("x86_64", "amd64"):
+        return None
+    return f"{platform.system()} on {machine}"
+
+
+def _engine_did_not_start(
+    command: Sequence[str], problem: UciEngineError, shown: str
+) -> tuple[Severity, str]:
+    """Why no engine started here. Only a good Linux engine on another system is a warning."""
+    # Imported here: chess-pack also runs this module's source inside an image,
+    # next to the SDK release in it, which can be older.
+    from chipzen.chess_pack import PackError, check_engine_file
+
+    untested = "so no move was tested"
+    if not command:
+        return "fail", f"{problem}, {untested}."
+    engine = Path(command[0])
+    error = problem.__cause__
+    if isinstance(error, OSError):
+        if not engine.exists():
+            return "fail", (
+                f"There is no engine file at {shown} on this computer, {untested}. If your image "
+                f"installs it there, set {ENGINE_ENV} to a build of the same engine that runs here."
+            )
+        computer = _other_computer()
+        if computer is not None:
+            try:
+                check_engine_file(engine)
+                with engine.open("rb") as file:
+                    script = file.read(2) == b"#!"
+            except (PackError, OSError):
+                pass  # not a seat's engine: the general message below
+            else:
+                if not script or computer == "Windows":
+                    return "warn", (
+                        f"YOUR ENGINE WAS NOT TESTED. {shown} is a Linux "
+                        f"{'script' if script else 'program'}, and this computer ({computer}) "
+                        "cannot run it. Not checked: that the engine starts, that it finds the "
+                        "files it loads, that its moves are legal, and that it answers in time. "
+                        "To check them, start Docker and run `chipzen-sdk validate <folder> "
+                        "--package-check`, which runs the engine inside your image "
+                        "(`chipzen-sdk chess-pack <engine>` does too)."
+                    )
+        if isinstance(error, PermissionError) and not os.access(engine, os.X_OK):
+            return "fail", f"{shown} is not executable, {untested}. Run: chmod +x {shown}"
+    message = explain_engine_failure(*why_engine_failed(command), in_image=False)
+    return "fail", f"{message} No move was tested."
 
 
 def run_uci_engine_checks(
@@ -266,10 +373,12 @@ def run_uci_engine_checks(
     so here the bot folder stands in for ``/bot``. ``CHIPZEN_UCI_ENGINE`` still wins.
     Adds a ``chess_engine`` result: a failure when no engine starts (the moves
     are then not checked: they would all be the SDK's fallback), or when the
-    engine gave no usable move.
+    engine gave no usable move. A Linux engine on a computer that cannot run one
+    is a warning, because nothing is wrong with it; see :func:`engine_not_tested`.
     """
     name = f"{game}_engine"
     path = bot.engine_path or ""
+    shown = ""
     if bot_dir is not None and path.startswith(_IMAGE_BOT_DIR) and not Path(path).exists():
         local = bot_dir.resolve() / path.removeprefix(_IMAGE_BOT_DIR)
         if not local.is_file() and not os.environ.get(ENGINE_ENV):
@@ -284,21 +393,26 @@ def run_uci_engine_checks(
             ]
         # On the instance only: the bot's class keeps the image's path.
         bot.engine_path = str(local)  # type: ignore[misc]
+        if not os.environ.get(ENGINE_ENV):
+            from chipzen.chess_pack import PackError, check_engine_file
+
+            shown = local.relative_to(bot_dir.resolve()).as_posix()
+            try:
+                # The image gets this very file, so it must be right for a seat,
+                # whether or not it runs here.
+                check_engine_file(local)
+            except PackError as problem:
+                return [("fail", name, f"{problem} No move was tested.")]
+    command: list[str] = []
     try:
         command = bot.engine_command()
         with bot._lock:
             bot._ensure_engine()
     except UciEngineError as exc:
-        return [
-            (
-                "fail",
-                name,
-                f"The engine did not start here, so no move was tested: {exc}. If it is the Linux "
-                "engine for the image and this computer is not Linux x86-64, set "
-                f"{ENGINE_ENV} to a build of the same engine that runs here. On Linux, check "
-                "that the file is executable (chmod +x).",
-            )
-        ]
+        severity, message = _engine_did_not_start(
+            command, exc, shown or (command[0] if command else "")
+        )
+        return [(severity, name, message)]
 
     fallbacks = 0
     original = bot.fallback_move
@@ -317,7 +431,7 @@ def run_uci_engine_checks(
 
     asked = len(load_fixtures(game)["pairs"])
     if fallbacks:
-        severity: Severity = "fail" if fallbacks >= asked else "warn"
+        severity = "fail" if fallbacks >= asked else "warn"
         message = (
             f"The engine started ({command[0]}) but gave no usable move on {fallbacks} of {asked} "
             "requests, so the SDK played its fallback move there. See the messages above."
@@ -326,10 +440,19 @@ def run_uci_engine_checks(
     return [("pass", name, f"The engine answered every request ({command[0]})"), *results]
 
 
+def engine_not_tested(results: Sequence[tuple[Severity, str, str]]) -> bool:
+    """Whether the engine was left out: a ``chess_engine`` warning, and no move checked."""
+    names = {name for _, name, _ in results}
+    return ("warn", "chess_engine") in {r[:2] for r in results} and "chess_move" not in names
+
+
 __all__ = [
+    "engine_not_tested",
+    "explain_engine_failure",
     "judge_answer",
     "judge_turn_action",
     "load_fixtures",
     "run_chess_checks",
     "run_uci_engine_checks",
+    "why_engine_failed",
 ]

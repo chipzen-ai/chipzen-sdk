@@ -169,6 +169,19 @@ def test_options_and_extra_files(engine, out, tmp_path):
     }
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "C:/Program Files/Git/bot/engine/net.nnue",
+        r"D:\git\bot\engine\net.nnue",
+        "C:/Git/bot/engine",
+    ],
+)
+def test_a_path_git_bash_changed(engine, out, value):
+    with pytest.raises(PackError, match="MSYS_NO_PATHCONV=1"):
+        _folder(engine, out, options=[f"EvalFile={value}"])
+
+
 @pytest.mark.parametrize("option", ["Hash", "=5", "A=b\nquit"])
 def test_a_bad_option(engine, out, option):
     with pytest.raises(PackError, match="--option"):

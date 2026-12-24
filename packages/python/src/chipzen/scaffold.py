@@ -76,26 +76,30 @@ class Template:
     packaged: str
     #: Every file, relative to the folder, in the order ``init`` writes them.
     files: tuple[str, ...]
-    #: The method to edit, for the "Next steps" hint.
+    #: What to do first, for the "Next steps" hint.
     edit_hint: str
 
 
 TEMPLATES: dict[str, Template] = {
-    "python": Template("python", PACKAGED_STARTER, STARTER_FILES, "decide()"),
+    "python": Template("python", PACKAGED_STARTER, STARTER_FILES, "Edit decide() in bot.py."),
     "chess": Template(
-        "chess/legal-mover", "_starters/chess-legal-mover", CHESS_STARTER_FILES, "choose_move()"
+        "chess/legal-mover",
+        "_starters/chess-legal-mover",
+        CHESS_STARTER_FILES,
+        "Edit choose_move() in bot.py.",
     ),
     "chess-uci": Template(
         "chess/uci-bridge",
         "_starters/chess-uci-bridge",
         CHESS_UCI_STARTER_FILES,
-        "the engine settings, and put your engine in engine/",
+        "Put your engine, built for Linux x86-64, in engine/ as engine/engine. Its settings are "
+        "in bot.py.",
     ),
     "fogofwar": Template(
         "fogofwar/legal-mover",
         "_starters/fogofwar-legal-mover",
         FOGOFWAR_STARTER_FILES,
-        "choose_move()",
+        "Edit choose_move() in bot.py.",
     ),
 }
 
@@ -216,7 +220,8 @@ def init_cli(args: list[str] | None = None) -> None:
     print("Next steps:")
     print(f"  cd {parsed.name}")
     hint = TEMPLATES[parsed.template].edit_hint
-    print(f"  # Edit {hint} in bot.py. Keep main() at the bottom: the image calls it.")
+    print(f"  # {hint}")
+    print("  # Keep main() at the bottom of bot.py: the image calls it.")
     print("  chipzen-sdk validate .")
     print()
     print("Then upload it, and the platform runs it:")

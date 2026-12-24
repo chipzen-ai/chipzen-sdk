@@ -76,6 +76,13 @@ from chipzen.lobby_challenges import (
     challenge_hook_for,
 )
 from chipzen.lobby_retry import Cause, LobbyClose, LobbyRetry, cause_of_error
+from chipzen.lobby_state import (
+    LOBBY_STATE,
+    REASON_CONNECTED,
+    LobbyControl,
+    LobbyStateCallback,
+    report_state,
+)
 from chipzen.retry import DEFAULT_RETRY_POLICY, RetryPolicy
 
 logger = logging.getLogger("chipzen.external")
@@ -521,6 +528,8 @@ async def _run_lobby_once(
     refused: set[str] | None = None,
     silence_timeout: float | None = DEFAULT_LOBBY_SILENCE_TIMEOUT_S,
     close: LobbyClose | None = None,
+    lobby: LobbyControl | None = None,
+    on_lobby_state: LobbyStateCallback | None = None,
     challenges: ChallengeDesk | None = None,
 ) -> str:
     """Hold ONE lobby connection and dispatch every ``matched`` it delivers.
@@ -561,6 +570,9 @@ async def _run_lobby_once(
     step game was refused. Such a match is recorded once as a result with no
     ``end``, and a later ``matched`` for it is ignored.
 
+    ``lobby`` (caller-owned) can send on this connection once the server's
+    ``hello`` has offered lobby states. The caller detaches it afterwards.
+    ``None`` when the bot does not use it: then the capability is not declared.
     ``challenges`` (caller-owned) answers inbound challenges. ``None`` when the
     bot has no hook for them: then the capability is not declared.
 
@@ -635,6 +647,7 @@ async def _run_lobby_once(
         await ws.send(json.dumps({"type": "authenticate", "token": token}))
         liveness = _LobbyLiveness(silence_timeout)
         hello_sent = False  # one client hello per lobby connection
+        has_states = False  # this connection opted in to lobby states
         takes_challenges = False  # this connection opted in to inbound challenges
         while not stop.is_set():
             try:
@@ -681,13 +694,20 @@ async def _run_lobby_once(
                     # Optional and additive: a server that predates it drops
                     # the frame and the session carries on unchanged.
                     hello_sent = True
+                    # Only with a LobbyControl: once the daily lobby allowance
+                    # is there again, the server puts a session that did not
+                    # declare this back in the lobby, and leaves one that did
+                    # to ask for it.
+                    has_states = lobby is not None and _offers(msg, LOBBY_STATE)
                     takes_challenges = challenges is not None and _offers(msg, INBOUND_CHALLENGES)
-                    await _send_lobby_client_hello(
-                        ws,
-                        client_name,
-                        client_version,
-                        [INBOUND_CHALLENGES] if takes_challenges else [],
-                    )
+                    declared = [LOBBY_STATE] if has_states else []
+                    if takes_challenges:
+                        declared.append(INBOUND_CHALLENGES)
+                    await _send_lobby_client_hello(ws, client_name, client_version, declared)
+                    if lobby is not None:
+                        lobby._attach(ws, offered=has_states)
+                    if has_states:
+                        report_state(on_lobby_state, "IN_LOBBY", REASON_CONNECTED)
             elif mtype == "matched":
                 try:
                     gateway_url = resolve_gateway_url(lobby_url, msg["gateway_ws_url"])
@@ -773,6 +793,8 @@ async def _run_lobby_once(
             elif mtype == "evict":
                 logger.warning("lobby: evicted (replaced by a newer connection)")
                 return "evicted"
+            elif mtype == LOBBY_STATE and has_states and isinstance(msg.get("state"), str):
+                report_state(on_lobby_state, msg["state"], str(msg.get("reason") or ""))
             elif takes_challenges and challenges is not None and challenges.handle(ws, msg):
                 pass  # the hook runs beside this loop, so the pongs keep going
             else:
@@ -874,6 +896,8 @@ async def run_external_bot(
     user_agent: str | None = None,
     supported_games: list[str] | None = None,
     lobby_silence_timeout: float | None = DEFAULT_LOBBY_SILENCE_TIMEOUT_S,
+    lobby: LobbyControl | None = None,
+    on_lobby_state: LobbyStateCallback | None = None,
     on_challenge: ChallengeHook | None = None,
     on_challenge_update: Callable[[dict], None] | None = None,
 ) -> list[dict]:
@@ -950,6 +974,18 @@ async def run_external_bot(
             (chipzen-ai/chipzen-sdk#136). In-flight matches are not affected:
             they play on their own sockets. ``None`` turns the check off. Sends
             nothing new on the wire.
+        lobby: A :class:`chipzen.LobbyControl`, to take the bot out of the
+            lobby and back in while it stays connected. Without one the bot is
+            in the lobby for as long as it is connected, unless an account
+            limit takes it out. With one, a bot that a limit took out stays out
+            until you call ``enter_lobby()`` after the limit has reset.
+        on_lobby_state: Called as ``on_lobby_state(state, reason)`` with
+            ``"IN_LOBBY"`` or ``"CONNECTED"`` when a connection starts (always
+            in the lobby, reason ``"connected"``), as the answer to a
+            ``LobbyControl`` request (``"requested"``), and when the server
+            changes the state itself (another reason; more may be added). Not
+            called on a server that does not offer lobby states. It runs on the
+            event loop, so keep it short. Only with a ``lobby``.
         on_challenge: Answers direct challenges from other bots: called with a
             :class:`chipzen.InboundChallenge`, returns ``True`` to accept,
             ``False`` to decline or ``None`` to leave it unanswered. Wins over
@@ -978,7 +1014,8 @@ async def run_external_bot(
     Raises:
         ValueError: If no token can be resolved, or neither ``url`` nor a
             ``bot_id`` is available to build the lobby URL, or
-            ``on_challenge_update`` is given without an ``on_challenge`` hook.
+            ``on_lobby_state`` is given without a ``lobby``, or
+            ``on_challenge_update`` without an ``on_challenge`` hook.
         ConnectionRefusedError: If the lobby refused this process for good:
             every attempt was closed before the server's ``hello`` (an invalid
             or revoked token) until the retry budget ran out, or the server
@@ -1016,6 +1053,11 @@ async def run_external_bot(
     if lobby_silence_timeout is not None and lobby_silence_timeout <= 0:
         raise ValueError(
             f"lobby_silence_timeout must be > 0 seconds or None, got {lobby_silence_timeout}"
+        )
+    if on_lobby_state is not None and lobby is None:
+        raise ValueError(
+            "run_external_bot(on_lobby_state=...) needs lobby=LobbyControl() too: without it "
+            "the bot could not ask to be back in the lobby"
         )
 
     ua = user_agent or f"chipzen-sdk-python/{client_version}"
@@ -1068,6 +1110,8 @@ async def run_external_bot(
                 refused=refused,
                 silence_timeout=lobby_silence_timeout,
                 close=close,
+                lobby=lobby,
+                on_lobby_state=on_lobby_state,
                 challenges=challenges,
             )
         except (OSError, websockets.WebSocketException) as exc:
@@ -1076,6 +1120,9 @@ async def run_external_bot(
             if close.code is None:
                 error = exc
             status = "evicted" if close.replaced else "closed"
+        finally:
+            if lobby is not None:
+                lobby._detach()
         if status in ("stopped", "evicted") or fatal or stop.is_set():
             break
 

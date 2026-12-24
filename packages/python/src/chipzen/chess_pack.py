@@ -53,6 +53,9 @@ ENGINE_FILE = "engine/engine"
 Result = tuple[Severity, str, str]
 
 _MB = 1024 * 1024
+#: A Windows path that ends in the image's engine folder: Git Bash made it out of
+#: ``/bot/engine/...`` before this program started.
+_REWRITTEN_PATH = re.compile(r"[A-Za-z]:[\\/].*[\\/]bot[\\/]engine(?:[\\/]|$)")
 _OPTIONS_LINE = re.compile(r"^(    uci_options = )(\{[^\r\n]*\})", re.MULTILINE)
 
 
@@ -145,6 +148,12 @@ def parse_options(items: Sequence[str]) -> dict[str, str]:
             raise PackError(f"--option {item!r} must look like Name=Value, for example Hash=128.")
         if not (name + value).isprintable():
             raise PackError(f"--option {item!r} must be a single line of plain text.")
+        if _REWRITTEN_PATH.search(value):
+            raise PackError(
+                f"--option {name}: your terminal changed the path to {value!r}, which the image "
+                "does not have. Git Bash does this to a path that starts with /. Run it in "
+                "PowerShell, or put MSYS_NO_PATHCONV=1 in front of it."
+            )
         options[name] = value
     return options
 
@@ -312,43 +321,46 @@ def check_folder(bot_dir: Path) -> list[Result]:
 #: Runs in the bot's container, on its stdin. It carries this SDK's own
 #: ``chess_validate``: the image may hold an older release (or a cached one).
 _PROBE = """\
-import json, os, subprocess, sys, types
+import importlib, json, os, sys, types
 import chipzen
-from bot import MyEngine
 
 checks = types.ModuleType("chess_pack_checks")
 checks.__file__ = os.path.join(os.path.dirname(chipzen.__file__), "chess_validate.py")
 exec(compile(SOURCE, "chess_validate.py", "exec"), checks.__dict__)
 
-bot = MyEngine()
+bot = getattr(importlib.import_module(MODULE), CLASS)()
 if bot.start_engine():
     answer = {"results": checks.run_uci_engine_checks(bot, None)}
 else:
-    # The bridge drops the engine's stderr, and that is where the reason is.
-    try:
-        done = subprocess.run(bot.engine_command(), input=b"uci\\nquit\\n",
-                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
-        why = done.stderr.decode("utf-8", "replace").strip()[-600:]
-        answer = {"why": why, "code": done.returncode}
-    except subprocess.TimeoutExpired:
-        answer = {"why": "it runs, but does not answer 'uci' with 'uciok' and 'isready' with "
-                         "'readyok' within 10 seconds", "code": None}
-    except OSError as problem:
-        answer = {"why": str(problem), "code": None}
+    why, code = checks.why_engine_failed(bot.engine_command())
+    answer = {"why": why, "code": code}
 print("\\n" + MARK + json.dumps(answer), flush=True)
 """
 _MARK = "chess-pack-answer:"
 
 
-def check_engine_in_image(docker: Sequence[str], image: str, arch: str) -> list[Result]:
-    """Run ``validate``'s engine checks in the image, with the platform's limits."""
+def check_engine_in_image(
+    docker: Sequence[str],
+    image: str,
+    arch: str,
+    *,
+    module: str = "bot",
+    class_name: str = "MyEngine",
+) -> list[Result]:
+    """Run ``validate``'s engine checks in the image, with the platform's limits.
+
+    ``module`` and ``class_name`` say where the image's bridge bot is.
+    """
     data = json.loads((package_check.DATA_DIR / "recordings.json").read_text(encoding="utf-8"))
     chess = data["games"]["chess"]
     limits = ["--memory", chess["memory"], "--memory-swap", chess["memory"]]
     if arch == "amd64":  # elsewhere the image is emulated, which is slow enough
         limits += ["--cpus", chess["cpus"]]
     source = Path(chess_validate.__file__).read_text(encoding="utf-8")
-    program = f"SOURCE = {source!a}\nMARK = {_MARK!a}\n{_PROBE}"
+    program = (
+        f"SOURCE = {source!a}\nMARK = {_MARK!a}\n"
+        f"MODULE = {module!a}\nCLASS = {class_name!a}\n{_PROBE}"
+    )
     container = f"chess-pack-{uuid.uuid4().hex[:10]}"
     command = [
         *(*docker, "run", "--rm", "-i", "--name", container, "--network", "none"),
@@ -372,24 +384,7 @@ def check_engine_in_image(docker: Sequence[str], image: str, arch: str) -> list[
     report = json.loads(answer)
     if "results" in report:
         return [(severity, name, message) for severity, name, message in report["results"]]
-    why, code = report["why"], report["code"]
-    if code is not None and code < 0:
-        why = f"{why} (stopped by signal {-code})".strip()
-        if code == -4:
-            why += (
-                ": it uses instructions this processor does not have. Build for the x86-64 baseline"
-            )
-    message = f"The engine does not start in the image: {why or f'it exited with code {code}'}."
-    if "No such file" in why:
-        message += (
-            " The file is there, so what is missing is the program that starts it: a script's "
-            "interpreter, or the loader of an engine built for another C library, such as musl. "
-            "Link the engine statically (-static)."
-        )
-    elif "shared librar" in why or code == 127:
-        message += (
-            " The image does not have every library it needs. Link the engine statically (-static)."
-        )
+    message = chess_validate.explain_engine_failure(report["why"], report["code"], in_image=True)
     return [("fail", "chess_engine", message + emulated)]
 
 
