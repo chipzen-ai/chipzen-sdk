@@ -63,7 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   may be `async` and has 10 seconds, less when the challenge expires sooner.
   `onChallengeUpdate` gets the outcome of the challenges your bot sent. Nothing
   changes for a bot without the hook, or on a platform that does not offer inbound
-  challenges.
+  challenges. For a game with its own clock, such as chess,
+  `challenge.decisionTimeoutMs` is `null` and `ruleSetId`, `windowMs`, `bankMs` and
+  `plyCap` describe the clock.
 - **`LobbyControl`: stay connected without being in the lobby** (#285). Pass
   `lobby: new LobbyControl()` to `runExternalBot` and call `leaveLobby()` and
   `enterLobby()` while the bot runs. Out of the lobby it is still seated for its
