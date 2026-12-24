@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`init --template bigbadbots`** writes the Big Bad Bots starter, Rusher (#155). Without
+  `--template`, `init` writes the poker starter as before.
+- **`validate` checks a Big Bad Bots bot** (#155): that it has `fn act`, and that its
+  Dockerfile starts the bot through the platform's log-cap wrapper. The package check
+  plays it a recorded Big Bad Bots match.
+
 ### Fixed
 
 - **The package check fails a bot whose `decide()` panics** (#367). The SDK answers
