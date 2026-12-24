@@ -52,6 +52,8 @@ The Python starter has moved to
 now that the Python SDK ships on PyPI. Use it via:
 
 ```bash
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install chipzen-bot
 chipzen-sdk init my-bot   # scaffold a project that uses the SDK
 ```
@@ -74,6 +76,7 @@ The Rust starter has moved to
 now that the Rust SDK ships on crates.io. Use it via:
 
 ```bash
+# Debian and Ubuntu first need: sudo apt install build-essential pkg-config libssl-dev
 cargo install chipzen-sdk
 chipzen-sdk init my-bot   # scaffold a project that uses the SDK
 ```

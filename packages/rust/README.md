@@ -69,6 +69,10 @@ chipzen-bot = "0.7"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
+Or let the CLI write a whole project: `cargo install chipzen-sdk`, then
+`chipzen-sdk init my_bot`. Both need a C linker and the OpenSSL headers; on Debian
+and Ubuntu, first run `sudo apt install build-essential pkg-config libssl-dev`.
+
 ### External-API remote-play
 
 The example above is the **containerized** path (the platform runs your

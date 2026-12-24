@@ -57,9 +57,13 @@ root indexes the Big Bad Bots docs for tools that read that format.
 
 Big Bad Bots support is in the Python SDK (`chipzen-bot`) from 0.5.0. The
 Dockerfile check that `chipzen validate` runs in step 6 needs 0.6.0, so
-install 0.6:
+install 0.6, in a virtual environment (Debian and Ubuntu need
+`sudo apt install python3-venv` for that; more in
+[`QUICKSTART.md` §1](QUICKSTART.md#1-prerequisites)):
 
 ```bash
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install "chipzen-bot~=0.6"
 chipzen --help    # sanity check: lists init, validate, run-external
 ```

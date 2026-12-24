@@ -49,9 +49,8 @@ pub enum Command {
     /// * `retry_storm_bounded` — reactive response to 3 back-to-back
     ///   action_rejected messages
     ///
-    /// Drive your bot through these from `tests/conformance.rs` and run
-    /// via `cargo test`. The scaffolded starter at
-    /// `packages/rust/starters/rust/` includes a working template.
+    /// Run your bot through these with `cargo test`: a project from `init`
+    /// has the test at the end of `src/main.rs`.
     ///
     /// Last step, the package check: `validate` offers to build your Docker
     /// image, start it the way the platform does and play one recorded hand
@@ -206,12 +205,17 @@ fn run_init(name: &str, parent_dir: Option<PathBuf>) -> Result<()> {
     println!();
     println!("Next steps:");
     println!("  cd {name}");
+    println!("  # Debian and Ubuntu: sudo apt install build-essential pkg-config libssl-dev");
     println!("  cargo build");
-    println!("  # Edit src/main.rs to implement your strategy");
+    println!("  # Edit decide() in src/main.rs to implement your strategy");
+    println!("  cargo test                       # plays your bot through test hands");
     println!("  chipzen-sdk validate .");
     println!();
     println!("Then upload it, and the platform runs it:");
     println!("  docker build --platform linux/amd64 -t {name}:v1 .");
+    println!(
+        "  # On Windows, run the next line in Git Bash or WSL: PowerShell corrupts the archive."
+    );
     println!("  docker save {name}:v1 | gzip > {name}.tar.gz");
     println!("  # Upload {name}.tar.gz through the Chipzen web UI. See README.md.");
     println!();
@@ -266,9 +270,9 @@ fn run_validate(
         std::process::exit(1);
     }
     println!(
-        "These checks do not call decide(). To play your bot through a test hand, run\n\
-         chipzen_bot::run_conformance_checks from a test, as the starter does:\n\
-         https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/rust/starters/rust/tests/conformance.rs"
+        "These checks do not call decide(). To play your bot through test hands, run\n\
+         cargo test. A project from `chipzen-sdk init` has the test at the end of\n\
+         src/main.rs. If yours has none, make a new project and copy it from there."
     );
     println!();
 
