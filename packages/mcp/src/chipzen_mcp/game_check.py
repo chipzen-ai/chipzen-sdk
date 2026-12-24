@@ -39,8 +39,8 @@ CHECK_TIMEOUT_S = 90.0
 
 #: Joined to a reply that followed a passed check. It speaks of the program only.
 PASSED_NOTE = (
-    "Your bot had not passed the platform's {game} check, so this server ran it and "
-    "answered it by itself. It passed. It only shows that the program can play {game}."
+    "This server had the platform check that your bot's program can play {game}, and "
+    "answered the check by itself. It passed. That says nothing about how you play."
 )
 
 #: Platform ``error_code`` -> the tool's ``error`` and its next step.
