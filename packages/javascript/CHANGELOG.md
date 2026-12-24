@@ -11,12 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **The npm package contains the LICENSE file.**
-- **`validate` fails a bot that imports a file the Dockerfile does not copy**
-  (`image_files`), as the Python one does. A bot split into `bot.js` and
-  `strategy.js` passed, and its image could not be built or did not start. It checks
-  relative `import` lines and `import("./x.js")` with a plain string, not `require()`
-  or a path that is put together at run time. It fails only when every step of the
-  Dockerfile is a plain one that it understands, and warns otherwise.
+- **`validate` warns when the image seems to lack a file the bot imports**
+  (`image_files`). A bot split into `bot.js` and `strategy.js` passed, and its image
+  could not be built or did not start. It checks relative `import` lines and
+  `import("./x.js")` with a plain string, not `require()` or a path that is put
+  together at run time. An image can get a file in ways the check does not see, so
+  it never fails a bot; `validate . --package-check` tests the real image.
 - **`validate` reads more Dockerfiles**: quoted file names, `[...]` patterns and
   heredocs. A `/*` in a string or a line comment no longer hides the code after it.
 - **The types work in a CommonJS TypeScript project.** With `"module": "node16"`,
@@ -74,9 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The lobby is told which client and version is connected.** `runExternalBot`
   sends one client `hello` per lobby connection, after the server's. A platform
   that does not know the frame drops it.
-- **`validate` fails a bot that reads a file the image will not have**
-  (`image_data`), as the Python one does. Like `image_files`, it only warns when
-  the Dockerfile has a step that it does not fully understand.
+- **`validate` warns when the image seems to lack a file the bot reads**
+  (`image_data`). Like `image_files`, it never fails a bot.
 - **Big Bad Bots: check that a match was played from the seed the server
   committed to** (#191). The game config has `engineVersion` and
   `seedCommitment` (`null` from a server that does not send them), and

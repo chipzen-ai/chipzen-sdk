@@ -1,5 +1,5 @@
 /**
- * `validate` fails a bot that reads a data file the image will not have: the
+ * `validate` warns when the image seems to lack a data file the bot reads: the
  * `image_data` check.
  */
 
@@ -69,11 +69,11 @@ const READS: [string, string, string][] = [
 ];
 
 describe("validate", () => {
-  it.each(READS)("%s of a file that is not copied fails", async (_what, head, body) => {
+  it.each(READS)("%s of a file that is not copied warns", async (_what, head, body) => {
     const found = imageData(await validateBot(await folder(head, body)));
     expect(found).toHaveLength(1);
-    expect(found[0]!.severity).toBe("fail");
-    expect(found[0]!.message).toContain("The bot reads ranges.json, but it will not be in the image");
+    expect(found[0]!.severity).toBe("warn");
+    expect(found[0]!.message).toContain("The bot reads ranges.json, but the Dockerfile");
     expect(found[0]!.message).toContain("COPY ranges.json /bot/ranges.json");
   });
 
@@ -127,24 +127,23 @@ describe("where the Dockerfile puts a file", () => {
     ["under another name", "COPY ranges.prod.json ranges.json\n", undefined],
     ["as a heredoc", "COPY <<EOF ranges.json\n{}\nEOF\n", undefined],
     ["from another stage, under another name", "COPY --from=x /r.json ./ranges.json\n", undefined],
-    ["by a RUN step", "RUN node gen.js\n", "warn"],
+    ["by a RUN step", "RUN node gen.js\n", undefined],
     ["by a start script", 'ENTRYPOINT ["./start.sh"]\n', "warn"],
-    ["by nothing", "COPY other.json ./\n", "fail"],
+    ["by nothing", "COPY other.json ./\n", "warn"],
   ])("brought %s", async (_what, step, severity) => {
     const dir = await folder("", "", `FROM node:22\nCOPY bot.js ./\n${step}`);
     await fs.writeFile(path.join(dir, "ranges.prod.json"), "{}");
     const [found] = checkImageData(dir, [path.join(dir, "ranges.json")]);
     expect(found?.severity).toBe(severity);
-    if (severity === "warn") expect(found?.message).toContain("reads ranges.json, and validate could not");
   });
 
   it("not copied", async () => {
-    expect(await check("FROM debian\nCOPY *.json /bot/\n", "data/flop.bin")).toContain("does not copy it");
+    expect(await check("FROM debian\nCOPY *.json /bot/\n", "data/flop.bin")).toContain("does not seem to copy it");
     expect(await check(`${BUILD}FROM debian\nCOPY --from=build /build/bot /bot/bot\n`)).toContain(
-      "copies it into a build stage, not into the last one",
+      "copy it only into a build stage",
     );
     const all = "FROM debian\nCOPY . /bot/\n";
-    expect(await check(all, "ranges.json", "*.json\n")).toContain("the .dockerignore leaves it out");
+    expect(await check(all, "ranges.json", "*.json\n")).toContain("the .dockerignore seems to leave it out");
     expect(await check(all, "ranges.json", "*.json\n!ranges.json\n")).toBe("");
   });
 });

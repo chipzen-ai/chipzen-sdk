@@ -5,9 +5,9 @@
  * On the builder's computer every file sits next to `bot.js`. The image holds
  * only what the Dockerfile's last stage puts there, and a missing file makes
  * `decide()` crash after the upload. Each file the bot reads while the checks
- * run is looked up in the Dockerfile, which is read as text.
+ * run is looked up in the Dockerfile, which is read as text: the check only warns.
  *
- * Same check as `check_image_data` in the Python SDK's `chipzen/image_contents.py`.
+ * Like `check_image_data` in the Python SDK's `chipzen/image_contents.py`.
  */
 
 import fs from "node:fs";
@@ -15,15 +15,15 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Image } from "./image_contents.js";
+import { Image, missingFiles } from "./image_contents.js";
 import type { ValidationResult } from "./validate.js";
 
 /** Files that belong on the builder's computer, or that the build itself reads. */
 const NOT_DATA = /^(?:Dockerfile|\.dockerignore|chipzen\.toml|\.env(?:\..*)?|package\.json)$|\.(?:[cm]?js|node)$/;
 
 /**
- * The `image_data` results for the files in `opened`. Only problems are
- * reported: a bot that reads nothing gets no line.
+ * The `image_data` results for the files in `opened`. One warning at
+ * most: a bot that reads nothing gets no line.
  */
 export function checkImageData(dir: string, opened: Iterable<string>): ValidationResult[] {
   const root = fs.realpathSync(dir);
@@ -43,25 +43,19 @@ export function checkImageData(dir: string, opened: Iterable<string>): Validatio
   }
   const image = Image.of(dir, [...files]);
   if (image === null) return [];
-  const results: ValidationResult[] = [];
-  for (const rel of [...files].sort()) {
-    const missing = image.missingData(rel);
-    if (missing === null) continue;
-    const { reason, sure } = missing;
-    results.push({
-      severity: sure ? "fail" : "warn",
-      name: "image_data",
-      message: !sure
-        ? `The bot reads ${rel}, and validate could not follow whether the image gets it: ${reason}, ` +
-          "but another step may bring it. Check that the image has it where the bot reads it. " +
-          "If it does, ignore this."
-        : `The bot reads ${rel}, but it will not be in the image: ${reason}. The read would fail ` +
-          `with ENOENT. Add a line to the Dockerfile's last stage: COPY ${rel} /bot/${rel}, and ` +
-          `read it as "/bot/${rel}" or, from the bot's folder, "${rel}": in the compiled program ` +
-          "import.meta.url does not point to that folder.",
-    });
-  }
-  return results;
+  const lacks = new Map(
+    [...files].sort().flatMap((rel) => {
+      const missing = image.missingData(rel);
+      return missing === null ? [] : [[rel, missing] as const];
+    }),
+  );
+  if (lacks.size === 0) return [];
+  const [first] = lacks.keys();
+  const line = `COPY ${first} /bot/${first}`;
+  const fix =
+    `add ${lacks.size === 1 ? line : `a line like ${line} for each`} to the last stage, and read ` +
+    "it by that path (in a compiled program import.meta.url points elsewhere)";
+  return [missingFiles("image_data", "The bot reads", lacks, "ENOENT", fix)];
 }
 
 type AnyFunction = (...args: unknown[]) => unknown;

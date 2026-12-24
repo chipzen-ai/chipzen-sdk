@@ -171,7 +171,7 @@ Chipzen Bot Validation
   [PASS] act_method: Rusher.act() implemented
   [PASS] dockerfile: Dockerfile starts the bot with: python3 -I -S -u /opt/chipzen/log_cap.py -- dumb-init /bot/bot
   [PASS] entry_main: bot.js starts the bot
-  [PASS] image_files: Every local file the bot imports is copied into the image
+  [PASS] image_files: No local file the bot imports looks missing from the image
   [PASS] bigbadbots_dockerfile: Dockerfile starts the bot through the log-cap wrapper
   [PASS] smoke_test: Rusher instantiated
   [PASS] bigbadbots_choose_body: choose_body() answered all 10 requests legally

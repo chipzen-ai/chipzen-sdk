@@ -1,6 +1,6 @@
 /**
- * `validate` fails a bot that imports a local file the image will not have: the
- * `image_files` check.
+ * `validate` warns when the image seems to lack a local file the bot imports: the
+ * `image_files` check. It never fails a bot.
  */
 
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -49,16 +49,26 @@ async function check(dir: string): Promise<ValidationResult[]> {
 }
 
 const PASS = { severity: "pass", name: "image_files" };
+/** The one warning, about the imports of `project()`. */
+const WARNING = {
+  severity: "warn",
+  message: expect.stringMatching(/^The bot imports strategy\.js, data\/odds\.js, but .*--package-check$/),
+};
 
 describe.each(["javascript", "bigbadbots"])("the %s starter", (template) => {
-  it("fails, and says which files are missing", async () => {
-    const found = await check(await project('import { odds } from "./strategy.js";', template));
-    expect(found.map((r) => r.severity)).toEqual(["fail", "fail"]);
-    expect(found[0]!.message).toContain(
-      "strategy.js imports data/odds.js, but it will not be in the image: the Dockerfile does not copy it",
+  it("warns once, and says which files are missing", async () => {
+    const dir = await project('import { odds } from "./strategy.js";', template);
+    expect(await check(dir)).toMatchObject([WARNING]);
+    edit(dir, "Dockerfile", COPY, "COPY package.json *.js ./");
+    const [found, ...others] = await check(dir);
+    expect(others).toEqual([]);
+    expect(found!.message).toBe(
+      "strategy.js imports data/odds.js, but the Dockerfile does not seem to copy it into the image. " +
+        "Without it the bot can stop after the upload with ERR_MODULE_NOT_FOUND. " +
+        "This may be a false alarm, if your image gets it another way. " +
+        "Likely fix: add it to the COPY line that has the bot. " +
+        "To be sure, run (needs Docker): chipzen-sdk validate . --package-check",
     );
-    expect(found[1]!.message).toContain("bot.js imports strategy.js, but it will not be in the image");
-    expect(found[1]!.message).toContain("The image needs it at strategy.js in the folder of bot.js.");
   });
 
   it.each([
@@ -83,7 +93,7 @@ describe("the imports", () => {
     'const f = (s) => /`/.test(s);\nimport "./strategy.js"; // `',
     'const g = "x/*", q = /[/*"]/;\nimport "./strategy.js"; /* c */',
   ])("%j is followed", async (head) => {
-    expect((await check(await project(head))).map((r) => r.severity)).toEqual(["fail", "fail"]);
+    expect(await check(await project(head))).toMatchObject([WARNING]);
   });
 
   it.each([
@@ -108,14 +118,22 @@ describe("the imports", () => {
     const dir = await project("");
     writeFileSync(path.join(dir, "strategy.js"), `${big}import "./data/odds.js";\n`);
     edit(dir, "bot.js", /^/, `${big}import "./strategy.js";\n`);
-    expect((await check(dir)).map((r) => r.severity)).toEqual(["fail", "fail"]);
+    expect(await check(dir)).toMatchObject([WARNING]);
   });
 
-  it("import() only warns: the bot may never get there", async () => {
+  it("import() with a plain string is followed too", async () => {
     const dir = await project('if (process.env.X) await import("./strategy.js");');
-    expect((await check(dir)).map((r) => r.severity)).toEqual(["warn", "warn"]);
-    edit(dir, "bot.js", /^/, 'import "./strategy.js";\n');
-    expect((await check(dir)).map((r) => r.severity)).toEqual(["fail", "fail"]);
+    expect(await check(dir)).toMatchObject([WARNING]);
+  });
+
+  it("many files give one warning, which names three", async () => {
+    const names = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `part${n}.js`);
+    const dir = await project(names.map((name) => `import "./${name}";`).join("\n"));
+    for (const name of names) writeFileSync(path.join(dir, name), "");
+    const found = await check(dir);
+    expect(found).toHaveLength(1);
+    expect(found[0]!.message).toContain("The bot imports part1.js, part2.js, part3.js and 5 more, but");
+    expect(found[0]!.message).not.toContain("part4.js");
   });
 });
 
@@ -124,23 +142,24 @@ describe("the Dockerfile", () => {
     'COPY <<EOF strategy.js\nimport "./data/odds.js";\nFROM here\nEOF\nRUN <<"END"\necho x > data/odds.js\nEND\n';
   const TAKEN = "COPY --from=b /gen/strategy.js ./\nCOPY --from=b /gen/*.js ./data/\n";
   const NPM = "FROM node:22 AS b\nWORKDIR /app\nCOPY . .\nRUN npm install\nFROM node:22\nWORKDIR /app\n";
-  const BOTH = ["data/odds.js", "strategy.js"];
   const START = 'CMD ["node", "bot.js"]\n';
 
   it.each([
-    ["the .dockerignore", "FROM node:22\nCOPY . .\n", "the .dockerignore leaves it out", "data/\nstrategy.js"],
-    ["one stage", "FROM node:22\nCOPY bot.js ./\n", "does not copy it", ""],
-    ["a build stage only", "FROM node:22 AS b\nCOPY . .\nFROM node:22\nCOPY bot.js ./\n", "into a build stage", ""],
-    ["two stages, npm", `${NPM}COPY --from=b /app/node_modules ./node_modules\nCOPY package.json bot.js ./\n`, "into a build stage", ""],
-    ["a [...] pattern in the .dockerignore", "FROM node:22\nCOPY . .\n", "the .dockerignore leaves it out", "[ds]*"],
-    ["another folder", "FROM node:22\nCOPY bot.js ./\nCOPY strategy.js data ./elsewhere/\n", "not to strategy.js as seen from bot.js", ""],
-  ])("leaves the file out: %s", async (_what, dockerfile, reason, ignore) => {
+    ["the .dockerignore", "FROM node:22\nCOPY . .\n", "the .dockerignore seems to leave them out", "data/\nstrategy.js"],
+    ["one stage", "FROM node:22\nCOPY bot.js ./\n", "does not seem to copy them", ""],
+    ["a build stage only", "FROM node:22 AS b\nCOPY . .\nFROM node:22\nCOPY bot.js ./\n", "only into a build stage", ""],
+    ["two stages, npm", `${NPM}COPY --from=b /app/node_modules ./node_modules\nCOPY package.json bot.js ./\n`, "only into a build stage", ""],
+    ["a [...] pattern in the .dockerignore", "FROM node:22\nCOPY . .\n", "the .dockerignore seems to leave them out", "[ds]*"],
+    ["another folder", "FROM node:22\nCOPY bot.js ./\nCOPY strategy.js data ./elsewhere/\n", "to another place", ""],
+    ["two ways", "FROM node:22\nCOPY bot.js data ./\n", "the image does not seem to get them", "strategy.js"],
+    ["steps that make no file", "FROM node:22\nCOPY bot.js ./\nRUN npm ci && chown -R node:node .\n", "not seem to copy them", ""],
+  ])("seems to leave the files out: %s", async (_what, dockerfile, reason, ignore) => {
     const dir = await project('import "./strategy.js";');
     writeFileSync(path.join(dir, "Dockerfile"), dockerfile + START);
     writeFileSync(path.join(dir, ".dockerignore"), ignore);
     const found = await check(dir);
-    expect(found.map((r) => r.severity)).toEqual(["fail", "fail"]);
-    expect(found[1]!.message).toContain(reason);
+    expect(found).toMatchObject([WARNING]);
+    expect(found[0]!.message).toContain(reason);
   });
 
   it("Dockerfile.dockerignore replaces the .dockerignore", async () => {
@@ -148,161 +167,96 @@ describe("the Dockerfile", () => {
     writeFileSync(path.join(dir, "Dockerfile"), `FROM node:22\nCOPY . .\n${START}`);
     writeFileSync(path.join(dir, ".dockerignore"), "strategy.js");
     writeFileSync(path.join(dir, "Dockerfile.dockerignore"), "");
-    expect((await check(dir)).map((r) => r.severity)).toEqual(["pass"]);
+    expect(await check(dir)).toMatchObject([PASS]);
     writeFileSync(path.join(dir, "Dockerfile.dockerignore"), "strategy.js");
-    expect((await check(dir)).map((r) => r.severity)).toEqual(["fail"]);
-  });
-
-  it("COPY of a folder copies what is in it", async () => {
-    const dir = await project('import "./strategy.js";');
-    edit(dir, "Dockerfile", COPY, "COPY package.json *.js data ./");
-    const found = await check(dir);
-    expect(found.map((r) => r.severity)).toEqual(["fail"]);
-    expect(found[0]!.message).toContain("copies it, but not to data/odds.js as seen from bot.js");
+    expect((await check(dir))[0]!.message).toContain("bot.js imports strategy.js, but the .dockerignore");
   });
 
   it.each(["*.js", "[a-c]ot.js"])("a .dockerignore with %j leaves the bot itself out", async (line) => {
     const dir = await project("");
     writeFileSync(path.join(dir, ".dockerignore"), line);
     const found = await check(dir);
-    expect(found.map((r) => r.severity)).toEqual(["fail"]);
-    expect(found[0]!.message).toContain("bot.js, but it will not be in the image: the .dockerignore leaves it out");
-    writeFileSync(path.join(dir, "bot.ts"), ""); // the image may compile it
-    expect((await check(dir)).map((r) => r.severity)).toEqual(["warn"]);
+    expect(found.map((r) => r.severity)).toEqual(["warn"]);
+    expect(found[0]!.message).toContain("The bot starts from bot.js, but the .dockerignore seems to leave it out");
   });
 
   it.each([
-    "npm ci && npm run build",
-    "npx tsc",
-    "bun run build",
-    "make tables",
-    "NODE_ENV=production node gen.js",
-    "node --max-old-space-size=4096 gen.js",
-    '["node", "gen.js"]',
-    '["mv", "out", "data"]',
-    "if true; then cp -r out data; fi",
-    "install -m 644 out/strategy.js strategy.js",
-    "bun build --compile bot.ts --outfile=bot",
-    "--mount=type=bind,source=.,target=/src npm ci",
-  ])("files that RUN %s may have made only warn", async (run) => {
+    ["npm ci && npm run build", "pass"],
+    ["npx tsc", "pass"],
+    ["bun run build", "pass"],
+    ["make tables", "pass"],
+    ["NODE_ENV=production node gen.js", "pass"],
+    ['["node", "gen.js"]', "pass"],
+    ['["mv", "out", "data"]', "pass"],
+    ["--mount=type=bind,source=.,target=/src cp /src/*.js .", "pass"],
+    ["if true; then cp -r out data; fi", "warn"],
+    ["bun build --compile bot.ts --outfile=bot", "warn"],
+  ])("RUN %s: %s", async (run, severity) => {
     const dir = await project('import "./strategy.js";');
-    writeFileSync(path.join(dir, ".dockerignore"), "*.js\ndata\n");
-    const stage = `FROM node:22 AS b\nCOPY . .\nRUN ${run}\n`;
-    writeFileSync(path.join(dir, "Dockerfile"), stage + START);
-    const found = await check(dir);
-    expect(found.map((r) => r.severity)).toEqual(["warn", "warn", "warn"]);
-    expect(found[2]!.message).toContain(
-      "bot.js imports strategy.js, and validate could not follow whether the image gets it",
-    );
-    expect(found[2]!.message).toContain("Check that the image has it at strategy.js in the folder of bot.js.");
-    writeFileSync(path.join(dir, "Dockerfile"), `${stage}FROM node:22\nCOPY --from=b /app /app\n${START}`);
-    expect((await check(dir)).map((r) => r.severity)).toEqual(["warn", "warn", "warn"]);
+    writeFileSync(path.join(dir, "Dockerfile"), `FROM node:22\nCOPY bot.js ./\nRUN ${run}\n${START}`);
+    expect((await check(dir)).map((r) => r.severity)).toEqual([severity]);
   });
 
+  // Bots that work, from ordinary to rare. A warning is allowed for some, a failure for none.
   it.each([
-    "npm ci --omit=dev && npm cache clean --force",
-    "--mount=type=cache,target=/root/.npm NODE_ENV=production npm install",
-    "apt-get update > /dev/null 2>&1 \\\n  && apt-get install -y curl \\\n  && rm -rf /var/lib/apt/lists/*",
-    "mkdir -p /app; chown -R node:node /app; adduser -D bot",
-  ])("RUN %s makes no file of the bot", async (run) => {
+    ["quoted names", 'FROM node:22\nCOPY "bot.js" "strategy.js" ./\nCOPY data \'data\'\n', "pass"],
+    ["a [...] pattern", "FROM node:22\nCOPY [a-z]*.js ./\nCOPY data data\n", "pass"],
+    ["heredocs", `FROM node:22\nCOPY bot.js ./\n${HEREDOCS}`, "warn"],
+    ["a RUN step that writes them", "FROM node:22\nCOPY bot.js ./\nRUN bun gen.js > strategy.js\n", "pass"],
+    ["another stage that made them", `FROM node:22 AS b\nRUN true\nFROM node:22\nWORKDIR /app\nCOPY bot.js ./\n${TAKEN}`, "warn"],
+    ["a folder of another stage", "FROM node:22 AS b\nCOPY . .\nRUN npx tsc\nFROM node:22\nWORKDIR /app\nCOPY bot.js ./\nCOPY --from=b /out/ ./\n", "pass"],
+    ["one place, written in two ways", "FROM node:22\nWORKDIR /app\nCOPY bot.js .\nCOPY strategy.js /app/\nCOPY data /app/data/\n", "pass"],
+    ["a destination in a variable", "FROM node:22\nCOPY bot.js ./\nCOPY strategy.js data $DIR/\n", "warn"],
+    ["a folder that ends up as the entry's", "FROM node:22 AS b\nCOPY bot.js /src/\nFROM node:22\nCOPY --from=b /src /app\nCOPY . /app\n", "pass"],
+    ["a folder of another stage with a dot in its name", "FROM node:22 AS b\nCOPY . .\nRUN npx tsc\nFROM node:22\nCOPY --from=b /my.app /my.app\nCOPY bot.js /my.app/\n", "pass"],
+    ["a bundler", "FROM node:22 AS b\nCOPY . .\nRUN npx esbuild --bundle bot.js\nFROM node:22\nCOPY --from=b /out/bot.js ./\n", "pass"],
+    ["a build argument", "FROM node:22\nARG SRC\nCOPY $SRC ./\n", "warn"],
+    ["no COPY of the bot at all", "FROM node:22\nRUN git clone https://example.com/bot .\n", "pass"],
+    ["a WORKDIR in a variable", "FROM node:22\nWORKDIR ${APP}\nCOPY bot.js strategy.js ./\nCOPY data $APP/data\n", "pass"],
+    ["a base image of their own", "FROM example.com/me/bots:1\nCOPY bot.js ./\n", "warn"],
+    ["files under another name", "FROM node:22\nCOPY bot.js ./\nCOPY prod/strategy.prod.js ./strategy.js\nCOPY data.prod ./data\n", "pass"],
+    ["a folder with the files inside", "FROM node:22\nCOPY bot.js ./\nCOPY prod/ ./\n", "pass"],
+    ["files another stage has under another name", "FROM node:22 AS b\nRUN x\nFROM node:22\nCOPY bot.js ./\nCOPY --from=b /b/s.min.js ./strategy.js\nCOPY --from=b /b/o.min.js data/odds.js\n", "pass"],
+    ["a folder that the first stage has", "FROM node:22 AS b\nWORKDIR /app\nCOPY . .\nRUN npm ci\nFROM node:22\nWORKDIR /app\nCOPY package.json bot.js strategy.js ./\nCOPY --from=b /app/data ./data\n", "pass"],
+    ["RUN steps after they are copied", "FROM node:22\nCOPY . .\nRUN npm ci && npm run build\n", "pass"],
+    ["a name with a space, JSON", 'FROM node:22\nCOPY ["bot.js", "strategy.js", "my file.js", "./"]\nCOPY data data\n', "pass"],
+    ["a name split over two lines", "FROM node:22\nCOPY bot.js s\\\ntrategy.js ./\nCOPY data data\n", "pass"],
+    ["the escape directive", "# escape=`\nFROM node:22\nCOPY bot.js `\n  strategy.js ./\nCOPY data data\n", "warn"],
+    ["a script that runs beside another", "FROM node:22\nCOPY bot.js ./\nRUN sleep 1 & node gen.js\n", "warn"],
+    ["ADD of a repository", "FROM node:22\nCOPY bot.js ./\nADD git@example.com:me/bot.git ./\n", "warn"],
+    ["ADD of an archive", "FROM node:22\nCOPY bot.js ./\nADD rest.txz ./\n", "warn"],
+    ["ONBUILD", "FROM node:22 AS base\nONBUILD COPY . .\nFROM base\nCOPY bot.js ./\n", "warn"],
+    ["a start script", 'FROM node:22\nCOPY bot.js start.sh ./\nENTRYPOINT ["./start.sh"]\n', "warn"],
+    ["install scripts", "FROM node:22\nCOPY package.json bot.js gen.js ./\nRUN npm ci\n", "warn"],
+    ["a bundle made at home", "FROM node:22\nCOPY package.json dist/bot.js ./\n", "warn"],
+    ["a production version with fewer imports", "FROM node:22\nCOPY prod/bot.js ./bot.js\n", "warn"],
+    ["a build from the parent folder", "FROM node:22\nCOPY bots/one/ ./\n", "warn"],
+  ])("does not refuse a working bot: %s", async (_what, dockerfile, severity) => {
     const dir = await project('import "./strategy.js";');
-    writeFileSync(path.join(dir, "Dockerfile"), `FROM node:22\nCOPY package.json bot.js ./\nRUN ${run}\n${START}`);
-    expect((await check(dir)).map((r) => r.severity)).toEqual(["fail", "fail"]);
-    // An install runs the bot's own scripts, and they can.
-    writeFileSync(path.join(dir, "package.json"), '{"type":"module","scripts":{"postinstall":"node gen.js"}}');
-    expect((await check(dir)).map((r) => r.severity)).toEqual(["warn", "warn"]);
-  });
-
-  // Working bots, in forms that validate need not understand: it may warn, not fail.
-  it.each([
-    ["a name with a space, JSON", 'COPY ["bot.js", "my strategy.js", "./"]\n'],
-    ["a name with a space, quoted", 'COPY bot.js "my strategy.js" ./\n'],
-    ["a name with a space, escaped", "COPY bot.js my\\ strategy.js ./\n"],
-    ["a name split over two lines", "COPY bot.js s\\\ntrategy.js ./\nCOPY --link my*.js ./\n"],
-    ["the escape directive", "COPY bot.js strategy.js `\n  my*.js ./\n", "# escape=`\n"],
-    ["a heredoc named after the file", 'COPY bot.js my*.js ./\nCOPY <<strategy.js ./\nexport {};\nstrategy.js\n'],
-    ["a script that runs beside another", "COPY bot.js ./\nRUN node gen.js & wait\n"],
-    ["ADD of a repository", "COPY bot.js ./\nADD git@example.com:me/bot.git ./\n"],
-    ["ADD of an archive", "COPY bot.js ./\nADD rest.txz ./\n"],
-    ["ONBUILD", "FROM base\nCOPY bot.js ./\n", "FROM node:22 AS base\nONBUILD COPY *.js ./\n"],
-    ["SHELL", 'SHELL ["./make-files"]\nCOPY bot.js ./\nRUN npm ci\n'],
-    ["install scripts of another folder", "COPY bot.js ./\nCOPY tools tools\nRUN npm ci --prefix tools\n"],
-    ["NODE_OPTIONS", "COPY bot.js ./\nENV NODE_OPTIONS=--import=./gen.js\n"],
-  ])("a working bot does not fail: %s", async (_what, steps, before = "") => {
-    const dir = await project('import "./strategy.js";\nimport "./my strategy.js";');
-    writeFileSync(path.join(dir, "strategy.js"), "export {};\n");
-    writeFileSync(path.join(dir, "my strategy.js"), "export {};\n");
-    if (steps.includes("tools")) {
-      mkdirSync(path.join(dir, "tools"));
-      writeFileSync(path.join(dir, "tools", "package.json"), '{"scripts":{"prepublish":"node gen.js"}}');
-    }
-    const from = steps.startsWith("FROM") ? "" : "FROM node:22\n";
-    writeFileSync(path.join(dir, "Dockerfile"), `${before}${from}${steps}${START}`);
-    const found = await check(dir);
-    expect(found.length).toBeGreaterThan(0);
-    expect(found.filter((r) => r.severity === "fail")).toEqual([]);
-  });
-
-  it("a linked folder, or an exception that Docker cleans up, is not a failure", async () => {
-    const dir = await project('import "./strategy.js";');
-    writeFileSync(path.join(dir, "Dockerfile"), `FROM node:22\nCOPY . .\n${START}`);
-    writeFileSync(path.join(dir, ".dockerignore"), "data\n!data/../data/odds.js\n");
-    expect((await check(dir)).map((r) => r.severity)).toEqual(["warn"]);
-    writeFileSync(path.join(dir, ".dockerignore"), "");
-    renameSync(path.join(dir, "data"), path.join(dir, "v2"));
-    symlinkSync(path.join(dir, "v2"), path.join(dir, "data"), "junction");
-    expect(await check(dir)).toMatchObject([PASS]);
-  });
-
-  it.each([
-    ['ENTRYPOINT ["./start.sh"]', "warn"],
-    ['ENTRYPOINT ["./start"]\nCMD ["node", "bot.js"]', "warn"],
-    ["CMD node gen.js && node bot.js", "warn"],
-    ['CMD ["sh", "-c", "node bot.js"]', "warn"],
-    ['CMD ["npm", "start"]', "warn"],
-    ['CMD ["bun", "run", "start"]', "warn"],
-    ['CMD ["bun", "run", "bot.js"]', "fail"],
-    ['ENTRYPOINT ["dumb-init", "--"]\nCMD ["node", "--enable-source-maps", "/app/bot.js"]', "fail"],
-    ["CMD node bot.js", "fail"],
-  ])("with %s a missing file is a %s", async (start, severity) => {
-    const dir = await project('import "./strategy.js";');
-    writeFileSync(path.join(dir, "start"), "#!/bin/sh\n");
-    const copy = "FROM node:22\nWORKDIR /app\nCOPY bot.js start ./\n";
-    writeFileSync(path.join(dir, "Dockerfile"), `${copy}${start}\n`);
-    expect((await check(dir)).map((r) => r.severity)).toEqual([severity, severity]);
-  });
-
-  it.each([
-    ["quoted names", 'FROM node:22\nCOPY "bot.js" "strategy.js" ./\nCOPY data \'data\'\n', []],
-    ["a [...] pattern", "FROM node:22\nCOPY [a-z]*.js ./\nCOPY data data\n", []],
-    ["heredocs", `FROM node:22\nCOPY bot.js ./\n${HEREDOCS}`, ["data/odds.js"]],
-    ["a RUN step that writes them", "FROM node:22\nCOPY bot.js ./\nRUN bun gen.js > strategy.js\n", BOTH],
-    ["another stage that made them", `FROM node:22 AS b\nRUN true\nFROM node:22\nWORKDIR /app\nCOPY bot.js ./\n${TAKEN}`, ["data/odds.js"]],
-    ["a folder of another stage", "FROM node:22 AS b\nCOPY . .\nRUN npx tsc\nFROM node:22\nWORKDIR /app\nCOPY bot.js ./\nCOPY --from=b /out/ ./\n", BOTH],
-    ["one place, written in two ways", "FROM node:22\nWORKDIR /app\nCOPY bot.js .\nCOPY strategy.js /app/\nCOPY data /app/data/\n", []],
-    ["a destination in a variable", "FROM node:22\nCOPY bot.js ./\nCOPY strategy.js data $DIR/\n", BOTH],
-    ["a folder that ends up as the entry's", "FROM node:22 AS b\nCOPY bot.js /src/\nFROM node:22\nCOPY --from=b /src /app\nCOPY . /app\n", []],
-    ["a folder of another stage with a dot in its name", "FROM node:22 AS b\nCOPY . .\nRUN npx tsc\nFROM node:22\nCOPY --from=b /my.app /my.app\nCOPY bot.js /my.app/\n", BOTH],
-    ["a bundler", "FROM node:22 AS b\nCOPY . .\nRUN npx esbuild --bundle bot.js\nFROM node:22\nCOPY --from=b /out/bot.js ./\n", []],
-    ["a build argument", "FROM node:22\nARG SRC\nCOPY $SRC ./\n", ["bot.js", ...BOTH]],
-    ["no COPY of the bot at all", "FROM node:22\nRUN git clone https://example.com/bot .\n", ["bot.js", ...BOTH]],
-    ["a WORKDIR in a variable", "FROM node:22\nWORKDIR ${APP}\nCOPY bot.js strategy.js ./\nCOPY data $APP/data\n", []],
-    ["a base image of their own", "FROM example.com/me/bots:1\nCOPY bot.js ./\n", BOTH],
-    ["files under another name", "FROM node:22\nCOPY bot.js ./\nCOPY prod/strategy.prod.js ./strategy.js\nCOPY data.prod ./data\n", []],
-    ["a folder with the files inside", "FROM node:22\nCOPY bot.js ./\nCOPY prod/ ./\n", []],
-    ["files another stage has under another name", "FROM node:22 AS b\nRUN x\nFROM node:22\nCOPY bot.js ./\nCOPY --from=b /b/s.min.js ./strategy.js\nCOPY --from=b /b/o.min.js data/odds.js\n", []],
-    ["a folder that the first stage has", "FROM node:22 AS b\nWORKDIR /app\nCOPY . .\nRUN npm ci\nFROM node:22\nWORKDIR /app\nCOPY package.json bot.js strategy.js ./\nCOPY --from=b /app/data ./data\n", []],
-    ["RUN steps after they are copied", "FROM node:22\nCOPY . .\nRUN npm ci && npm run build\n", []],
-  ])("is not a failure: %s", async (_what, dockerfile, unsure) => {
-    const dir = await project('import "./strategy.js";');
-    for (const file of ["prod/strategy.prod.js", "prod/strategy.js", "prod/data/odds.js", "data.prod/odds.js"]) {
+    const others = ["prod/strategy.prod.js", "prod/strategy.js", "prod/data/odds.js", "data.prod/odds.js"];
+    for (const file of [...others, "prod/bot.js", "dist/bot.js"]) {
       mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
       writeFileSync(path.join(dir, file), "");
     }
     writeFileSync(path.join(dir, "Dockerfile"), dockerfile + START);
-    const found = await check(dir);
-    if (unsure.length === 0) return expect(found).toMatchObject([PASS]);
-    expect(found.map((r) => r.severity)).toEqual(unsure.map(() => "warn"));
-    unsure.forEach((file, n) => expect(found[n]!.message).toContain(` ${file}, and validate could not`));
+    expect((await check(dir)).map((r) => r.severity)).toEqual([severity]);
+  });
+
+  it("does not refuse a bot with optional files", async () => {
+    const dir = await project(
+      'import fs from "node:fs";\nconst extra = new URL("./strategy.js", import.meta.url);\n' +
+        'if (fs.existsSync(extra)) { await import("./strategy.js"); fs.readFileSync(extra); }',
+    );
+    const results = (await validateBot(dir)).filter((r) => r.severity !== "pass");
+    expect(results.filter((r) => r.severity === "fail")).toEqual([]);
+    expect(results.map((r) => r.name)).toContain("image_files");
+  });
+
+  it("a linked folder is copied", async () => {
+    const dir = await project('import "./strategy.js";');
+    writeFileSync(path.join(dir, "Dockerfile"), `FROM node:22\nCOPY . .\n${START}`);
+    renameSync(path.join(dir, "data"), path.join(dir, "v2"));
+    symlinkSync(path.join(dir, "v2"), path.join(dir, "data"), "junction");
+    expect(await check(dir)).toMatchObject([PASS]);
   });
 });

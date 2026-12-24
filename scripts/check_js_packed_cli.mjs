@@ -257,8 +257,8 @@ try {
   const source = fs.readFileSync(path.join(bot, "bot.js"), "utf-8");
   fs.writeFileSync(path.join(bot, "bot.js"), `import "./strategy.js";\n${source}`);
   const second = await command(project, ["validate", bot, "--no-color", "--no-package-check"], bot);
-  const caught = second.code === 1 && /\[FAIL\] image_files: .*strategy\.js/.test(second.output);
-  report("validate: a file the Dockerfile lacks", caught ? "" : "no failure", second.output);
+  const caught = second.code === 0 && /\[WARN\] image_files: .*strategy\.js/.test(second.output);
+  report("validate: a file the Dockerfile lacks", caught ? "" : "no warning, or refused", second.output);
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }
