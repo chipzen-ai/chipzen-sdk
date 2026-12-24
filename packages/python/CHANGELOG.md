@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`chipzen-sdk chess-pack ./my-engine` packages a UCI chess engine for upload
+  in one command.** It writes a bot folder from the `chess-uci` template with
+  your engine in it, builds the linux/amd64 image, runs the engine inside that
+  image on `validate`'s chess requests, runs the package check and writes
+  `my-engine.tar.gz`. `--with` adds a network or an opening book, `--option
+  Name=Value` sets a UCI option, `--name` and `--out` choose the name and the
+  folder, `--no-build` stops at the bot folder and `--force` replaces what an
+  earlier run wrote. It needs Docker, and works in any Windows terminal. No
+  engine is bundled. See `docs/CHESS-BOTS.md` section 5.
+
 ## [0.9.0] — 2026-12-24
 
 Minor release. `validate` can test the finished package, a remote bot comes back

@@ -8,6 +8,10 @@ Environment:
     PKGCHECK_PORT    the port to use in place of 8765
     FAKE_DOCKER      ``stopped``, ``windows``, ``no-build`` or ``no-server``
     FAKE_USER        the image's USER (default 10001)
+    FAKE_ENGINE      for ``run --entrypoint python``: the command (JSON) of the
+                     engine that the image's bot starts, or ``killed``
+    FAKE_SAVE        ``docker save``: the bytes to write, or ``broken``
+    FAKE_SIZE        the image's size (default 1000)
     FAKE_BOT         ``good``, ``crash``, ``late``, ``illegal``, ``silent``,
                      ``docker-error``, or a folder with a Python bot.py to run
 """
@@ -19,6 +23,7 @@ import runpy
 import socket
 import sys
 import time
+import types
 
 
 def answer(request):
@@ -93,6 +98,21 @@ def run_bot(env):
     return 0
 
 
+def run_probe():
+    """The program on stdin, next to a ``bot`` module with a bridge to FAKE_ENGINE."""
+    from chipzen.chess_uci import UciBridgeBot
+
+    if os.environ["FAKE_ENGINE"] == "killed":
+        return 137
+    command = json.loads(os.environ["FAKE_ENGINE"])
+    settings = {"engine_path": command[0], "engine_args": command[1:], "startup_timeout_ms": 5000}
+    module = types.ModuleType("bot")
+    module.MyEngine = type("MyEngine", (UciBridgeBot,), settings)
+    sys.modules["bot"] = module
+    exec(compile(sys.stdin.read(), "probe.py", "exec"), {"__name__": "__main__"})
+    return 0
+
+
 def main(args):
     if log := os.environ.get("FAKE_DOCKER_LOG"):
         with open(log, "a", encoding="utf-8") as file:
@@ -106,7 +126,14 @@ def main(args):
     elif args[0] == "build":
         return 1 if mode == "no-build" else 0
     elif args[:2] == ["image", "inspect"]:
-        print(os.environ.get("FAKE_USER", "10001"))
+        size = "{{.Size}}" in args
+        print(os.environ.get(*(("FAKE_SIZE", "1000") if size else ("FAKE_USER", "10001"))))
+    elif args[0] == "save":
+        data = os.environ.get("FAKE_SAVE", "an image")
+        sys.stdout.write(data)
+        return 1 if data == "broken" else 0
+    elif args[0] == "run" and "--entrypoint" in args:
+        return run_probe()
     elif args[0] == "run" and args[args.index("--name") + 1].endswith("-server"):
         if mode == "no-server":
             return 125

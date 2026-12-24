@@ -441,6 +441,22 @@ jobs:
       - name: The image has no setuid or setgid files
         run: python3 "$GITHUB_WORKSPACE/scripts/check_image_setuid.py" chipzen-starter:ci
 
+  chess-pack:
+    # `chipzen-sdk chess-pack` for real: the unit tests use a stand-in for
+    # Docker. The engine is a tiny UCI program compiled here from
+    # scripts/chess_pack_engine.c; no engine is downloaded.
+    name: chess-pack (docker build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the Python SDK
+        run: pip install -e packages/python
+      - name: Package an engine, and refuse one with a missing library
+        run: python scripts/check_chess_pack.py
+
   bigbadbots-starter-images:
     # The Big Bad Bots starters (issue #142) ship the same IP-protected
     # packaging as the poker starter above. Build each one as a user would,

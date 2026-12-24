@@ -3,6 +3,7 @@
 Usage:
     chipzen-sdk init         my_bot
     chipzen-sdk validate     ./my_bot/
+    chipzen-sdk chess-pack   ./my-engine
     chipzen-sdk run-external ./my_bot.py    (also: chipzen run-external ...)
 """
 
@@ -13,6 +14,7 @@ import sys
 COMMANDS = {
     "init": "Scaffold a new bot project with starter files",
     "validate": "Check if a bot will pass the platform upload and build process",
+    "chess-pack": "Package your UCI chess engine into an image ready to upload",
     "run-external": "Run a bot on the external-API remote-play path (lobby -> matched -> play)",
 }
 
@@ -46,6 +48,10 @@ def main() -> None:
         from chipzen.scaffold import init_cli
 
         init_cli(remaining)
+    elif command == "chess-pack":
+        from chipzen.chess_pack import chess_pack_cli
+
+        chess_pack_cli(remaining)
     elif command == "run-external":
         from chipzen.run_external import run_external_cli
 
