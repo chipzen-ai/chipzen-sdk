@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#372), for example without Docker, and says so. It ended with 0, which a script
   reads as passed. Without the option it is still a skip.
 - The published crate contains the LICENSE file.
+- **`init` refuses a name that cargo refuses**: one that starts with a digit or a
+  dash, and reserved names such as `fn`, `test` and `chipzen-bot`. With a digit
+  first it created a project that cargo rejects.
 
 ### Changed
 

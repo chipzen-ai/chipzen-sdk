@@ -74,6 +74,30 @@ fn scaffold_rejects_invalid_project_names() {
 }
 
 #[test]
+fn scaffold_rejects_names_that_cargo_refuses() {
+    let parent = tempdir().unwrap();
+    let opts = ScaffoldOptions {
+        parent_dir: Some(parent.path().to_path_buf()),
+    };
+    let cases = [
+        ("2bad", "starts with a digit"),
+        ("-bad", "starts with a dash"),
+        ("fn", "reserved"),
+        ("test", "reserved"),
+        ("proc-macro", "reserved"),
+        ("chipzen-bot", "reserved"),
+    ];
+    for (name, reason) in cases {
+        let err = scaffold_bot(name, &opts).expect_err(name).to_string();
+        assert!(err.contains(name) && err.contains(reason), "{err}");
+        assert!(!parent.path().join(name).exists());
+    }
+    for name in ["bot2", "_bot", "my-bot", "test_bot"] {
+        scaffold_bot(name, &opts).expect(name);
+    }
+}
+
+#[test]
 fn scaffold_refuses_to_clobber_existing_directory() {
     let parent = tempdir().unwrap();
     let opts = ScaffoldOptions {

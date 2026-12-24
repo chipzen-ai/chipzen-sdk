@@ -21,6 +21,12 @@ pub fn scaffold_bot(name: &str, opts: &ScaffoldOptions) -> Result<PathBuf> {
             "Invalid project name {name:?}. Use ASCII letters, digits, underscores, and dashes only."
         );
     }
+    if let Some(reason) = refused_by_cargo(name) {
+        bail!(
+            "Invalid project name {name:?}: it {reason}. Try {:?}.",
+            format!("bot-{}", name.trim_start_matches('-'))
+        );
+    }
     let parent = match &opts.parent_dir {
         Some(p) => p.clone(),
         None => std::env::current_dir().context("could not resolve current directory")?,
@@ -58,6 +64,25 @@ fn is_valid_project_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Names `cargo new` refuses, and the new project's own dependencies.
+const RESERVED_NAMES: &str = "\
+    Self abstract as async await become box break const continue crate do dyn else enum \
+    extern false final fn for if impl in let loop macro match mod move mut override priv \
+    pub ref return self static struct super trait true try type typeof unsafe unsized use \
+    virtual where while yield alloc core proc_macro std test chipzen_bot tokio";
+
+fn refused_by_cargo(name: &str) -> Option<&'static str> {
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        return Some("starts with a digit, which cargo does not allow");
+    }
+    if name.starts_with('-') {
+        return Some("starts with a dash, which cargo does not allow");
+    }
+    let name = name.replace('-', "_");
+    let reserved = RESERVED_NAMES.split(' ').any(|word| word == name);
+    reserved.then_some("is reserved in Rust projects")
 }
 
 fn cargo_toml(name: &str) -> String {
