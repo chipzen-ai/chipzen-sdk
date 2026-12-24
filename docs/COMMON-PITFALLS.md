@@ -1584,7 +1584,7 @@ on [`chipzen-ai/chipzen-sdk`](https://github.com/chipzen-ai/chipzen-sdk/issues)
 with the `documentation` label and a title starting `pitfall:` — e.g.
 `pitfall: my bot crashes when ante is non-zero`. Include:
 
-1. The match ID (visible in the log drawer URL).
+1. The match ID (in the address of the match replay page).
 2. The bot log excerpt showing the symptom.
 3. The fix you applied (so the doc can land both the diagnosis *and*
    the resolution in one go).
