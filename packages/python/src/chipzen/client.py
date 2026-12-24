@@ -491,6 +491,19 @@ async def run_bot(
     return None
 
 
+def own_games(bot: object) -> list[str] | None:
+    """The games ``bot``, a bot or a bot class, declares by its type.
+
+    ``None`` for a poker bot, which declares nothing.
+    """
+    bot_class = bot if isinstance(bot, type) else type(bot)
+    if issubclass(bot_class, BigBadBotsBot):
+        return [BIGBADBOTS_STATE_SHAPE]
+    if issubclass(bot_class, MoveListBot):
+        return [str(bot.game_type)]  # type: ignore[attr-defined]
+    return None
+
+
 async def _run_session(
     ws: Any,
     bot: ChipzenBot,
@@ -1024,10 +1037,8 @@ async def _session_loop(
             state_shape,
         )
         return None
-    if supported_games is None and isinstance(bot, BigBadBotsBot):
-        supported_games = [BIGBADBOTS_STATE_SHAPE]
-    if supported_games is None and isinstance(bot, MoveListBot):
-        supported_games = [bot.game_type]
+    if supported_games is None:
+        supported_games = own_games(bot)
 
     # #4245 / epic chipzen-ai/Chipzen#4200: the client's declared game
     # vocabulary. Appended LAST and only when the caller declared something,

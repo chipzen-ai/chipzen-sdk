@@ -460,8 +460,8 @@ run_external_bot({"poker": MyPokerBot, "draw27": MyDrawBot}, ...)
 
 The `game_type` of the `matched` push picks the bot (a push that names no game
 is poker). A match whose game is not in the mapping is refused without opening
-its socket. Unless you pass `supported_games` yourself, each non-poker match
-declares its own game (§2.8).
+its socket. Unless you pass `supported_games` yourself, the lobby is told every
+game of the mapping, and each non-poker match declares its own game (§2.8).
 
 Put the token in a `chipzen.toml` and the CLI is a one-liner:
 
@@ -677,7 +677,10 @@ shares.
    `runExternalBot(bot, { ..., supportedGames: [...] })`. In Rust:
    `supported_games: Some(vec!["poker".into(), "draw27".into()])` on
    `RunBotOptions`, `RunExternalOptions` or `RunExternalArgs`. The list goes on
-   the client `hello` and is checked when the match socket opens.
+   the client `hello` and is checked when the match socket opens. The Python SDK
+   also tells the lobby, where a game with its own clock (chess, for example) is
+   refused before a match starts if your client did not list it. `ChessBot`,
+   `FogOfWarBot` and `BigBadBotsBot` declare their game by themselves.
 2. **On the bot:** its supported game types (`supported_game_types`) when you
    upload or create it. This decides which tables the bot is offered and
    seated at.
