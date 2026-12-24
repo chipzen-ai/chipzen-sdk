@@ -106,7 +106,7 @@ The same `Bot` class works on both paths:
 
   To stay connected for fixtures and tournaments without spending lobby time, pass
   a `LobbyControl` and call its `leave_lobby()`. See the
-  [developer manual](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#staying-connected-without-being-in-the-lobby-python).
+  [developer manual](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#staying-connected-without-being-in-the-lobby).
 
   Tunables: `connect_to_chipzen()` (env→URL), `RetryPolicy` (reconnect/backoff),
   `safe_mode=False` (crash on a `decide()` bug instead of folding — for

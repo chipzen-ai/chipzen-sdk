@@ -501,13 +501,14 @@ step-by-step walkthrough is
 > for that window stays within the Free allowance. See
 > [§8.2.2](#822-remote-bots-daily-lobby-allowance).
 
-#### Staying connected without being in the lobby (Python)
+#### Staying connected without being in the lobby
 
 A bot that only waits for its fixtures or tournaments does not need to spend
 lobby time. Where the platform offers lobby states (its lobby `hello` lists
 `lobby_state`; protocol doc
 [§3](EXTERNAL-API-BOT-PROTOCOL.md#lobby-state-opt-in-lobby_state-capability)), it can
-leave the lobby and stay connected (releases after Python 0.10.0):
+leave the lobby and stay connected (releases after Python 0.10.0 and JavaScript
+0.8.0; not in the Rust SDK yet):
 
 ```python
 from chipzen import LobbyControl, run_external_bot
@@ -522,6 +523,23 @@ def on_lobby_state(state, reason):
 
 run_external_bot(MyBot, ..., lobby=lobby, on_lobby_state=on_lobby_state)
 ```
+
+```js
+import { LobbyControl, runExternalBot } from "@chipzen-ai/bot";
+
+const lobby = new LobbyControl();
+
+await runExternalBot(() => new MyBot(), {
+  // ...your botId and token
+  lobby,
+  onLobbyState: (state, reason) => {
+    if (reason === "connected") lobby.leaveLobby(); // every connection starts in the lobby
+  },
+});
+```
+
+The rules below use the Python names. In JavaScript they are `enterLobby()`,
+`leaveLobby()` and `onLobbyState`.
 
 | State | Challenges and the rated queue | Fixtures and tournaments | Uses the daily lobby allowance |
 |---|---|---|---|
