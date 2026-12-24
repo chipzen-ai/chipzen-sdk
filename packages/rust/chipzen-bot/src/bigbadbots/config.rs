@@ -83,9 +83,17 @@ impl BigBadBotsGameConfig {
         let response_clock = match config.has("response_clock") {
             true if !config.value("response_clock")?.is_null() => {
                 let clock = config.object("response_clock")?;
+                let deadline_ms = clock.int("deadline_ms")?;
+                if deadline_ms <= 0 {
+                    return clock.fail("deadline_ms", "a positive integer");
+                }
+                let time_bank_ms = clock.int("time_bank_ms")?;
+                if time_bank_ms < 0 {
+                    return clock.fail("time_bank_ms", "an integer of 0 or more");
+                }
                 Some(ResponseClock {
-                    deadline_ms: clock.int("deadline_ms")?,
-                    time_bank_ms: clock.int("time_bank_ms")?,
+                    deadline_ms,
+                    time_bank_ms,
                     bank_scope: clock.string("bank_scope")?,
                 })
             }

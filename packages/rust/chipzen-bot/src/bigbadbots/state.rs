@@ -402,10 +402,16 @@ macro_rules! turn_state {
         }
 
         impl $name {
-            /// How long the server still waits for this answer: `timeout_ms`
-            /// less the time since the request arrived, never below 0. A
-            /// request sent again after a reconnect counts from its new
-            /// arrival.
+            /// How much of `timeout_ms` is left now, never below 0.
+            ///
+            /// It counts from when the SDK saw the request; one sent again
+            /// after a reconnect counts from its new arrival. The network's
+            /// way there and back is not in it: the server's count started
+            /// when it sent the request, and runs until your answer is there.
+            ///
+            /// The SDK stops waiting for your method 20 ms before the end and
+            /// sends the protocol's default. So stop a search well above
+            /// 20 ms plus the network time, not at 0.
             pub fn time_left_ms(&self) -> i64 {
                 self.arrival.left_ms()
             }

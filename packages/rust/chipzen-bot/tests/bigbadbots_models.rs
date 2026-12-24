@@ -199,6 +199,16 @@ fn the_game_config_is_typed() {
             json!({}),
             "response_clock: missing required field \"deadline_ms\"",
         ),
+        (
+            "response_clock",
+            json!({ "deadline_ms": 0, "time_bank_ms": 2000, "bank_scope": "match" }),
+            "response_clock.deadline_ms: expected a positive integer, got 0",
+        ),
+        (
+            "response_clock",
+            json!({ "deadline_ms": 250, "time_bank_ms": -1, "bank_scope": "match" }),
+            "response_clock.time_bank_ms: expected an integer of 0 or more, got -1",
+        ),
         ("rule_set", json!([]), "rule_set: expected an object"),
     ] {
         let mut wrong = raw.clone();
@@ -208,6 +218,13 @@ fn the_game_config_is_typed() {
             .to_string();
         assert!(error.contains(expected), "{error}");
     }
+
+    // An empty bank is a clock too.
+    let mut empty = raw.clone();
+    empty["response_clock"] =
+        json!({ "deadline_ms": 250, "time_bank_ms": 0, "bank_scope": "match" });
+    let config = BigBadBotsGameConfig::from_value(&empty).unwrap();
+    assert_eq!(config.response_clock.unwrap().time_bank_ms, 0);
 }
 
 #[test]
