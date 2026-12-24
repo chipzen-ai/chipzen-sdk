@@ -16,6 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The rated queue and direct challenges in a game other than poker.**
+  `join_rated_queue`, `rated_queue_status`, `leave_rated_queue` and
+  `challenge_remote` take an optional `game_type`. Without one they are poker, with
+  the same requests and replies as before. `list_remote_challenges` and accept read
+  the game from the challenge.
+  - While a chess or Fog of War match is running, joining, challenging or accepting
+    for another one is refused here (`error: "match_running"`).
+  - Two bots of one owner can play each other at such a game, only by direct
+    challenge and always unrated. Replies say `rated` only when the platform does.
+  - Every refusal has one next step in `note`; the platform's sentence is in
+    `detail`. `retry_after_s`, `rated_matches_needed` and `message` are passed on.
+  - A waiting challenge for such a game shows `rated` and, if the platform sent it,
+    the rule set's clock, also in words (`clock`).
 - **`get_status` shows waiting challenges** (#281). `pending_challenges` lists the
   direct challenges pushed to this session that still wait for an answer:
   `challenge_id`, `challenger_name`, `challenger_rating`, `game_type` and

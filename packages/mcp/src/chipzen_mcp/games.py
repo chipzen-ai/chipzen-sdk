@@ -18,3 +18,13 @@ from chipzen import ChessBot, FogOfWarBot
 
 # ``type[Any]`` because mypy refuses an abstract class for a ``type[MoveListBot]``.
 MOVE_GAMES: dict[str, type[Any]] = {"chess": ChessBot, "fogofwar": FogOfWarBot}
+
+#: Said wherever a match of one of these games is on its way.
+OWN_CLOCK_NOTE = (
+    "This game has its own clock: each turn's remaining_ms is the time you have for that move."
+)
+
+
+def rated_word(rated: object) -> str:
+    """How to name a match: "rated" only if the platform said so."""
+    return "a rated" if rated is True else "an unrated"
