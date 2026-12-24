@@ -46,7 +46,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -69,6 +69,12 @@ from chipzen.client import (
 from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError
 from chipzen.config import ChipzenConfig, load_chipzen_config, resolve_token
 from chipzen.connect import EnvName, connect_to_chipzen
+from chipzen.lobby_challenges import (
+    INBOUND_CHALLENGES,
+    ChallengeDesk,
+    ChallengeHook,
+    challenge_hook_for,
+)
 from chipzen.lobby_retry import Cause, LobbyClose, LobbyRetry, cause_of_error
 from chipzen.retry import DEFAULT_RETRY_POLICY, RetryPolicy
 
@@ -113,18 +119,14 @@ _STEP_MAX_BACKOFF_MS = 4_000
 #: before the SDK stops. The server gives a seat back 5 times in a match.
 _STEP_MAX_STALLED_CONNECTIONS = 5
 
-#: Lobby capabilities this SDK declares in its client ``hello``. Empty until the
-#: SDK can handle an inbound challenge push (``inbound_challenges``, the
-#: ``on_challenge`` follow-up, chipzen-ai/chipzen-sdk#280). Declaring a
-#: capability tells the server it may send frames that depend on it.
-_LOBBY_CAPABILITIES: tuple[str, ...] = ()
-
 #: The game of a ``matched`` push that names none
 #: (``docs/protocol/LAYER2-COMMON.md`` section 2: absent means poker).
 _DEFAULT_GAME_TYPE = "poker"
 
 
-def _lobby_client_hello(client_name: str, client_version: str) -> dict:
+def _lobby_client_hello(
+    client_name: str, client_version: str, capabilities: Sequence[str] = ()
+) -> dict:
     """Build the optional client ``hello`` sent on the lobby socket.
 
     Sent once per lobby connection, after the server ``hello``
@@ -134,6 +136,10 @@ def _lobby_client_hello(client_name: str, client_version: str) -> dict:
     that predates it drops the frame, so it never changes how the bot is
     matched.
 
+    Declaring a capability tells the server it may send frames that depend on
+    it, so ``capabilities`` holds only what this session handles and the server
+    ``hello`` offered.
+
     It is deliberately NOT part of the ``authenticate`` frame: that frame's
     strict field check closes the socket with 4001 on a server that does not
     know a field.
@@ -142,11 +148,19 @@ def _lobby_client_hello(client_name: str, client_version: str) -> dict:
         "type": "hello",
         "client_name": client_name,
         "client_version": client_version,
-        "capabilities": list(_LOBBY_CAPABILITIES),
+        "capabilities": list(capabilities),
     }
 
 
-async def _send_lobby_client_hello(ws: Any, client_name: str, client_version: str) -> None:
+def _offers(server_hello: Mapping[str, Any], capability: str) -> bool:
+    """Whether the server's lobby ``hello`` lists ``capability``."""
+    offered = server_hello.get("capabilities")
+    return isinstance(offered, list) and capability in offered
+
+
+async def _send_lobby_client_hello(
+    ws: Any, client_name: str, client_version: str, capabilities: Sequence[str] = ()
+) -> None:
     """Send the lobby client ``hello``, best effort.
 
     The server may already have closed the socket right after its own
@@ -156,7 +170,7 @@ async def _send_lobby_client_hello(ws: Any, client_name: str, client_version: st
     (the ``evict``), or reports the close the same way it did before this
     frame existed.
     """
-    frame = json.dumps(_lobby_client_hello(client_name, client_version))
+    frame = json.dumps(_lobby_client_hello(client_name, client_version, capabilities))
     try:
         await ws.send(frame)
     except (websockets.ConnectionClosed, ConnectionError):
@@ -507,6 +521,7 @@ async def _run_lobby_once(
     refused: set[str] | None = None,
     silence_timeout: float | None = DEFAULT_LOBBY_SILENCE_TIMEOUT_S,
     close: LobbyClose | None = None,
+    challenges: ChallengeDesk | None = None,
 ) -> str:
     """Hold ONE lobby connection and dispatch every ``matched`` it delivers.
 
@@ -545,6 +560,9 @@ async def _run_lobby_once(
     seat this client at: their game is one it cannot play, or its reconnect to a
     step game was refused. Such a match is recorded once as a result with no
     ``end``, and a later ``matched`` for it is ignored.
+
+    ``challenges`` (caller-owned) answers inbound challenges. ``None`` when the
+    bot has no hook for them: then the capability is not declared.
 
     ``factory`` is one bot factory for every match, or a ``{game_type:
     factory}`` mapping: then the ``matched`` push's ``game_type`` picks it.
@@ -617,6 +635,7 @@ async def _run_lobby_once(
         await ws.send(json.dumps({"type": "authenticate", "token": token}))
         liveness = _LobbyLiveness(silence_timeout)
         hello_sent = False  # one client hello per lobby connection
+        takes_challenges = False  # this connection opted in to inbound challenges
         while not stop.is_set():
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=_LOBBY_RECV_TIMEOUT_S)
@@ -662,7 +681,13 @@ async def _run_lobby_once(
                     # Optional and additive: a server that predates it drops
                     # the frame and the session carries on unchanged.
                     hello_sent = True
-                    await _send_lobby_client_hello(ws, client_name, client_version)
+                    takes_challenges = challenges is not None and _offers(msg, INBOUND_CHALLENGES)
+                    await _send_lobby_client_hello(
+                        ws,
+                        client_name,
+                        client_version,
+                        [INBOUND_CHALLENGES] if takes_challenges else [],
+                    )
             elif mtype == "matched":
                 try:
                     gateway_url = resolve_gateway_url(lobby_url, msg["gateway_ws_url"])
@@ -748,6 +773,8 @@ async def _run_lobby_once(
             elif mtype == "evict":
                 logger.warning("lobby: evicted (replaced by a newer connection)")
                 return "evicted"
+            elif takes_challenges and challenges is not None and challenges.handle(ws, msg):
+                pass  # the hook runs beside this loop, so the pongs keep going
             else:
                 logger.debug("lobby: ignoring frame type=%s", mtype)
     return "stopped" if stop.is_set() else "closed"
@@ -847,6 +874,8 @@ async def run_external_bot(
     user_agent: str | None = None,
     supported_games: list[str] | None = None,
     lobby_silence_timeout: float | None = DEFAULT_LOBBY_SILENCE_TIMEOUT_S,
+    on_challenge: ChallengeHook | None = None,
+    on_challenge_update: Callable[[dict], None] | None = None,
 ) -> list[dict]:
     """Run a bot on the Chipzen external-API remote-play path.
 
@@ -891,8 +920,8 @@ async def run_external_bot(
             and 5 connections in a row without a new request are the limit.
         client_name / client_version: Sent in the per-match ``hello``
             handshake, and in the client ``hello`` sent once per lobby
-            connection after the server's lobby ``hello`` (with an empty
-            ``capabilities`` list). ``client_version`` defaults to the
+            connection after the server's lobby ``hello`` (with the
+            ``capabilities`` in use, normally none). ``client_version`` defaults to the
             installed SDK version.
         safe_mode: When ``True`` (default), an exception in ``bot.decide()`` is
             logged and folded — a transient bug won't forfeit a competitive
@@ -921,6 +950,18 @@ async def run_external_bot(
             (chipzen-ai/chipzen-sdk#136). In-flight matches are not affected:
             they play on their own sockets. ``None`` turns the check off. Sends
             nothing new on the wire.
+        on_challenge: Answers direct challenges from other bots: called with a
+            :class:`chipzen.InboundChallenge`, returns ``True`` to accept,
+            ``False`` to decline or ``None`` to leave it unanswered. Wins over
+            the bot's own :meth:`chipzen.Bot.on_challenge`, which describes the
+            rules. Needed here when ``bot`` is a factory function, because its
+            bot is not known before a match. Without a hook, or on a server
+            that does not offer ``inbound_challenges``, nothing changes on the
+            wire.
+        on_challenge_update: Called with each ``challenge_update`` message: the
+            outcome (``status``, ``detail``) of a challenge this bot sent. Runs
+            in its own thread. Only with an ``on_challenge`` hook, because the
+            server offers both under one capability.
 
     Returns:
         A list of per-match result dicts (``{"match_id", "end"}``), one per
@@ -936,7 +977,8 @@ async def run_external_bot(
 
     Raises:
         ValueError: If no token can be resolved, or neither ``url`` nor a
-            ``bot_id`` is available to build the lobby URL.
+            ``bot_id`` is available to build the lobby URL, or
+            ``on_challenge_update`` is given without an ``on_challenge`` hook.
         ConnectionRefusedError: If the lobby refused this process for good:
             every attempt was closed before the server's ``hello`` (an invalid
             or revoked token) until the retry budget ran out, or the server
@@ -979,6 +1021,13 @@ async def run_external_bot(
     ua = user_agent or f"chipzen-sdk-python/{client_version}"
     factory: Callable[[], ChipzenBot] | dict[str, Callable[[], ChipzenBot]]
     factory = _as_game_factories(bot) if isinstance(bot, Mapping) else _as_factory(bot)
+    hook = on_challenge if on_challenge is not None else challenge_hook_for(bot)
+    if hook is None and on_challenge_update is not None:
+        raise ValueError(
+            "run_external_bot(on_challenge_update=...) needs an on_challenge hook too: pass "
+            "on_challenge=..., or override Bot.on_challenge"
+        )
+    challenges = None if hook is None else ChallengeDesk(hook, on_challenge_update)
     results: list[dict] = []
     stop = asyncio.Event()
     fatal: list[BaseException] = []
@@ -1019,6 +1068,7 @@ async def run_external_bot(
                 refused=refused,
                 silence_timeout=lobby_silence_timeout,
                 close=close,
+                challenges=challenges,
             )
         except (OSError, websockets.WebSocketException) as exc:
             # connect() itself failed, or a send did.
@@ -1066,6 +1116,8 @@ async def run_external_bot(
         match_tasks[:] = [t for t in match_tasks if not t.done()]
 
     # --- Teardown: never orphan an in-flight match task --------------------
+    if challenges is not None:
+        await challenges.close()
     await _drain_and_cancel(match_tasks)
     if fatal:
         # A bot.decide() error under safe_mode=False — re-raise so the process
