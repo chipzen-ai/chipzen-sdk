@@ -868,7 +868,7 @@ fn call_hook<F: FnOnce()>(name: &str, safe_mode: bool, hook: F) -> Result<(), Er
 
 /// Best-effort extraction of a panic message from the `catch_unwind`
 /// payload (the common `&str` / `String` cases; otherwise a generic note).
-fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_string()
     } else if let Some(s) = payload.downcast_ref::<String>() {

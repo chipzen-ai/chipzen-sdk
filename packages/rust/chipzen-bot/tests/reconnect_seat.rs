@@ -9,7 +9,7 @@
 
 use async_trait::async_trait;
 use chipzen_bot::{
-    _run_session, Action, Bot, Error, GameState, MessageReader, MessageWriter, SessionContext,
+    Action, Bot, Error, GameState, MessageReader, MessageWriter, SessionContext, _run_session,
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};

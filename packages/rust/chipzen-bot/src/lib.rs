@@ -49,6 +49,7 @@ mod conformance;
 mod connect;
 mod error;
 mod external;
+mod lobby_challenges;
 mod lobby_liveness;
 mod lobby_retry;
 mod models;
@@ -75,6 +76,7 @@ pub use external::{
     bot_token_subprotocols, resolve_gateway_url, run_external_bot, run_external_cli, MatchResult,
     RunExternalArgs, RunExternalOptions, BOT_TOKEN_SUBPROTOCOL,
 };
+pub use lobby_challenges::InboundChallenge;
 pub use lobby_liveness::{LobbySilenceTimeout, DEFAULT_LOBBY_SILENCE_TIMEOUT};
 pub use models::{
     parse_card, parse_game_state, Action, ActionHistoryEntry, ActionKind, Card, DiscardItem,
@@ -87,8 +89,8 @@ pub use retry::{default_retry_policy, RetryPolicy};
 // from the Python and JavaScript SDKs.
 #[doc(hidden)]
 pub use client::{
-    _extract_match_id, _ofc_default_placement, _resolve_all_in, _run_session,
-    _safe_fallback_action, _safe_fallback_action_for, FallbackAction,
+    FallbackAction, _extract_match_id, _ofc_default_placement, _resolve_all_in, _run_session,
+    _safe_fallback_action, _safe_fallback_action_for,
 };
 #[doc(hidden)]
 pub use config::_flag_file_or_env;
