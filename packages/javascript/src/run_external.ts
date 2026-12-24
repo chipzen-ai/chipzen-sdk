@@ -29,6 +29,7 @@
  *   explicit URL is configured.
  */
 
+import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -157,22 +158,64 @@ export async function loadBotModule(botFile: string): Promise<Record<string, unk
 /** A Bot subclass constructor (zero-arg construction). */
 export type BotConstructor = new () => Bot;
 
+/** The parts of one loaded copy of this package that running a bot file needs. */
+export interface SdkCopy {
+  Bot: unknown;
+  BigBadBotsBot?: unknown;
+  runExternalBot: typeof runExternalBot;
+}
+
+/**
+ * The copies of this package a bot file may have its `Bot` from, this one first.
+ *
+ * A bot that imports the package this command belongs to shares its classes. Two
+ * kinds of bot do not: one that uses `require()` (the CommonJS build has its own
+ * classes), and one whose project has another installed copy (this command runs
+ * from a global install). For those, the copy the bot file resolves is loaded, and
+ * that copy then also plays the bot (chipzen-ai/chipzen-sdk#380).
+ */
+export async function* sdkCopies(botFile: string): AsyncGenerator<SdkCopy> {
+  yield { Bot, BigBadBotsBot, runExternalBot };
+  let require: NodeJS.Require;
+  let commonJs: string;
+  try {
+    require = createRequire(path.resolve(botFile));
+    commonJs = require.resolve("@chipzen-ai/bot");
+  } catch {
+    return; // the bot's folder has no installed copy
+  }
+  const esm = pathToFileURL(path.join(path.dirname(commonJs), "index.js")).href;
+  for (const load of [() => import(esm), () => require(commonJs)]) {
+    try {
+      yield (await load()) as SdkCopy;
+    } catch {
+      // Not a build this release knows: the "No Bot subclass" error says the rest.
+    }
+  }
+}
+
 /**
  * Return all `Bot` subclass constructors exported by `module`.
  *
  * Scans the module's exported values for classes whose prototype chain
  * includes {@link Bot} (and that aren't `Bot` itself). Both `export class`
- * and `export default class` are considered.
+ * and `export default class` are considered. `sdk` is the copy of this
+ * package whose `Bot` counts.
  */
-export function findBotSubclasses(module: Record<string, unknown>): BotConstructor[] {
+export function findBotSubclasses(
+  module: Record<string, unknown>,
+  sdk: Pick<SdkCopy, "Bot" | "BigBadBotsBot"> = { Bot, BigBadBotsBot },
+): BotConstructor[] {
+  const base = sdk.Bot;
+  if (typeof base !== "function") return [];
   const found: BotConstructor[] = [];
   const seen = new Set<unknown>();
   for (const value of Object.values(module)) {
     if (typeof value !== "function") continue;
-    if (value === Bot || value === BigBadBotsBot) continue;
+    if (value === base || value === sdk.BigBadBotsBot) continue;
     if (seen.has(value)) continue;
     // A subclass of Bot: Bot is in its prototype chain.
-    if (value.prototype instanceof Bot) {
+    if (value.prototype instanceof base) {
       seen.add(value);
       found.push(value as BotConstructor);
     }
@@ -379,9 +422,19 @@ export async function runExternalCli(args: string[]): Promise<void> {
     process.exit(2);
   }
 
+  let candidates: BotConstructor[] = [];
+  let play = runExternalBot;
+  for await (const sdk of sdkCopies(parsed.botFile)) {
+    candidates = findBotSubclasses(module, sdk);
+    if (candidates.length > 0) {
+      play = sdk.runExternalBot;
+      break;
+    }
+  }
+
   let BotClass: BotConstructor;
   try {
-    BotClass = selectBotClass(findBotSubclasses(module), parsed.botClass, parsed.botFile);
+    BotClass = selectBotClass(candidates, parsed.botClass, parsed.botFile);
   } catch (err) {
     console.error(`error: ${(err as Error).message}`);
     process.exit(2);
@@ -401,7 +454,7 @@ export async function runExternalCli(args: string[]): Promise<void> {
   console.error(`Connecting ${BotClass.name} -> ${resolved.url}`);
 
   try {
-    await runExternalBot(perMatchFactory(BotClass, botInstance), {
+    await play(perMatchFactory(BotClass, botInstance), {
       url: resolved.url,
       token: resolved.token,
       retryPolicy: resolved.retryPolicy,
