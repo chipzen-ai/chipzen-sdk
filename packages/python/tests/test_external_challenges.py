@@ -423,3 +423,80 @@ def test_the_cli_hands_over_the_bots_hook(monkeypatch, tmp_path, body, has_hook)
 
 def test_inbound_challenge_is_public():
     assert "InboundChallenge" in chipzen.__all__
+
+
+# ---------------------------------------------------------------------------
+# A game on a rule set with its own clock: no decision_timeout_ms
+# ---------------------------------------------------------------------------
+
+CLOCK = {"rule_set_id": "chess-1.0", "window_ms": 1000, "bank_ms": 60000, "ply_cap": 300}
+CHESS_CHALLENGE = {
+    **{k: v for k, v in CHALLENGE.items() if k != "decision_timeout_ms"},
+    "game_type": "chess",
+    **CLOCK,
+}
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        CHESS_CHALLENGE,
+        # Two bots of one owner: unrated.
+        {**CHESS_CHALLENGE, "rated": False, "challenger_rating": None},
+    ],
+    ids=["rated", "own-bot"],
+)
+@pytest.mark.parametrize(("answer", "sent"), [(True, ACCEPT), (False, DECLINE)])
+async def test_a_challenge_with_its_own_clock_reaches_the_hook(
+    monkeypatch, caplog, frame, answer, sent
+):
+    seen: list[InboundChallenge] = []
+
+    def hook(challenge):
+        seen.append(challenge)
+        return answer
+
+    def settled(lobby):
+        return lobby.answers or logged(caplog, "unreadable")()
+
+    script = [HELLO, frame, settled, EVICT]
+    (lobby,) = await play(monkeypatch, PlainBot(), script, on_challenge=hook)
+
+    assert lobby.answers == [sent]
+    (challenge,) = seen
+    assert challenge.game_type == "chess"
+    assert challenge.rated is frame["rated"]
+    assert challenge.challenger_rating == frame["challenger_rating"]
+    assert challenge.decision_timeout_ms is None
+    assert {key: getattr(challenge, key) for key in CLOCK} == CLOCK
+
+
+def test_a_rule_set_without_a_limit_leaves_it_none():
+    frame = {k: v for k, v in CHESS_CHALLENGE.items() if k not in ("bank_ms", "ply_cap")}
+    challenge = InboundChallenge.from_frame(frame)
+    assert (challenge.window_ms, challenge.bank_ms, challenge.ply_cap) == (1000, None, None)
+
+
+def test_a_poker_challenge_has_no_rule_set():
+    challenge = InboundChallenge.from_frame(CHALLENGE)
+    assert challenge.decision_timeout_ms == 30000
+    assert [getattr(challenge, key) for key in CLOCK] == [None] * 4
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        # Neither a time per decision nor a rule set.
+        {k: v for k, v in CHALLENGE.items() if k != "decision_timeout_ms"},
+        {k: v for k, v in CHESS_CHALLENGE.items() if k != "rule_set_id"},
+        {**CHALLENGE, "decision_timeout_ms": None},
+        {**CHALLENGE, "decision_timeout_ms": "soon"},
+        {**CHESS_CHALLENGE, "rule_set_id": ""},
+        {**CHESS_CHALLENGE, "rule_set_id": 1},
+        {**CHESS_CHALLENGE, "window_ms": "soon"},
+        {k: v for k, v in CHESS_CHALLENGE.items() if k != "rated"},
+    ],
+)
+def test_a_challenge_without_a_usable_clock_is_refused(frame):
+    with pytest.raises((KeyError, TypeError, ValueError)):
+        InboundChallenge.from_frame(frame)
