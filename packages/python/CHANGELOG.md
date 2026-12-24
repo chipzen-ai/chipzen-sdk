@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`run_external_bot` counts a match it has no bot for once.** The platform can send such a
+  match again in the same instant; it was refused twice and counted twice towards
+  `max_matches`, so the session could stop before the next match.
 - **`run-external` finds the files beside your bot.** A bot that imports a helper file
   or a package from its own folder stopped with "No module named ...", although
   `validate` and `python bot.py` ran it. It also works from another directory. An installed or
