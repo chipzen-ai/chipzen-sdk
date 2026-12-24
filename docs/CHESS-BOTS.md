@@ -235,6 +235,9 @@ An engine with a network file and options:
 chipzen-sdk chess-pack ./my-engine --with net.nnue --option EvalFile=/bot/engine/net.nnue --option Hash=256
 ```
 
+In Git Bash on Windows, put `MSYS_NO_PATHCONV=1` in front of this command. Git Bash
+changes `/bot/engine/net.nnue` to a Windows path otherwise. PowerShell needs nothing.
+
 | Option | Meaning |
 |---|---|
 | `--with <path>` | A file or folder the engine loads. In the image it is `/bot/engine/<name>`. Repeatable. |

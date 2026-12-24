@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   class name in `main()` changes too.
 - `init --template chess-uci` says where the engine goes, and the links in the
   chess and Fog of War starters' READMEs work in a new project.
+- **`chess-pack` says when Git Bash changed the path in `--option`** (#364). It
+  stops with the reason and the way around it. Before, the engine failed its check
+  without a word about the path.
 
 ## [0.10.0] — 2026-12-24
 

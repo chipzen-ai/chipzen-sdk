@@ -53,6 +53,9 @@ ENGINE_FILE = "engine/engine"
 Result = tuple[Severity, str, str]
 
 _MB = 1024 * 1024
+#: A Windows path that ends in the image's engine folder: Git Bash made it out of
+#: ``/bot/engine/...`` before this program started.
+_REWRITTEN_PATH = re.compile(r"[A-Za-z]:[\\/].*[\\/]bot[\\/]engine(?:[\\/]|$)")
 _OPTIONS_LINE = re.compile(r"^(    uci_options = )(\{[^\r\n]*\})", re.MULTILINE)
 
 
@@ -145,6 +148,12 @@ def parse_options(items: Sequence[str]) -> dict[str, str]:
             raise PackError(f"--option {item!r} must look like Name=Value, for example Hash=128.")
         if not (name + value).isprintable():
             raise PackError(f"--option {item!r} must be a single line of plain text.")
+        if _REWRITTEN_PATH.search(value):
+            raise PackError(
+                f"--option {name}: your terminal changed the path to {value!r}, which the image "
+                "does not have. Git Bash does this to a path that starts with /. Run the command in "
+                "PowerShell, or put MSYS_NO_PATHCONV=1 in front of it."
+            )
         options[name] = value
     return options
 
