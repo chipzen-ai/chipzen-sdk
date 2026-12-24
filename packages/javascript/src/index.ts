@@ -114,6 +114,12 @@ export {
   type MatchResult,
   type BotFactory,
 } from "./external.js";
+export type {
+  ChallengeAnswer,
+  ChallengeHook,
+  ChallengeUpdateCallback,
+  InboundChallenge,
+} from "./lobby_challenges.js";
 export { DEFAULT_LOBBY_SILENCE_TIMEOUT_MS } from "./lobby_liveness.js";
 export {
   connectToChipzen,
