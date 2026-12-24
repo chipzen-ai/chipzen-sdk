@@ -25,16 +25,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   section 4.3.
 - **`validate --check-connectivity` plays with your bot's own answers.** It took
   them for something that is not an `Action`, and played check or fold instead.
+- **`validate --package-check` ends with exit code 1 when the check cannot run**
+  (#372), for example without Docker, and says so. It ended with 0, which a script
+  reads as passed. Without the option it is still a skip.
 
 ### Changed
 
+- **`validate` also asks a poker bot a question at a table of three players** (#369),
+  in the folder checks and in the package check, which starts the bot a second time
+  for it. A bot that crashes with more than one opponent now fails.
 - `init` says that PowerShell corrupts the `docker save | gzip` archive (#368).
 
 ### Added
 
 - **`validate` fails a bot that reads a file the image will not have**
   (`image_data`), as the Python one does.
-
 - **Big Bad Bots: check that a match was played from the seed the server
   committed to** (#191). The game config has `engineVersion` and
   `seedCommitment` (`null` from a server that does not send them), and
