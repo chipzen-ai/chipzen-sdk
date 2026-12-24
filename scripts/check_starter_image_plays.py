@@ -1,34 +1,64 @@
 #!/usr/bin/env python3
-"""Check: a poker starter's image starts and plays, the way an upload would.
+"""Check: a starter's image starts and plays, the way an upload would.
 
 Building an image does not prove that the bot in it starts: a binary built on a
 newer Debian than the one it runs on can build without a word and then not start. So
 this runs the SDK's package check (``validate --package-check``) on the starter
-folder, whatever its language: it builds the image, starts the bot and plays it a
-recorded hand.
+folder, whatever its language: it builds the image, starts the bot with the image's
+own start command and plays it a recording of its game.
 
 Needs Docker and the Python SDK (``pip install -e packages/python``).
 
 Usage::
 
     python scripts/check_starter_image_plays.py packages/rust/starters/rust
+    python scripts/check_starter_image_plays.py <folder> --game chess
+    python scripts/check_starter_image_plays.py <folder> --game chess --test-engine
+
+``--test-engine`` is for the UCI bridge, which ships without an engine: it plays a copy
+of the folder with a tiny UCI program (``chess_pack_engine.c``, needs gcc and Linux
+x86-64), and that program itself must answer in the image.
 
 Exit status: 0 when the bot played, 1 otherwise. A check that could not run fails too.
 """
 
 from __future__ import annotations
 
-import sys
+import argparse
+import functools
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
-from chipzen.package_check import package_check
+from check_chess_pack import SOURCE, recorded_answers
+
+from chipzen.package_check import Outcome, package_check
+from chipzen.validate import _engine_in_image
+
+
+def play_with_test_engine(starter: Path, game: str) -> Outcome:
+    with tempfile.TemporaryDirectory() as temporary:
+        bot_dir = Path(temporary) / "bot"
+        shutil.copytree(starter, bot_dir)
+        (bot_dir / "engine" / "table.txt").write_text(recorded_answers(), encoding="utf-8")
+        table = '-DTABLE="/bot/engine/table.txt"'
+        engine = bot_dir / "engine" / "engine"
+        subprocess.run(["gcc", "-O1", table, "-o", str(engine), str(SOURCE)], check=True)
+        in_image = functools.partial(_engine_in_image, "bot", "MyEngine")
+        return package_check(bot_dir, game, wanted=True, engine_check=in_image)
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print(__doc__)
-        return 1
-    outcome = package_check(Path(sys.argv[1]), "nlhe", wanted=True)
+    parser = argparse.ArgumentParser(description="Start a starter's image and play it.")
+    parser.add_argument("starter", type=Path)
+    parser.add_argument("--game", default="nlhe")
+    parser.add_argument("--test-engine", action="store_true")
+    parsed = parser.parse_args()
+    if parsed.test_engine:
+        outcome = play_with_test_engine(parsed.starter, parsed.game)
+    else:
+        outcome = package_check(parsed.starter, parsed.game, wanted=True)
     print(f"[{outcome.status}] {outcome.message}")
     return 0 if outcome.status == "pass" else 1
 
