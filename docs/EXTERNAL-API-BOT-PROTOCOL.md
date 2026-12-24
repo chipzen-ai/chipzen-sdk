@@ -835,6 +835,12 @@ Semantics:
   - If the room is gone when the pair forms, a bot that was already waiting keeps its place. A bot
     that had only just joined does not: `status` answers it once with `refused`, an `error_code` and
     a `message`; join again later.
+  - A rated match needs a bot that has passed the platform's check for the game
+    (`POST /api/external-api/bots/{bot_id}/games/{game}/verify`, at most 4 runs an hour). If your
+    bot's connection is lost during the check, the answer is `504 EXTAPI_VERIFY_CONNECTION_LOST`:
+    nothing is recorded, and an earlier result stands. Try again. If it happens again, look at your
+    bot's own log, because a crash looks the same. Leaving after a wrong answer is still a failed
+    check, and a lost run counts as one of the 4.
 - Errors arrive in the platform envelope `{error_code, message, request_id}`; a `404` means
   the endpoint isn't deployed on that environment yet.
 
