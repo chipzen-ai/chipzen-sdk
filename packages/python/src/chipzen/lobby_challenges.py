@@ -91,11 +91,11 @@ class InboundChallenge:
             raise ValueError(f"challenge_id must be a non-empty string, got {challenge_id!r}")
         rating = frame.get("challenger_rating")
         rule_set_id = frame.get("rule_set_id")
-        if rule_set_id is not None and (not isinstance(rule_set_id, str) or not rule_set_id):
-            raise ValueError(f"rule_set_id must be a non-empty string, got {rule_set_id!r}")
+        if not isinstance(rule_set_id, str) or not rule_set_id:
+            rule_set_id = None  # and then the clock fields say nothing either
 
         def limit(key: str) -> int | None:
-            value = frame.get(key)
+            value = None if rule_set_id is None else frame.get(key)
             return None if value is None else int(value)
 
         return cls(

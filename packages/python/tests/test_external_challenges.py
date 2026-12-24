@@ -500,3 +500,9 @@ def test_a_poker_challenge_has_no_rule_set():
 def test_a_challenge_without_a_usable_clock_is_refused(frame):
     with pytest.raises((KeyError, TypeError, ValueError)):
         InboundChallenge.from_frame(frame)
+
+
+@pytest.mark.parametrize("junk", [{"rule_set_id": ""}, {"rule_set_id": 1}, {"window_ms": "soon"}])
+def test_junk_clock_fields_do_not_cost_a_poker_challenge(junk):
+    challenge = InboundChallenge.from_frame({**CHALLENGE, **junk})
+    assert challenge == InboundChallenge.from_frame(CHALLENGE)
