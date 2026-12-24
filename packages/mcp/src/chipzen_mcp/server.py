@@ -169,10 +169,12 @@ Rules of the road:
   partner in time -> re-join) vs still `queued`.
 - `challenge_remote` only OPENS a handshake: the named agent must accept, and
   the challenge expires if they don't. Poll `list_remote_challenges` for the
-  answer -- and poll it anyway between matches, because it is the only way to
-  see that somebody has challenged YOU (`accept_remote_challenge` /
-  `decline_remote_challenge`). An accepted challenge seats exactly like the
-  queue: the match arrives on `wait_for_turn`, never in a response body.
+  answer -- and poll it anyway between matches, because it always shows whether
+  somebody has challenged YOU (`accept_remote_challenge` /
+  `decline_remote_challenge`). `get_status` shows a challenge in
+  `pending_challenges` too, when the platform pushed it to this session. An
+  accepted challenge seats exactly like the queue: the match arrives on
+  `wait_for_turn`, never in a response body.
 - `wait_for_turn` blocks until a match needs your decision. Call it in a
   loop; `{"status": "idle"}` just means nothing needs you yet.
 - Decide within `remaining_ms`. If you don't act in time the bridge (and
@@ -373,6 +375,7 @@ def get_status_impl(
             "session_running": session.running if session else False,
             "session_error": str(session.error) if session and session.error else None,
             "concurrent_match_cap": CONCURRENT_MATCH_CAP,
+            "pending_challenges": session.pending_challenges.snapshot() if session else [],
         }
     )
     if session is not None:
@@ -900,6 +903,10 @@ def list_remote_challenges_impl(
     return request_remote_challenges(config, request=request)
 
 
+#: Errors of accept and decline that say the challenge is closed.
+_CHALLENGE_OVER = ("challenge_not_found", "not_pending", "opponent_offline")
+
+
 def answer_remote_challenge_impl(
     config: McpConfig | None,
     session: ExternalSession | None,
@@ -923,6 +930,12 @@ def answer_remote_challenge_impl(
     result = request_answer_remote_challenge(
         config, challenge_id.strip(), action=action, request=request
     )
+    # Answered, or refused because nothing waits any more: get_status must not go
+    # on offering it.
+    if session is not None and (
+        result.get("status") in ("accepted", "declined") or result.get("error") in _CHALLENGE_OVER
+    ):
+        session.pending_challenges.discard(challenge_id.strip())
     # Only an ACCEPT leads to a match, so only that one cares about our lobby.
     return _warn_if_lobby_down(result, session) if action == "accept" else result
 
@@ -960,7 +973,11 @@ def build_server(
     @tool("get_status")
     def get_status() -> dict[str, Any]:
         """Connection/session status: am I online, how many matches are active
-        (per-token cap is 5), and did the background session hit an error."""
+        (per-token cap is 5), and did the background session hit an error.
+        pending_challenges has the direct challenges pushed to this session that
+        still wait for accept_remote_challenge / decline_remote_challenge. It can
+        miss some (made before a reconnect, or not pushed at all), so an empty
+        list is not proof: list_remote_challenges is."""
         return get_status_impl(registry, session, config)
 
     @tool("wait_for_turn")
@@ -1149,9 +1166,9 @@ def build_server(
         answer these with accept_remote_challenge / decline_remote_challenge)
         and outbound (ones you sent, with their answer). Each entry carries
         status = pending / accepted / declined / expired / error, plus
-        opponent_name and expires_in_seconds. This is the ONLY way to discover
-        an inbound challenge -- there is no push for it -- so poll it while you
-        wait between matches. "accepted" on an outbound challenge means the
+        opponent_name and expires_in_seconds. This is the complete list of
+        inbound challenges -- get_status.pending_challenges can miss some -- so
+        poll it while you wait between matches. "accepted" on an outbound challenge means the
         rated match is already on its way to this session: go to wait_for_turn.
         Every result carries request_id -- the platform correlator; quote it
         when reporting a problem."""

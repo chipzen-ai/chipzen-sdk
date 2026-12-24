@@ -42,6 +42,19 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   }
 
   const [command, ...rest] = argv;
+  try {
+    await runCommand(command, rest);
+  } catch (err) {
+    // An unknown option, or one without its value: say so, without a stack.
+    const code = String((err as NodeJS.ErrnoException | null)?.code);
+    if (!code.startsWith("ERR_PARSE_ARGS_")) throw err;
+    console.error(`error: ${(err as Error).message}`);
+    console.error(`Run 'chipzen-sdk ${command} --help' for the options.`);
+    process.exit(2);
+  }
+}
+
+async function runCommand(command: string | undefined, rest: string[]): Promise<void> {
   switch (command) {
     case "init":
       await initCli(rest);
@@ -77,6 +90,18 @@ function printHelp(): void {
 // init
 // ---------------------------------------------------------------------------
 
+/** Why `init --template <name>`, an option of the Python SDK, does not work here. */
+function noTemplate(name: string): string {
+  if (/^(chess|fogofwar)/.test(name)) {
+    return (
+      "chess and Fog of War bots are Python only. Use the Python SDK: " +
+      "pip install chipzen-bot, then chipzen-sdk init <name> --template " +
+      name
+    );
+  }
+  return "the JavaScript SDK has one starter, for poker. Leave out --template.";
+}
+
 async function initCli(args: string[]): Promise<void> {
   if (args[0] === "--help" || args[0] === "-h") {
     console.log("Usage: chipzen-sdk init <name> [--dir <parent>]");
@@ -88,9 +113,14 @@ async function initCli(args: string[]): Promise<void> {
 
   const { values, positionals } = parseArgs({
     args,
-    options: { dir: { type: "string" } },
+    options: { dir: { type: "string" }, template: { type: "string" } },
     allowPositionals: true,
   });
+
+  if (values.template !== undefined) {
+    console.error(`error: ${noTemplate(values.template)}`);
+    process.exit(2);
+  }
 
   const name = positionals[0];
   if (!name) {

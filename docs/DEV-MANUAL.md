@@ -917,6 +917,10 @@ Also test the finished package? It builds your Docker image and starts your bot,
 Yes is the default. It needs Docker, running. The Rust command line says about 2
 minutes: the starter's Dockerfile compiles the dependencies again after each change.
 
+**After a new SDK release, build once with `docker build --no-cache`.** Docker reuses
+its saved install step while `requirements.txt` or `package.json` stays the same, so
+the image can keep the older SDK.
+
 **What it does.** It builds the image, starts it the way upload review does, and
 plays one recorded hand to it. The bot starts with its own `ENTRYPOINT`, the same
 environment variables, a read-only root with a writable `/tmp`, the memory and
