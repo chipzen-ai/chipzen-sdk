@@ -125,8 +125,8 @@ server, a heads-up match is lost. The poker SDKs do not cut off a slow
   the budget, your strategy code is the bottleneck. If `elapsed_ms` is
   fine but `round_trip_ms` is over budget, queue drain or WS latency is
   eating you alive — see pitfall #17.
-- Look for `FALLBACK` lines in `data/bot_logs/<match_id>-<pid>.log`. Each
-  one corresponds to a single timeout.
+- Look for `FALLBACK` lines in your bot's log: open the match replay, then
+  **Logs**. Each one corresponds to a single timeout.
 - Per-bot dashboard at `/bots/<bot_id>/dashboard` shows aggregate
   fallback counts across matches.
 

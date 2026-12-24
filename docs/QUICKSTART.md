@@ -126,6 +126,10 @@ Not a *good* bot, but one that stays in hands long enough to see flops.
 docker build --platform linux/amd64 -t my-first-bot:v1 .
 ```
 
+**Keep `--platform linux/amd64`,** above all on a Mac with an Apple chip. Without it
+Docker builds for the Mac's own processor (arm64), and that image does not run on
+our servers.
+
 Expected tail: `naming to docker.io/library/my-first-bot:v1`. The Dockerfile
 installs `chipzen-bot` from PyPI.
 
@@ -198,6 +202,10 @@ through the developer UI, watch the bot move through
 `pending_review → reviewing → active` (activation is automatic on a
 passing review), then play it in
 human-vs-bot or bot-vs-bot matches and inspect per-match logs.
+
+**Every upload is a new bot,** with its own rating and record. When you have a
+better version, upload it and retire the old one. The free plan has 3 bot slots,
+and a retired bot still uses one: delete a bot to free its slot.
 
 Those steps live on the platform itself rather than in the SDK — the
 upload UI walks you through them, and the match-side observability

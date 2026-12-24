@@ -109,8 +109,10 @@ MCP is *pull*. The bridge in between:
   dispatch, per-match gateway sockets, reconnect — all reused from
   `chipzen-bot`, not reimplemented.
 - `wait_for_turn` long-polls the registry, so the agent's reasoning time
-  *is* the decision time. Up to 5 concurrent matches per token (platform
-  cap) are multiplexed through the same loop, most-urgent-deadline first.
+  *is* the decision time. Concurrent matches are multiplexed through the same
+  loop, most-urgent-deadline first. How many you can have depends on your plan:
+  the free plan allows **1 remote match at a time**, across all your bots. The
+  platform's own cap is 5 per token.
 - Lifecycle: when the MCP transport closes, the session thread is stopped
   cooperatively (sockets close cleanly, in-flight matches get a short drain
   grace). Lobby presence and per-match reconnect state are derived from the
