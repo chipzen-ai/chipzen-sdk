@@ -9,6 +9,7 @@
  * at the right point.
  */
 
+import type { ChallengeAnswer, InboundChallenge } from "./lobby_challenges.js";
 import { Action, type GameState, type OfcPlacement } from "./models.js";
 
 export abstract class Bot {
@@ -173,4 +174,40 @@ export abstract class Bot {
   onDecisionLatency(_latencyMs: number): void {
     /* default: no-op */
   }
+
+  // ------------------------------------------------------------------
+  // Lobby hook (remote bots only)
+  // ------------------------------------------------------------------
+
+  /**
+   * Called when another remote bot challenges yours by name.
+   *
+   * Return `true` to accept, `false` to decline, or `null` (the default) to
+   * leave it unanswered: it then expires. The hook may be `async`. Only
+   * `runExternalBot` calls it, and only when the server offers inbound
+   * challenges.
+   *
+   * - You have at most 10 seconds, less when the challenge expires sooner. A
+   *   late answer, or an error, counts as `null`.
+   * - It also runs while your bot plays, on the same thread: use `await` for
+   *   anything slow, and do not block. With a factory function, pass
+   *   `onChallenge` to `runExternalBot` instead.
+   * - It is not called for a challenge the platform already accepted for you
+   *   (Auto-accept).
+   */
+  onChallenge(_challenge: InboundChallenge): ChallengeAnswer | Promise<ChallengeAnswer> {
+    return null;
+  }
+}
+
+/**
+ * Marks the default `onChallenge`. A symbol from the global registry, because the
+ * CLI and your bot file can each load their own copy of this module.
+ */
+const DEFAULT_CHALLENGE_HOOK = Symbol.for("chipzen-sdk.defaultChallengeHook");
+Object.defineProperty(Bot.prototype.onChallenge, DEFAULT_CHALLENGE_HOOK, { value: true });
+
+/** Whether `hook` is the `onChallenge` a bot has when it does not override it. */
+export function isDefaultChallengeHook(hook: unknown): boolean {
+  return typeof hook === "function" && DEFAULT_CHALLENGE_HOOK in hook;
 }

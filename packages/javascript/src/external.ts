@@ -11,6 +11,8 @@
  * The flow:
  *
  *     lobby WS  /ws/external/bot/{botId}      (token in authenticate frame)
+ *         -> one optional client hello after the server's hello
+ *            (client_name, client_version, capabilities)
  *         -> "matched" notify (carries matchId + gatewayWsUrl)
  *         -> per-match gateway WS /ws/external/match/{mid}/{pid}
  *                                  (token in Sec-WebSocket-Protocol header)
@@ -59,6 +61,13 @@ import {
   resolveToken,
 } from "./config.js";
 import { connectToChipzen, type EnvName } from "./connect.js";
+import {
+  ChallengeDesk,
+  type ChallengeHook,
+  type ChallengeUpdateCallback,
+  INBOUND_CHALLENGES,
+  ownChallengeHook,
+} from "./lobby_challenges.js";
 import {
   _lobbySilenceLog,
   LobbyLiveness,
@@ -159,6 +168,49 @@ function loads(raw: string): Record<string, unknown> {
       : {};
   } catch {
     return {};
+  }
+}
+
+/** Whether the server's lobby `hello` lists `capability`. */
+function offers(serverHello: Record<string, unknown>, capability: string): boolean {
+  return Array.isArray(serverHello.capabilities) && serverHello.capabilities.includes(capability);
+}
+
+/**
+ * Send the optional client `hello` on the lobby socket, best effort.
+ *
+ * Sent once per lobby connection, after the server `hello`
+ * (`docs/EXTERNAL-API-BOT-PROTOCOL.md` section 3, step 4). It tells the platform
+ * which client and version is connected and which lobby capabilities it supports.
+ * A server that predates it drops the frame, so it never changes how the bot is
+ * matched. Declaring a capability tells the server it may send frames that depend
+ * on it, so `capabilities` holds only what this session handles and the server
+ * offered.
+ *
+ * It is NOT part of the `authenticate` frame: that frame's strict field check
+ * closes the socket with 4001 on a server that does not know a field.
+ *
+ * The server may already have closed the socket right after its own `hello` (an
+ * `evict` and a close, for example). That must not change how the session ends, so
+ * a failed send is ignored: the next read still delivers what arrived before it.
+ */
+async function sendLobbyClientHello(
+  conn: ExternalConnection,
+  clientName: string,
+  clientVersion: string,
+  capabilities: readonly string[],
+): Promise<void> {
+  try {
+    await conn.send(
+      JSON.stringify({
+        type: "hello",
+        client_name: clientName,
+        client_version: clientVersion,
+        capabilities,
+      }),
+    );
+  } catch {
+    // Read on.
   }
 }
 
@@ -478,6 +530,11 @@ interface LobbyOnceParams {
   close: LobbyClose;
   /** Called when the lobby lets us in. */
   onConnected: () => void;
+  /**
+   * Answers inbound challenges. Caller-owned, so it outlives a lobby reconnect.
+   * `null` when the bot has no hook for them: the capability is not declared.
+   */
+  challenges: ChallengeDesk | null;
 }
 
 /**
@@ -538,6 +595,8 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
   try {
     await conn.send(JSON.stringify({ type: "authenticate", token: p.token }));
     const liveness = new LobbyLiveness(p.silenceTimeoutMs);
+    let helloSent = false; // one client hello per lobby connection
+    let takesChallenges = false; // this connection opted in to inbound challenges
     // One read stays pending across timeouts; see recvWithTimeout.
     let read: Promise<string | null> | null = null;
     while (!p.stop.value) {
@@ -572,10 +631,16 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
       if (mtype === "ping") {
         await conn.send(JSON.stringify({ type: "pong" }));
       } else if (mtype === "hello") {
-        // The lobby let us in. The client does NOT reply.
+        // The lobby let us in.
         if (!p.close.established) {
           p.close.markEstablished();
           p.onConnected();
+        }
+        if (!helloSent) {
+          helloSent = true;
+          takesChallenges = p.challenges !== null && offers(msg, INBOUND_CHALLENGES);
+          const declared = takesChallenges ? [INBOUND_CHALLENGES] : [];
+          await sendLobbyClientHello(conn, p.clientName, p.clientVersion, declared);
         }
       } else if (mtype === "matched") {
         let gatewayUrl: string;
@@ -645,6 +710,9 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
         p.matchTasks.push(task);
       } else if (mtype === "evict") {
         return "evicted";
+      } else if (takesChallenges) {
+        // The hook runs beside this loop, so the pongs keep going.
+        p.challenges?.handle(conn, msg);
       }
       // else: ignore unknown frame types (forward-compat).
     }
@@ -715,7 +783,11 @@ export interface RunExternalBotOptions {
    * shortened at random by up to a quarter.
    */
   retryPolicy?: RetryPolicy;
-  /** Client software name sent in the per-match `hello`. */
+  /**
+   * Client software name, sent in the per-match `hello` and in the client `hello`
+   * sent once per lobby connection after the server's lobby `hello` (with the
+   * `capabilities` in use, normally none).
+   */
   clientName?: string;
   /** Client software version. Defaults to the SDK version. */
   clientVersion?: string;
@@ -743,6 +815,21 @@ export interface RunExternalBotOptions {
    * Sends nothing new on the wire.
    */
   lobbySilenceTimeoutMs?: number | null;
+  /**
+   * Answers direct challenges from other bots: called with an `InboundChallenge`,
+   * returns `true` to accept, `false` to decline or `null` to leave it unanswered.
+   * May be `async`. Wins over the bot's own `Bot.onChallenge`, which describes the
+   * rules. Needed here when `bot` is a factory function, because its bot is not
+   * known before a match. Without a hook, or on a server that does not offer
+   * `inbound_challenges`, nothing changes on the wire.
+   */
+  onChallenge?: ChallengeHook | null;
+  /**
+   * Called with each `challenge_update` message: the outcome (`status`, `detail`)
+   * of a challenge this bot sent. Only with an `onChallenge` hook, because the
+   * server offers both under one capability.
+   */
+  onChallengeUpdate?: ChallengeUpdateCallback | null;
   /** Injectable transport (tests). Defaults to a real `ws.WebSocket`. */
   transport?: Transport;
 }
@@ -759,7 +846,8 @@ export interface RunExternalBotOptions {
  * @returns A list of per-match result objects (`{matchId, end}`), one per
  *   match played this session.
  * @throws Error if no token can be resolved, or neither `url` nor a
- *   `botId` is available to build the lobby URL.
+ *   `botId` is available to build the lobby URL, or `onChallengeUpdate` is given
+ *   without an `onChallenge` hook.
  * @throws Error if the lobby could not be reached, or refused the token, until
  *   the retry budget ran out; if the server ended a session with a final close,
  *   such as 4002 (token revoked); or if the connection was lost and
@@ -814,6 +902,15 @@ export async function runExternalBot(
 
   const userAgent = options.userAgent ?? `chipzen-sdk-js/${clientVersion}`;
   const factory = asFactory(bot);
+  const hook = options.onChallenge ?? ownChallengeHook(bot);
+  const onChallengeUpdate = options.onChallengeUpdate ?? null;
+  if (hook === null && onChallengeUpdate !== null) {
+    throw new Error(
+      "runExternalBot({ onChallengeUpdate }) needs an onChallenge hook too: pass " +
+        "onChallenge, or override Bot.onChallenge",
+    );
+  }
+  const challenges = hook === null ? null : new ChallengeDesk(hook, onChallengeUpdate);
   const results: MatchResult[] = [];
   const stop = { value: false };
   const fatal: Error[] = [];
@@ -863,6 +960,7 @@ export async function runExternalBot(
         onConnected: () => {
           if (retry.failures > 0) console.warn("chipzen-sdk: lobby: connected again");
         },
+        challenges,
       });
     } catch (err) {
       // connect() itself failed.
@@ -900,6 +998,7 @@ export async function runExternalBot(
   }
 
   // --- Teardown: never orphan an in-flight match task --------------------
+  challenges?.close();
   await drainMatches(matchTasks);
   if (fatal.length > 0) {
     // A bot.decide() error under safeMode=false — re-raise so the process

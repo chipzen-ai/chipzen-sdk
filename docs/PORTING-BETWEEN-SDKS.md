@@ -75,6 +75,7 @@ exact same order driven by the same protocol messages.
 | Round (hand) result | `on_round_result` | `onRoundResult` |
 | Round result, simplified | `on_hand_result` *(Python only)* | — |
 | Match end | `on_match_end` | `onMatchEnd` |
+| Direct challenge from another remote bot | `on_challenge` *(Python only for now)* | `onChallenge` |
 | 2-7 Triple Draw draw turn *(optional, never called by the SDK; call it from `decide`)* | `decide_draw` | `decideDraw` |
 | Pineapple OFC placement turn *(optional, never called by the SDK; call it from `decide`)* | `decide_placement` | `decidePlacement` |
 

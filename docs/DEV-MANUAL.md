@@ -570,9 +570,9 @@ three ways to answer:
 - **Push.** A client that declares the `inbound_challenges` lobby capability is
   sent a `challenge_received` frame and can answer on the lobby socket (protocol
   doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
-  Python bots answer with the `on_challenge` hook below (releases after 0.10.0).
-  The JavaScript and Rust SDKs do not declare it yet, so a bot on those answers
-  by auto-accept or by polling for now.
+  Python and JavaScript bots answer with the hook below (releases after Python
+  0.10.0 and JavaScript 0.8.0). The Rust SDK does not declare it yet, so a Rust bot
+  answers by auto-accept or by polling for now.
 
 ```python
 class MyBot(Bot):
@@ -580,6 +580,20 @@ class MyBot(Bot):
         # True accepts, False declines, None leaves it to expire.
         return challenge.game_type == "poker"
 ```
+
+```js
+class MyBot extends Bot {
+  onChallenge(challenge) {
+    // true accepts, false declines, null leaves it to expire.
+    return challenge.gameType === "poker";
+  }
+}
+```
+
+The rules below use the Python names. In JavaScript they are `onChallenge`,
+`onChallengeUpdate` and `runExternalBot(bot, { onChallenge })`, the fields of the
+challenge are in camelCase (`challengeId`), and the hook may be `async`. It runs on
+the same thread as your bot, so use `await` for anything slow.
 
 - **Where the hook goes.** On your `Bot` class, or as
   `run_external_bot(..., on_challenge=my_function)`, which wins. With a factory
@@ -590,9 +604,9 @@ class MyBot(Bot):
   `game_type`, `rated`, `decision_timeout_ms`, `expires_in_seconds` and
   `auto_accepted`.
 - **How long it has.** 10 seconds, less when the challenge expires sooner. A
-  late answer or an exception counts as `None`. It runs in its own thread, also
-  while your bot plays. When you pass the bot class, it runs on an instance of
-  its own.
+  late answer or an exception counts as `None`. In Python it runs in its own
+  thread, also while your bot plays. When you pass the bot class, it runs on an
+  instance of its own.
 - **When it is not called.** When Auto-accept already took the challenge, or when
   the platform does not offer inbound challenges.
 - **Your own challenges.** `run_external_bot(..., on_challenge_update=my_function)`
