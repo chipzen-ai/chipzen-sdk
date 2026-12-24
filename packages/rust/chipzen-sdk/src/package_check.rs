@@ -303,6 +303,15 @@ pub fn last_line(failed: usize, outcome: Option<&Outcome>) -> String {
     }
 }
 
+/// The last line instead, when the check was asked for by option and skipped for
+/// `reason`. That is a failure: a script would read a skip as "passed".
+pub fn not_run_line(reason: &str) -> String {
+    format!(
+        "The checks on your folder passed, but the package check you asked for could not run: \
+         {reason}. The finished package was not checked."
+    )
+}
+
 struct Played {
     /// The server's verdict; `None` when the bot stopped before there was one.
     verdict: Option<Value>,

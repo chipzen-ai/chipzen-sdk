@@ -150,7 +150,9 @@ describe("what it finds", () => {
     ["chipzen-sdk-js/0.8.0", true],
     ["chipzen-sdk-js/0.7.12", true],
     ["my-own-client", true],
-    ["chipzen-sdk-js/0.8.1", false],
+    ["chipzen-sdk-js/0.8.1", true],
+    ["chipzen-sdk-js/0.8.2", false],
+    ["chipzen-sdk-js/0.9.0", false],
     ["chipzen-sdk-js/1.0.0", false],
   ])("with %s it says a crash cannot be seen: %s", async (agent, unseen) => {
     vi.stubEnv("FAKE_AGENT", agent);
@@ -213,13 +215,29 @@ describe("the command line", () => {
     expect(lastLine(2, null)).toMatch(/^2 checks failed.*Not checked: the finished package\.$/);
   });
 
-  it("without a terminal skips it, says so and succeeds", async () => {
-    // The starter, importing this repo's build (CI builds before it tests).
+  /** The starter, importing this repo's build (CI builds before it tests). */
+  function starterCopy(): string {
     const dir = path.join(logDir, "bot");
     cpSync(STARTER, dir, { recursive: true });
     const bot = path.join(dir, "bot.js");
     const sdk = pathToFileURL(path.join(ROOT, "dist", "index.js")).href;
     writeFileSync(bot, readFileSync(bot, "utf-8").replace('"@chipzen-ai/bot"', `"${sdk}"`));
+    return dir;
+  }
+
+  it("fails when the check was asked for and cannot run", async () => {
+    vi.stubEnv("DOCKER_HOST", "tcp://127.0.0.1:1"); // installed or not, it does not run
+    vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    await expect(main(["validate", starterCopy(), "--package-check"])).rejects.toThrow("exit 1");
+    expect(vi.mocked(console.log).mock.lastCall![0]).toMatch(
+      /the package check you asked for could not run: .*Docker.*\. The finished package was not checked\.$/,
+    );
+  });
+
+  it("without a terminal skips it, says so and succeeds", async () => {
+    const dir = starterCopy();
     vi.stubEnv("CI", "true");
     const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
       throw new Error(`exit ${code}`);

@@ -36,10 +36,13 @@ const LOG_WIDTH = 200;
  * (`REPLACED` in replaced.ts). Such an answer is legal, so only this line tells.
  */
 export const REPLACED = "chipzen-sdk: your bot's answer was replaced: ";
-/** What the SDK up to 0.8.0 logs instead, for a crash in Big Bad Bots only. */
+/** What the SDK up to 0.8.1 logs instead, for a crash in Big Bad Bots only. */
 const OLD_CRASH = "chipzen-sdk: bot decide() threw ";
-/** The last version that says nothing when a poker bot's `decide()` crashes. */
-const LAST_SILENT = [0, 8, 0];
+/**
+ * The last version that says nothing when a poker bot's `decide()` crashes. 0.8.1 is a
+ * patch release made from 0.8.0, without that line; the next one, 0.9.0, has it.
+ */
+const LAST_SILENT = [0, 8, 1];
 
 /** What the step did: `message` is a skip's reason, or the check's report. */
 export interface Outcome {
@@ -309,11 +312,17 @@ function sleep(ms: number): Promise<void> {
 }
 
 /** What was checked and what was not. Only a tested package is ready to upload. */
-export function lastLine(failed: number, outcome: Outcome | null): string {
+export function lastLine(failed: number, outcome: Outcome | null, notRun = false): string {
   if (outcome === null) {
     return (
       `${failed} check${failed === 1 ? "" : "s"} failed. Fix the issues above before uploading. ` +
       "Not checked: the finished package."
+    );
+  }
+  if (notRun) {
+    return (
+      "The checks on your folder passed, but the package check you asked for could not run: " +
+      `${outcome.message}. The finished package was not checked.`
     );
   }
   switch (outcome.status) {

@@ -293,8 +293,8 @@ fn the_command_line_has_both_flags() {
     }
 }
 
-#[test]
-fn the_command_line_without_a_terminal_skips_it_and_succeeds() {
+/// Runs `validate` on a copy of the starter; whether it succeeded and its last line.
+fn validate_starter(flags: &[&str]) -> (bool, String) {
     let parent = tempfile::tempdir().unwrap();
     let bot = parent.path().join("bot");
     for (from, to) in [
@@ -309,11 +309,27 @@ fn the_command_line_without_a_terminal_skips_it_and_succeeds() {
     }
     let done = Command::new(env!("CARGO_BIN_EXE_chipzen-sdk"))
         .args(["validate", bot.to_str().unwrap()])
+        .args(flags)
         .env("CI", "true")
+        .env("DOCKER_HOST", "tcp://127.0.0.1:1") // installed or not, it does not run
         .output()
         .unwrap();
     let output = String::from_utf8_lossy(&done.stdout);
-    assert!(done.status.success(), "{output}");
     let last = output.trim().lines().last().unwrap();
+    (done.status.success(), last.to_string())
+}
+
+#[test]
+fn the_command_line_without_a_terminal_skips_it_and_succeeds() {
+    let (succeeded, last) = validate_starter(&[]);
+    assert!(succeeded, "{last}");
     assert!(last.contains("nobody here to ask; --package-check runs it"));
+}
+
+#[test]
+fn a_check_asked_for_that_cannot_run_is_a_failure() {
+    let (succeeded, last) = validate_starter(&["--package-check"]);
+    assert!(!succeeded, "{last}");
+    assert!(last.contains("the package check you asked for could not run: "));
+    assert!(last.contains("Docker") && last.ends_with("The finished package was not checked."));
 }
