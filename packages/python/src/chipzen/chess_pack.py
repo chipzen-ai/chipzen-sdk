@@ -56,6 +56,7 @@ _MB = 1024 * 1024
 #: A Windows path that ends in the image's engine folder: Git Bash made it out of
 #: ``/bot/engine/...`` before this program started.
 _REWRITTEN_PATH = re.compile(r"[A-Za-z]:[\\/].*[\\/]bot[\\/]engine(?:[\\/]|$)")
+_CLOCK_LINE = "    clock_times = False\n"
 _OPTIONS_LINE = re.compile(r"^(    uci_options = )(\{[^\r\n]*\})", re.MULTILINE)
 
 
@@ -174,6 +175,14 @@ def with_options(bot_py: str, options: dict[str, str]) -> str:
     return bot_py[: match.start(2)] + repr(merged) + bot_py[match.end(2) :]
 
 
+def with_clock_times(bot_py: str) -> str:
+    """The template's ``bot.py``, sending the engine the clocks."""
+    before, line, after = bot_py.partition(_CLOCK_LINE)
+    if not line:  # a test holds the template to this
+        raise PackError("The chess-uci template has no clock_times line. Reinstall chipzen-bot.")
+    return before + line.replace("False", "True") + after
+
+
 def extra_files(items: Sequence[Path]) -> dict[str, Path]:
     """Where each ``--with`` file goes in the bot folder. A folder keeps its name."""
     found: dict[str, Path] = {}
@@ -237,9 +246,15 @@ def _write_manifest(bot_dir: Path, files: Sequence[str]) -> None:
 
 
 def write_folder(
-    bot_dir: Path, engine: Path, extras: dict[str, Path], options: dict[str, str], *, force: bool
+    bot_dir: Path,
+    engine: Path,
+    extras: dict[str, Path],
+    options: dict[str, str],
+    *,
+    clock_times: bool = False,
+    force: bool,
 ) -> None:
-    """Write the bot folder: the template, the engine, the extra files, the options."""
+    """Write the bot folder: the template, the engine, the extra files, the settings."""
     for source in (engine, *extras.values()):
         if source.resolve().is_relative_to(bot_dir.resolve()):
             raise PackError(
@@ -267,7 +282,10 @@ def write_folder(
     contents = {
         name: root.joinpath(*name.split("/")).read_bytes() for name in TEMPLATES[TEMPLATE].files
     }
-    contents["bot.py"] = with_options(contents["bot.py"].decode("utf-8"), options).encode("utf-8")
+    bot_py = with_options(contents["bot.py"].decode("utf-8"), options)
+    if clock_times:
+        bot_py = with_clock_times(bot_py)
+    contents["bot.py"] = bot_py.encode("utf-8")
     copies = {ENGINE_FILE: engine, **extras}
     new = [*contents, *copies]
     for name in new:
@@ -457,6 +475,7 @@ class Request:
     name: str | None = None
     extras: Sequence[Path] = ()
     options: Sequence[str] = ()
+    clock_times: bool = False
     out: Path = field(default_factory=Path)
     build: bool = True
     force: bool = False
@@ -506,7 +525,14 @@ def chess_pack(request: Request, *, docker: Sequence[str] = ("docker",)) -> Path
                 + " and run the command again. With --no-build you get the bot folder only."
             )
 
-    write_folder(bot_dir, request.engine, extras, options, force=request.force)
+    write_folder(
+        bot_dir,
+        request.engine,
+        extras,
+        options,
+        clock_times=request.clock_times,
+        force=request.force,
+    )
     print(f"Wrote {bot_dir}")
     if extras:
         print("In the image the --with files are in /bot/engine/: use that path in an --option.")
@@ -525,7 +551,8 @@ def chess_pack(request: Request, *, docker: Sequence[str] = ("docker",)) -> Path
                 f"docker build failed; its output is above. {bot_dir} is kept; run the command "
                 "again with --force."
             )
-        print("Running your engine in the image, about 2 minutes...", flush=True)
+        wait = "a few minutes" if request.clock_times else "about 2 minutes"
+        print(f"Running your engine in the image, {wait}...", flush=True)
         _stop_on_failure(check_engine_in_image(docker, image, arch), bot_dir)
         outcome = package_check.package_check(bot_dir, "chess", wanted=True, docker=docker)
         severity: Severity = "warn" if outcome.status == "skip" else outcome.status
@@ -583,6 +610,14 @@ def chess_pack_cli(args: list[str] | None = None) -> None:
         action="append",
         default=[],
         help="A UCI option to set at start-up, for example Hash=128. Repeatable.",
+    )
+    parser.add_argument(
+        "--clock-times",
+        action="store_true",
+        help=(
+            "Send the engine the clocks (go wtime ... btime ...) in place of go movetime. For an "
+            "engine that reads only the clock"
+        ),
     )
     parser.add_argument(
         "--out",

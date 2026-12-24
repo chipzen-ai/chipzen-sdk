@@ -13,6 +13,7 @@ For each move the bridge sends the engine `position fen <start_fen> moves ...`
 and `go movetime <ms>`, sized to the free window (1 s in `chess-1.0`) plus a
 share of your bank (60 s, never refilled), shared over the moves left before
 the 300-ply draw when that is fewer, and answers with the engine's `bestmove`.
+An engine that reads only the clock (`wtime`, `btime`) needs `clock_times = True`.
 If the engine answers a move that is not in the request's legal moves, gives
 no answer in time, or has crashed, the bridge plays a legal move from the
 request instead and logs a warning. If the platform rejects an answer anyway,
@@ -41,6 +42,10 @@ class MyEngine(UciBridgeBot):
     #: `setoption` values sent at start-up. A chess seat has 1 vCPU and 2 GB
     #: for the whole container, so one thread, and keep Hash well under 1024.
     uci_options = {"Threads": 1, "Hash": 64}
+
+    #: True: send the clocks (`go wtime ... btime ...`) in place of `go movetime`,
+    #: for an engine that reads only those. The engine then spends the bank itself.
+    clock_times = False
 
     #: The bank is spent as if this many moves were still to come (or as many
     #: as are left before the ply cap, if fewer).
