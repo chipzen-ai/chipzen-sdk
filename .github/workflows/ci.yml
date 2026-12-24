@@ -201,6 +201,11 @@ jobs:
           npx chipzen-sdk init smoke-bot
           diff -r -x package.json "$GITHUB_WORKSPACE/packages/javascript/starters/javascript" smoke-bot
           npx chipzen-sdk validate smoke-bot --no-color
+      - name: The packed commands run a bot that imports the package
+        # Installed outside the repo, as a user has it. Inside it the command and
+        # the bot share one copy of the source, which hid issue #380.
+        working-directory: .
+        run: node scripts/check_js_packed_cli.mjs
 
   rust-sdk:
     # Renamed from `rust-starter` since the legacy starters/rust/ is

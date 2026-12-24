@@ -14,6 +14,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from chipzen import package_check as pc
 from chipzen import validate
 from chipzen.bigbadbots_validate import load_fixtures as bigbadbots_fixtures
 from chipzen.chess_validate import load_fixtures as chess_fixtures
+from chipzen.conformance import _turn_request
 from chipzen.replaced import REPLACED
 
 PACKAGE = Path(__file__).parents[1]
@@ -29,6 +31,8 @@ STARTERS = PACKAGE / "starters"
 FAKE = [sys.executable, str(Path(__file__).parent / "fake_docker.py")]
 RECORDINGS = json.loads((pc.DATA_DIR / "recordings.json").read_text(encoding="utf-8"))
 GAMES = RECORDINGS["games"]
+#: Every list of messages that one start of the bot gets.
+HANDS = [(game, key) for game in GAMES for key in GAMES[game] if key.startswith("steps")]
 
 _spec = importlib.util.spec_from_file_location("package_server", pc.DATA_DIR / "server.py")
 server = importlib.util.module_from_spec(_spec)
@@ -214,6 +218,32 @@ def test_a_crash_that_an_older_sdk_logged_fails(docker):
     assert "decide() crashed: IndexError: list index out of range. It sent" in outcome.message
 
 
+def test_a_crash_only_with_three_players_fails(docker, tmp_path):
+    body = "[opponent] = state.opponent_stacks"
+    docker.set(FAKE_BOT=_bot_with(tmp_path, "python", "decide", body))
+    outcome = _check(wanted=True)
+    assert outcome.status == "fail"
+    assert outcome.message.startswith(
+        "at a table of three players, the SDK had to answer in place of your bot: "
+        "decide() crashed: ValueError: too many values to unpack"
+    )
+
+
+def test_a_crash_only_with_two_players_fails(docker, tmp_path):
+    body = "state.opponent_stacks[1]"
+    docker.set(FAKE_BOT=_bot_with(tmp_path, "python", "decide", body))
+    outcome = _check(wanted=True)
+    assert outcome.status == "fail"
+    assert outcome.message.startswith("the SDK had to answer in place of your bot")
+
+
+def test_poker_reports_both_tables(docker):
+    message = _check(wanted=True).message
+    assert "answered all 4 recorded questions in time" in message
+    assert "; at a table of three players, it connected after" in message
+    assert "answered the recorded question in time" in message
+
+
 def test_other_output_does_not_fail(docker):
     docker.set(FAKE_SAYS="Traceback (most recent call last):\nKeyError: 'a thing I handled'")
     assert _check(wanted=True).status == "pass"
@@ -229,7 +259,11 @@ def test_the_container_starts_like_on_the_platform(docker):
     _check(wanted=True)
     commands = docker.commands()
     (build,) = [c for c in commands if c[0] == "build"]
-    relay, bot = [c for c in commands if c[0] == "run"]
+    relay, bot, *again = [c for c in commands if c[0] == "run"]
+    # Poker starts it a second time, the same way, in containers of its own.
+    names = [c[c.index("--name") + 1] for c in (relay, bot, *again)]
+    assert len(set(names)) == 4
+    assert [[arg.replace("-3-", "-") for arg in c] for c in again] == [relay, bot]
     image = build[build.index("-t") + 1]
     assert image.startswith("pkgcheck-")
     assert bot[-1] == image  # nothing after the image: its own entrypoint
@@ -305,9 +339,9 @@ class _Replies:
         return {**reply, "request_id": last["request_id"]}
 
 
-@pytest.mark.parametrize("game", GAMES)
-def test_it_sends_the_same_messages_whatever_the_bot_answers(game):
-    steps = GAMES[game]["steps"]
+@pytest.mark.parametrize("game, key", HANDS)
+def test_it_sends_the_same_messages_whatever_the_bot_answers(game, key):
+    steps = GAMES[game][key]
     recorded = [step["send"] for step in steps if "send" in step]
     for pick in range(3):
         connection = _Replies(steps, pick)
@@ -315,16 +349,28 @@ def test_it_sends_the_same_messages_whatever_the_bot_answers(game):
         assert connection.sent == recorded
 
 
-@pytest.mark.parametrize("game", GAMES)
-def test_a_recording_is_one_hand_with_no_result(game):
-    kinds = [step["send"]["type"] for step in GAMES[game]["steps"] if "send" in step]
+@pytest.mark.parametrize("game, key", HANDS)
+def test_a_recording_is_one_hand_with_no_result(game, key):
+    kinds = [step["send"]["type"] for step in GAMES[game][key] if "send" in step]
     assert kinds.count("match_start") == 1
     assert kinds.count("round_start") <= 1
-    assert set(kinds) <= {"hello", "match_start", "round_start", "phase_change", "turn_request"}
+    allowed = {"hello", "match_start", "round_start", "phase_change", "turn_request"}
+    if key == "steps_three_players":
+        allowed.add("turn_result")  # what the player before you did
+    assert set(kinds) <= allowed
 
 
-def _questions(game):
-    return [step for step in GAMES[game]["steps"] if "name" in step]
+def _questions(game, key="steps"):
+    return [step for step in GAMES[game][key] if "name" in step]
+
+
+def test_the_folder_checks_ask_the_same_three_player_question():
+    [question] = _questions("nlhe", "steps_three_players")
+    asked = _turn_request(street=question["name"])
+    recorded = question["send"]
+    assert len(recorded["state"]["opponent_stacks"]) == 2
+    for field in ("seat", "valid_actions", "state"):
+        assert asked[field] == recorded[field]
 
 
 def test_the_step_game_questions_are_the_recorded_requests():
@@ -337,7 +383,7 @@ def test_the_step_game_questions_are_the_recorded_requests():
 
 
 def test_the_answer_rules_are_what_each_message_offered():
-    for question in _questions("nlhe"):
+    for question in _questions("nlhe") + _questions("nlhe", "steps_three_players"):
         state = question["send"]["state"]
         amount = {"min": state["min_raise"], "max": state["max_raise"]}
         assert question["answer"] == {"raise": {"amount": amount}}
@@ -470,6 +516,32 @@ def test_ready_to_upload_only_after_a_passed_package(capsys, outcome_of_check):
     assert code == 1
     assert "  [FAIL] package: too late" in lines
     assert "ready to upload" not in "\n".join(lines)
+
+
+def test_a_check_asked_for_that_cannot_run_is_a_failure(capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("DOCKER_HOST", "tcp://127.0.0.1:1")  # installed or not, it does not run
+    code, lines = _validate(capsys, "--package-check")
+    assert code == 1
+    assert "the package check you asked for could not run: " in lines[-1]
+    assert "Docker" in lines[-1]
+    assert lines[-1].endswith("The finished package was not checked.")
+    # The same when it was only offered: a skip.
+    monkeypatch.setattr(validate, "someone_there", lambda: True)
+    code, lines = _validate(capsys)
+    assert code == 0
+    assert "Not checked: the finished package" in lines[-1]
+
+
+def test_a_zip_has_no_package_to_check(capsys, tmp_path):
+    folder = STARTERS / "python"
+    with zipfile.ZipFile(tmp_path / "bot.zip", "w") as archive:
+        for file in folder.iterdir():
+            if file.is_file():
+                archive.write(file, file.name)
+    code, lines = _validate(capsys, "--package-check", folder=tmp_path / "bot.zip")
+    assert code == 1
+    assert "could not run: it needs the bot's folder, not a .zip." in lines[-1]
+    assert _validate(capsys, folder=tmp_path / "bot.zip")[0] == 0
 
 
 def test_without_a_terminal_it_does_not_ask(capsys, monkeypatch):

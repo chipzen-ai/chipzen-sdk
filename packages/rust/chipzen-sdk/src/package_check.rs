@@ -2,7 +2,9 @@
 //!
 //! It builds the bot's Docker image, starts it the way the platform's upload
 //! review does (its own entrypoint, the same environment variables, memory and
-//! sandbox, no network) and plays one recorded hand to it.
+//! sandbox, no network) and plays one recorded hand to it. Then it starts it once
+//! more, for a question at a table of three players: a real match never changes its
+//! table.
 //!
 //! THE LIMIT: recorded messages only. No dealing, no rules, no opponent, no
 //! result or score, and no way to chain hands into a match. The messages and the
@@ -10,7 +12,7 @@
 //! Python package; `server.py` there says what may never be added. This module
 //! only starts containers and reports what happened.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Seek, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -133,8 +135,6 @@ fn build_and_play(bot_dir: &Path, docker: &[&str], arch: &str) -> Result<Outcome
         return Ok(Outcome::Fail(message.into()));
     }
     let outcome = play_image(docker, arch, &name, &image);
-    let (bot, server) = (format!("{name}-bot"), format!("{name}-server"));
-    let _ = command(docker).args(["rm", "-f", &bot, &server]).output();
     let _ = command(docker).args(["rmi", "-f", &image]).output();
     outcome
 }
@@ -162,6 +162,41 @@ fn play_image(docker: &[&str], arch: &str, name: &str, image: &str) -> Result<Ou
 
     println!("Starting your bot...");
     let data: Value = serde_json::from_str(RECORDINGS).expect("recordings.json is JSON");
+    let play = |steps, name: &str| play_recording(docker, arch, name, image, &data, steps);
+    let (outcome, silent) = play("steps", name)?;
+    let Outcome::Pass(first) = outcome else {
+        return Ok(outcome);
+    };
+    println!("Starting it again, at a table of three players...");
+    let (outcome, _) = play("steps_three_players", &format!("{name}-3"))?;
+    let at_three = |message| format!("at a table of three players, {message}");
+    Ok(match outcome {
+        Outcome::Pass(second) => {
+            let mut message = format!("{first}; {}", at_three(second));
+            if silent {
+                message += &format!(
+                    ". Not checked: whether the SDK had to answer in place of your bot. The \
+                     chipzen-bot in the image does not report that; a version after {} does",
+                    last_silent()
+                );
+            }
+            Outcome::Pass(message)
+        }
+        Outcome::Fail(why) => Outcome::Fail(at_three(why)),
+        Outcome::Skip(why) => Outcome::Skip(why),
+    })
+}
+
+/// Start the package and play `steps` of the recording, one recorded hand, to it.
+/// The second value says that the bot's chipzen-bot may hide a replaced answer.
+fn play_recording(
+    docker: &[&str],
+    arch: &str,
+    name: &str,
+    image: &str,
+    data: &Value,
+    steps: &str,
+) -> Result<(Outcome, bool), String> {
     let recording = &data["games"]["nlhe"]; // the one game this command line knows
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     let memory = text(&recording["memory"]);
@@ -183,11 +218,14 @@ fn play_image(docker: &[&str], arch: &str, name: &str, image: &str) -> Result<Ou
     bot.arg(image);
 
     // A JSON string is also a Python string literal.
-    let literal = Value::String(recording.to_string());
+    let literal = Value::String(json!({ "steps": recording[steps] }).to_string());
     let program = format!("{SERVER}\nmain(json.loads({literal}))\n");
     let mut stop_bot = command(docker);
     stop_bot.args(["rm", "-f", &format!("{name}-bot")]);
-    let played = play(server, &program, bot, stop_bot)?;
+    let played = play(server, &program, bot, stop_bot);
+    let (bot, server) = (format!("{name}-bot"), format!("{name}-server"));
+    let _ = command(docker).args(["rm", "-f", &bot, &server]).output();
+    let played = played?;
 
     if played.exit_code == Some(125) {
         // docker's own code for "docker run itself failed"
@@ -202,14 +240,7 @@ fn play_image(docker: &[&str], arch: &str, name: &str, image: &str) -> Result<Ou
     let agent = said("user_agent").map_or(String::new(), text);
     let replaced = replaced_answer(&played.output, &agent);
     if passed && replaced.is_none() {
-        if is_silent(&agent) != Some(false) {
-            message += &format!(
-                ". Not checked: whether the SDK had to answer in place of your bot. The \
-                 chipzen-bot in the image does not report that; a version after {} does",
-                last_silent()
-            );
-        }
-        return Ok(Outcome::Pass(message));
+        return Ok((Outcome::Pass(message), is_silent(&agent) != Some(false)));
     }
     if let Some(replaced) = replaced {
         // Whatever else went wrong comes after it.
@@ -231,7 +262,7 @@ fn play_image(docker: &[&str], arch: &str, name: &str, image: &str) -> Result<Ou
             message += &format!("\n      {line}");
         }
     }
-    Ok(Outcome::Fail(message))
+    Ok((Outcome::Fail(message), false))
 }
 
 fn last_silent() -> String {
@@ -301,6 +332,15 @@ pub fn last_line(failed: usize, outcome: Option<&Outcome>) -> String {
              Your bot is ready to upload."
             .into(),
     }
+}
+
+/// The last line instead, when the check was asked for by option and skipped for
+/// `reason`. That is a failure: a script would read a skip as "passed".
+pub fn not_run_line(reason: &str) -> String {
+    format!(
+        "The checks on your folder passed, but the package check you asked for could not run: \
+         {reason}. The finished package was not checked."
+    )
 }
 
 struct Played {

@@ -176,7 +176,8 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("start it the way the platform does and play one recorded hand to it. It");
     console.log("needs Docker. Without a terminal to ask on (CI, scripts) it is skipped,");
     console.log(`unless ${ON_FLAG} is given. A skip is not a failure; a package that`);
-    console.log("fails the check is.");
+    console.log(`fails the check is, and so is ${ON_FLAG} when the check cannot`);
+    console.log("run, for example without Docker.");
     console.log("");
     console.log("The validator is a courtesy linter -- the authoritative gate is");
     console.log("server-side seccomp + cap-drop on the bot container.");
@@ -271,7 +272,9 @@ async function validateCli(args: string[]): Promise<void> {
       console.log("");
     }
   }
-  const color = failed || outcome?.status === "fail" ? red : outcome?.status === "skip" ? yellow : green;
-  console.log(`${color}${lastLine(failed, outcome)}${reset}`);
-  if (failed || outcome?.status === "fail") process.exit(1);
+  const notRun = wanted === true && outcome?.status === "skip";
+  const bad = failed > 0 || notRun || outcome?.status === "fail";
+  const color = bad ? red : outcome?.status === "skip" ? yellow : green;
+  console.log(`${color}${lastLine(failed, outcome, notRun)}${reset}`);
+  if (bad) process.exit(1);
 }

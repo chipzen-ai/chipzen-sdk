@@ -307,6 +307,157 @@ fn retry_storm_script() -> Vec<String> {
     .collect()
 }
 
+/// A table of three players, where there are two opponents: the messages a real
+/// match server sent, up to the first question. The same question as in the Python
+/// and JavaScript `validate` and in the package check's recording.
+fn three_players_script() -> Vec<String> {
+    [
+        server_hello(),
+        json!({
+            "type": "match_start",
+            "match_id": MATCH_ID,
+            "seq": 1,
+            "server_ts": "2026-12-24T12:00:00.000Z",
+            "seats": [
+                {
+                    "seat": 0,
+                    "display_name": "Opponent 1",
+                    "participant_id": "p0",
+                    "is_self": false
+                },
+                {
+                    "seat": 1,
+                    "display_name": "Your bot",
+                    "participant_id": "p1",
+                    "is_self": true
+                },
+                {
+                    "seat": 2,
+                    "display_name": "Opponent 2",
+                    "participant_id": "p2",
+                    "is_self": false
+                }
+            ],
+            "game_config": {
+                "variant": "nlhe",
+                "starting_stack": 10000,
+                "small_blind": 50,
+                "big_blind": 100,
+                "ante": 0,
+                "num_players": 3
+            },
+            "turn_timeout_ms": 5000,
+            "your_seat": 1
+        }),
+        json!({
+            "type": "round_start",
+            "match_id": MATCH_ID,
+            "seq": 2,
+            "server_ts": "2026-12-24T12:00:00.000Z",
+            "round_id": "r_1",
+            "round_number": 1,
+            "state": {
+                "hand_number": 1,
+                "dealer_seat": 0,
+                "your_hole_cards": [
+                    "3h",
+                    "Ah"
+                ],
+                "pot": 150,
+                "post_blind_stacks": [
+                    10000,
+                    9950,
+                    9900
+                ],
+                "stacks": [
+                    10000,
+                    10000,
+                    10000
+                ],
+                "deck_commitment": "44c27650c938f1807aa706d2384f0edc5d9af98da7c094d04c0f44c6e8f3e4e2"
+            }
+        }),
+        json!({
+            "type": "turn_result",
+            "match_id": MATCH_ID,
+            "seq": 3,
+            "server_ts": "2026-12-24T12:00:00.000Z",
+            "seat": 0,
+            "details": {
+                "action": "call",
+                "amount": 100,
+                "pot": 250,
+                "stacks": [
+                    9900,
+                    9950,
+                    9900
+                ],
+                "is_timeout": false
+            }
+        }),
+        json!({
+            "type": "turn_request",
+            "match_id": MATCH_ID,
+            "seq": 4,
+            "server_ts": "2026-12-24T12:00:00.000Z",
+            "seat": 1,
+            "request_id": "req_three_players",
+            "timeout_ms": 5000,
+            "turn_duration_ms": 5000,
+            "valid_actions": [
+                "fold",
+                "call",
+                "raise"
+            ],
+            "state": {
+                "hand_number": 1,
+                "phase": "preflop",
+                "board": [],
+                "your_hole_cards": [
+                    "3h",
+                    "Ah"
+                ],
+                "pot": 250,
+                "your_stack": 9950,
+                "opponent_stacks": [
+                    9900,
+                    9900
+                ],
+                "to_call": 50,
+                "min_raise": 200,
+                "max_raise": 10000,
+                "action_history": [
+                    {
+                        "seat": 1,
+                        "action": "post_small_blind",
+                        "amount": 50,
+                        "phase": "preflop",
+                        "is_timeout": false
+                    },
+                    {
+                        "seat": 2,
+                        "action": "post_big_blind",
+                        "amount": 100,
+                        "phase": "preflop",
+                        "is_timeout": false
+                    },
+                    {
+                        "seat": 0,
+                        "action": "call",
+                        "amount": 100,
+                        "phase": "preflop",
+                        "is_timeout": false
+                    }
+                ]
+            }
+        }),
+        match_end_n(6),
+    ]
+    .into_iter()
+    .map(|v| v.to_string())
+    .collect()
+}
+
 fn ctx() -> SessionContext {
     SessionContext::new(
         MATCH_ID.to_string(),
@@ -418,12 +569,20 @@ async fn drive_session<B: Bot>(
     script: Vec<String>,
     timeout: std::time::Duration,
 ) -> DriveOutcome {
+    drive_session_with(bot, script, timeout, ctx()).await
+}
+
+async fn drive_session_with<B: Bot>(
+    bot: &mut B,
+    script: Vec<String>,
+    timeout: std::time::Duration,
+    context: SessionContext,
+) -> DriveOutcome {
     let mut reader = ScriptedReader {
         messages: script,
         index: 0,
     };
     let mut writer = CapturingWriter::default();
-    let context = ctx();
 
     let session_future = _run_session(&mut reader, &mut writer, bot, &context);
     let result = tokio::time::timeout(timeout, session_future).await;
@@ -699,6 +858,42 @@ async fn run_retry_storm_scenario<B: Bot>(
     }
 }
 
+/// Ask one question at a table of three players. Unlike the other scenarios this
+/// one fails a bot whose `decide()` panics, which is what a bot written for one
+/// opponent does here. In a match the SDK would fold in its place.
+async fn run_three_players_scenario<B: Bot>(
+    bot: &mut B,
+    timeout: std::time::Duration,
+) -> ConformanceCheck {
+    let name = "three_player_table".to_string();
+    let mut context = ctx();
+    context.safe_mode = false;
+    let driven = drive_session_with(bot, three_players_script(), timeout, context).await;
+    let verdict = match driven {
+        DriveOutcome::Failed { fail_message } => Err(fail_message),
+        DriveOutcome::Completed(sent) => match extract_turn_actions(&sent).first() {
+            None => Err("the bot sent no turn_action".to_string()),
+            Some((raw, _)) => {
+                let verdict = classify_turn_action(raw, "req_three_players");
+                if verdict.ok {
+                    Ok(verdict.message)
+                } else {
+                    Err(verdict.message)
+                }
+            }
+        },
+    };
+    let (severity, message) = match verdict {
+        Ok(message) => (Severity::Pass, message),
+        Err(message) => (Severity::Fail, message),
+    };
+    ConformanceCheck {
+        severity,
+        name,
+        message: format!("with two opponents: {message}"),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Public entry
 // ---------------------------------------------------------------------------
@@ -712,6 +907,7 @@ pub const SCENARIO_NAMES: &[&str] = &[
     "multi_turn_request_id_echo",
     "action_rejected_recovery",
     "retry_storm_bounded",
+    "three_player_table",
 ];
 
 /// Drive `bot` through every conformance scenario and return per-check
@@ -735,5 +931,6 @@ pub async fn run_conformance_checks<B: Bot>(
         run_multi_turn_scenario(&mut bot, options.timeout).await,
         run_action_rejected_scenario(&mut bot, options.timeout).await,
         run_retry_storm_scenario(&mut bot, options.timeout).await,
+        run_three_players_scenario(&mut bot, options.timeout).await,
     ]
 }
