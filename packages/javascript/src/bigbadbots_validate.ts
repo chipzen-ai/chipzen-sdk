@@ -13,8 +13,8 @@
  * - `corrected`: well-shaped but not legal (a body that is not on the
  *   offer, a bid outside `0..me.credits`, a fitting entry that does not
  *   fit). The server applies the nearest legal answer and logs a violation;
- * - `malformed`: not the call's shape. The server rejects it and, unless a
- *   retry lands in time, applies the call's default.
+ * - `malformed`: not the call's shape. The server gives no second
+ *   try and plays the least in its place: `idle`, the cheapest body, a bid of 0, no parts.
  *
  * It also reports a handler that throws (or calls `process.exit()`), one
  * that mutates the state it is handed, and one that is slow for the
@@ -126,6 +126,14 @@ const DEFAULT_OF_CALL: Record<BigBadBotsCall, string> = {
   bid: "a bid of 0",
   fit: "the empty fitting",
   act: "idle (or the previous block/move)",
+};
+
+/** What the server plays for a malformed answer (section 3.7). */
+const MALFORMED_MEANS: Record<BigBadBotsCall, string> = {
+  choose_body: "the cheapest body on the offer",
+  bid: "a bid of 0",
+  fit: "the empty fitting",
+  act: "idle, so a bot that was blocking drops its guard",
 };
 
 function deepFreeze<T>(value: T): T {
@@ -630,8 +638,8 @@ export async function runBigBadBotsChecks(
           name,
           message:
             `${report.malformed.length} of ${report.asked} answers are malformed ` +
-            `(${examples(report.malformed)}). The server rejects them and applies ` +
-            `${DEFAULT_OF_CALL[call]}.`,
+            `(${examples(report.malformed)}). The server plays ` +
+            `${MALFORMED_MEANS[call]}.`,
         });
       }
       if (report.corrected.length > 0) {

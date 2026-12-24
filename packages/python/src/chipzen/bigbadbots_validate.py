@@ -11,8 +11,8 @@ the server does (protocol section 3.7):
 - ``corrected``: well-shaped but not legal (a body that is not on the offer, a
   bid outside ``0..me.credits``, a fitting entry that does not fit). The server
   applies the nearest legal answer and logs a violation;
-- ``malformed``: not the call's shape. The server rejects it and, unless a
-  retry lands in time, applies the call's default.
+- ``malformed``: not the call's shape. The server gives no second try and
+  plays the least in its place: ``idle``, the cheapest body, a bid of 0, no parts.
 
 It also reports a handler that raises (``SystemExit`` and other
 ``BaseException`` included), one that mutates the state it is handed, and one
@@ -113,6 +113,14 @@ _DEFAULT_OF_CALL = {
     "bid": "a bid of 0",
     "fit": "the empty fitting",
     "act": "idle (or the previous block/move)",
+}
+
+#: What the server plays for a malformed answer (section 3.7).
+_MALFORMED_MEANS = {
+    "choose_body": "the cheapest body on the offer",
+    "bid": "a bid of 0",
+    "fit": "the empty fitting",
+    "act": "idle, so a bot that was blocking drops its guard",
 }
 
 
@@ -472,8 +480,8 @@ def run_bigbadbots_checks(
                     "fail",
                     name,
                     f"{len(report.malformed)} of {report.asked} answers are malformed "
-                    f"({_examples(report.malformed)}). The server rejects them and applies "
-                    f"{_DEFAULT_OF_CALL[call]}.",
+                    f"({_examples(report.malformed)}). The server plays "
+                    f"{_MALFORMED_MEANS[call]}.",
                 )
             )
         if report.corrected:

@@ -2089,7 +2089,7 @@ with an older one, read `match_info["game_config"]["response_clock"]` in
 - **Misses count toward a forfeit.** A seat that misses every tick for
   `forfeit.grace_seconds` (5 s, provisional) forfeits the round, and
   `forfeit.rounds_for_match` (2, provisional) forfeited rounds forfeit the
-  match. Any answer, even a rejected one, resets the count.
+  match. Any answer, even a malformed one, resets the count.
 - **Gear-up calls have no per-tick deadline.** Their `timeout_ms` is the
   match's turn timeout, so gear-up is where you can afford to think.
 
