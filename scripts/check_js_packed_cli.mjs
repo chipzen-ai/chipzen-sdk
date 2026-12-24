@@ -12,7 +12,7 @@
  * `Bot` class (chipzen-ai/chipzen-sdk#380).
  *
  * It also checks what else a new builder meets in the installed package: the
- * types, and a new project started with `node bot.js` and
+ * version, the types, and a new project started with `node bot.js` and
  * given a second file.
  */
 
@@ -217,6 +217,11 @@ try {
     const missing = passed.filter((line) => !line.test(validate.output));
     report(`validate: ${name}`, missing.length ? `no line like ${missing[0]}` : "", validate.output);
   }
+
+  const { version } = JSON.parse(fs.readFileSync(path.join(PACKAGE, "package.json"), "utf-8"));
+  const asked = await command(project, ["--version"], project);
+  const right = asked.code === 0 && asked.output === `@chipzen-ai/bot ${version}\n`;
+  report("--version", right ? "" : `not ${version}`, asked.output);
 
   const tsc = path.join(PACKAGE, "node_modules/typescript/bin/tsc");
   for (const [name, file, module, resolution] of [

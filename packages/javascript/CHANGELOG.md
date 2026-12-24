@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`chipzen-sdk --version`** prints the installed version.
 - **`init --template bigbadbots` starts a Big Bad Bots bot** (#328). It writes the
   Rusher starter, with the log-cap wrapper as the image's ENTRYPOINT. The links in
   that starter's README work in a new project. Without `--template`, `init` writes

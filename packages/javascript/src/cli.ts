@@ -27,6 +27,7 @@ import {
   DEFAULT_TIMEOUT_WARN_MS,
   VALIDATE_GAMES,
 } from "./validate.js";
+import { VERSION } from "./version.js";
 
 const COMMANDS = {
   init: "Scaffold a new bot project from a starter template",
@@ -39,6 +40,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   if (argv.length === 0 || argv[0] === "--help" || argv[0] === "-h") {
     printHelp();
     process.exit(argv.length === 0 ? 1 : 0);
+  }
+
+  if (argv[0] === "--version") {
+    console.log(`@chipzen-ai/bot ${VERSION}`);
+    return;
   }
 
   const [command, ...rest] = argv;
@@ -84,6 +90,7 @@ function printHelp(): void {
   }
   console.log("");
   console.log("Run 'chipzen-sdk <command> --help' for details on a specific command.");
+  console.log("Run 'chipzen-sdk --version' for the installed version.");
 }
 
 // ---------------------------------------------------------------------------
