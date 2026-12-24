@@ -23,6 +23,7 @@ import {
 } from "./bigbadbots_bot.js";
 import type { Bot } from "./bot.js";
 import { _protocolCloseFor, _protocolCloseLog, ProtocolCloseError } from "./close_codes.js";
+import { _surviveClosedOutput } from "./closed_output.js";
 import {
   _turnSeatContext,
   Action,
@@ -170,6 +171,7 @@ export async function runBot(
   bot: Bot,
   options: RunBotOptions = {},
 ): Promise<Record<string, unknown> | null> {
+  _surviveClosedOutput();
   const matchId = options.matchId ?? _extractMatchId(url);
   const token = options.token ?? null;
   const ticket = options.ticket ?? null;

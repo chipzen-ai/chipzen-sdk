@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A bot that prints keeps its own answers when its output is closed**, for example
+  after `python bot.py 2>&1 | head`. Each `print` to it raised an error inside
+  `decide()`, so the SDK answered in the bot's place for the rest of the match. Such a
+  line is lost now, nothing else. Bots that use `logging` never had the problem.
 - **Big Bad Bots: a malformed answer is replaced by the protocol's default**, with the
   usual line in the log: in a fight the block or step of the tick before, otherwise
   `idle`. Examples are a bid of `12.0` and an extra parameter. The platform does not ask

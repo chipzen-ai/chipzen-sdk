@@ -57,6 +57,7 @@ import {
   SeatReplacedError,
 } from "./client.js";
 import { _protocolCloseLog, ProtocolCloseError } from "./close_codes.js";
+import { _surviveClosedOutput } from "./closed_output.js";
 import {
   type ChipzenConfig,
   loadChipzenConfig,
@@ -924,6 +925,7 @@ export async function runExternalBot(
   bot: Bot | BotFactory,
   options: RunExternalBotOptions = {},
 ): Promise<MatchResult[]> {
+  _surviveClosedOutput();
   const config = options.config !== undefined ? options.config : loadChipzenConfig();
   const transport = options.transport ?? defaultTransport;
   const clientName = options.clientName ?? "chipzen-sdk-js";

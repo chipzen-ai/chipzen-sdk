@@ -42,6 +42,7 @@ from chipzen.chess import ChessStateParseError, parse_chess_turn_request
 from chipzen.chess_bot import MoveListBot, is_move_answer
 from chipzen.chess_bot import fallback_action as chess_fallback_action
 from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError, protocol_close_from
+from chipzen.closed_output import survive_closed_output
 from chipzen.fogofwar import STATE_SHAPE as FOGOFWAR_STATE_SHAPE
 from chipzen.fogofwar import parse_fogofwar_turn_request
 from chipzen.models import (
@@ -404,6 +405,7 @@ async def run_bot(
         ConnectionLostError: the relay ended a step game without a result.
             Logged once; not retried.
     """
+    survive_closed_output()
     try:
         from websockets.asyncio.client import connect
     except ImportError:
