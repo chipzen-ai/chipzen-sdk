@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The package check fails a bot whose `decide()` crashes** (#367). The SDK
+  answers in place of such a bot, and `validate` called it "ready to upload". The
+  check now fails and gives the reason. For an image with an older SDK, which does
+  not report a crash in poker, it says that this was not checked.
+- **A crash in a poker `decide()` is logged.** The SDK checked or folded and printed
+  nothing. In every game it now prints the stack and one line: `chipzen-sdk: your
+  bot's answer was replaced: <reason>. Sent <action> instead.` Each connection writes
+  20 of them and 5 stacks, then only the 100th, the 1000th and so on. See DEV-MANUAL
+  section 4.3.
+- **`validate --check-connectivity` plays with your bot's own answers.** It took
+  them for something that is not an `Action`, and played check or fold instead.
+
 ### Added
 
 - **Answer challenges from other bots on the lobby socket: `onChallenge`**
@@ -21,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The lobby is told which client and version is connected.** `runExternalBot`
   sends one client `hello` per lobby connection, after the server's. A platform
   that does not know the frame drops it.
+- **`validate` fails a bot that reads a file the image will not have**
+  (`image_data`), as the Python one does.
+
 - **Big Bad Bots: check that a match was played from the seed the server
   committed to** (#191). The game config has `engineVersion` and
   `seedCommitment` (`null` from a server that does not send them), and

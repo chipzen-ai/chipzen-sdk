@@ -380,7 +380,7 @@ describe("Big Bad Bots session", () => {
     expect(ws.actions).toEqual([
       { type: "turn_action", match_id: "m1", request_id: "req_00029", action: "idle", params: {} },
     ]);
-    expect(warnings()).toMatch(/decide\(\) threw; sending the protocol default/);
+    expect(errors()).toMatch(/answer was replaced: decide\(\) crashed: .*\. Sent idle instead\./);
   });
 
   // #187: a poker bot at a Big Bad Bots table must not stall anywhere in the match.

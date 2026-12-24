@@ -22,6 +22,7 @@ from chipzen import package_check as pc
 from chipzen import validate
 from chipzen.bigbadbots_validate import load_fixtures as bigbadbots_fixtures
 from chipzen.chess_validate import load_fixtures as chess_fixtures
+from chipzen.replaced import REPLACED
 
 PACKAGE = Path(__file__).parents[1]
 STARTERS = PACKAGE / "starters"
@@ -165,6 +166,59 @@ def test_a_bad_package_fails_with_the_reason(docker, settings, reason):
     assert reason in outcome.message
 
 
+def _bot_with(tmp_path, starter, method, body):
+    """A starter whose ``method`` does ``body`` first."""
+    source = (STARTERS / starter / "bot.py").read_text(encoding="utf-8")
+    start = source.index(f"    def {method}(")
+    end = source.index(":\n", source.index(")", start)) + 2
+    (tmp_path / "bot.py").write_text(f"{source[:end]}        {body}\n{source[end:]}", "utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "starter, game, method, sent",
+    [
+        ("python", "nlhe", "decide", "Sent fold instead"),
+        ("chess/legal-mover", "chess", "choose_move", "Sent move "),
+        ("fogofwar/legal-mover", "fogofwar", "choose_move", "Sent move "),
+        ("bigbadbots/rusher", "bigbadbots", "act", "Sent idle instead"),
+    ],
+)
+def test_a_crash_in_every_decision_fails(docker, tmp_path, starter, game, method, sent):
+    docker.set(FAKE_BOT=_bot_with(tmp_path, starter, method, "open('ranges.json')"))
+    outcome = _check(game, wanted=True)
+    assert outcome.status == "fail"
+    assert "the SDK had to answer in place of your bot: decide() crashed: FileNotFound" in (
+        outcome.message
+    )
+    assert sent in outcome.message
+    assert "The bot's last output:" in outcome.message
+
+
+def test_an_answer_that_is_not_an_action_fails(docker, tmp_path):
+    docker.set(FAKE_BOT=_bot_with(tmp_path, "python", "decide", "return None"))
+    outcome = _check(wanted=True)
+    assert outcome.status == "fail"
+    assert "decide() returned NoneType, not an Action" in outcome.message
+
+
+def test_a_crash_that_an_older_sdk_logged_fails(docker):
+    says = (
+        "Bot.decide() raised an exception\nTraceback (most recent call last):\n"
+        '  File "bot.py", line 22, in decide\n    hand[9]\n    ~~~~^^^\n'
+        "IndexError: list index out of range"
+    )
+    docker.set(FAKE_SAYS=says)
+    outcome = _check(wanted=True)
+    assert outcome.status == "fail"
+    assert "decide() crashed: IndexError: list index out of range. It sent" in outcome.message
+
+
+def test_other_output_does_not_fail(docker):
+    docker.set(FAKE_SAYS="Traceback (most recent call last):\nKeyError: 'a thing I handled'")
+    assert _check(wanted=True).status == "pass"
+
+
 @pytest.mark.parametrize("settings", [{"FAKE_DOCKER": "no-server"}, {"FAKE_BOT": "docker-error"}])
 def test_a_docker_problem_is_not_the_bots_fault(docker, settings):
     docker.set(**settings)
@@ -210,6 +264,18 @@ def test_it_imports_no_game_logic():
     allowed = {"__future__", "base64", "hashlib", "json", "os", "socket", "time", "typing"}
     assert _imports(pc.DATA_DIR / "server.py") <= allowed
     assert not [name for name in _imports(Path(pc.__file__)) if name.startswith("chipzen")]
+
+
+def test_it_looks_for_the_line_the_sdk_writes():
+    assert pc.REPLACED == REPLACED
+    root = PACKAGE.parent
+    for name in (
+        "javascript/src/replaced.ts",
+        "javascript/src/package_check.ts",
+        "rust/chipzen-bot/src/replaced.rs",
+        "rust/chipzen-sdk/src/package_check.rs",
+    ):
+        assert f'"{REPLACED}"' in (root / name).read_text(encoding="utf-8"), name
 
 
 class _Replies:

@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 
 import { checkBigBadBotsDockerfile } from "./bigbadbots_dockerfile.js";
 import { checkImageStart } from "./image_checks.js";
+import { checkImageData, recordOpenedFiles } from "./image_data.js";
 import { runBigBadBotsChecks, type BigBadBotsCheckable } from "./bigbadbots_validate.js";
 import { parseGameState, type GameState, type RawTurnRequest } from "./models.js";
 import { runConformanceChecks, STREETS, streetTurnRequest, type Street } from "./conformance.js";
@@ -218,7 +219,15 @@ async function checkDirectorySize(
   ];
 }
 
+/** Run every check on a folder, and look up the files the bot read meanwhile. */
 async function checkDirectory(
+  ...args: Parameters<typeof runDirectoryChecks>
+): Promise<ValidationResult[]> {
+  const { result, opened } = await recordOpenedFiles(() => runDirectoryChecks(...args));
+  return [...result, ...checkImageData(args[0], opened)];
+}
+
+async function runDirectoryChecks(
   dir: string,
   entryPointOverride: string | undefined,
   timeoutWarnMs: number,

@@ -51,6 +51,7 @@ from chipzen.models import (
     _turn_seat_context,
     state_shape_of,
 )
+from chipzen.replaced import ReplacedAnswers
 from chipzen.retry import DEFAULT_RETRY_POLICY, RetryPolicy
 
 logger = logging.getLogger("chipzen")
@@ -568,6 +569,7 @@ async def _session_loop(
     seat: _StepSeat,
 ) -> dict | None:
     """The body of :func:`_run_session`: handshake + message loop."""
+    replaced = ReplacedAnswers(token, ticket)
 
     async def _decide(state: GameState) -> tuple[Action, float]:
         """Run ``bot.decide`` OFF the session loop, with timing + safe_mode.
@@ -587,32 +589,34 @@ async def _session_loop(
         off-loop decisions are safe.
 
         Returns ``(action, decision_ms)``. Under ``safe_mode`` a raised
-        exception is logged and folded; otherwise it is re-raised as a
-        :class:`BotDecisionError` so the caller treats it as terminal.
-
-        An OFC turn has no fold, so there the raise, and a return that is not
-        an :class:`Action`, get the protocol's default placement instead
-        (or the same :class:`BotDecisionError` without ``safe_mode``).
+        exception, and a return that is not an :class:`Action`, are reported on
+        stderr (:mod:`chipzen.replaced`) and folded; otherwise they are a
+        :class:`BotDecisionError` so the caller treats them as terminal. An OFC
+        turn has no fold, so it gets the protocol's default placement.
         """
         start = time.monotonic()
-        is_ofc_turn = "place" in state.valid_actions
+
+        def _fallback() -> Action:
+            if "place" in state.valid_actions:
+                return _safe_fallback_action(state.valid_actions, state)
+            return Action.fold()
+
+        action: Any = None
         try:
             action = await asyncio.to_thread(bot.decide, state)
         except Exception as exc:
-            logger.exception("Bot.decide() raised an exception")
             if not safe_mode:
+                logger.exception("Bot.decide() raised an exception")
                 raise BotDecisionError(str(exc)) from exc
-            action = (
-                _safe_fallback_action(state.valid_actions, state) if is_ofc_turn else Action.fold()
-            )
-        if is_ofc_turn and not isinstance(action, Action):
-            message = f"decide() returned {action!r}, not an Action"
+            action = _fallback()
+            replaced.crashed(exc, action.action)
+        if not isinstance(action, Action):
+            message = f"decide() returned {type(action).__name__}, not an Action"
             if not safe_mode:
                 raise BotDecisionError(message)
-            logger.error("%s; sending the protocol's default placement", message)
-            action = _safe_fallback_action(state.valid_actions, state)
-        if isinstance(action, Action):
-            action = _resolve_all_in(action, state.valid_actions, state.max_raise)
+            action = _fallback()
+            replaced.report(message, action.action)
+        action = _resolve_all_in(action, state.valid_actions, state.max_raise)
         return action, (time.monotonic() - start) * 1000.0
 
     def _call_hook(hook: Any, *args: Any) -> None:
@@ -747,6 +751,12 @@ async def _session_loop(
         seat.decision_id = None  # this request gets the fallback now
         raise asyncio.TimeoutError
 
+    def _told(action: Action | None) -> str:
+        """An action as the log names it."""
+        if action is None:
+            return "nothing"
+        return f"{action.action} {action.params.get('move', '')}".rstrip()
+
     def _thinking_since(request_id: Any) -> float:
         return seat.decision_started if seat.deciding(request_id) else time.monotonic()
 
@@ -761,8 +771,11 @@ async def _session_loop(
             return action
         return None
 
+    def _bbb_default(request: dict) -> Action | None:
+        return fallback_action(request, _previous_fight_action(request))
+
     def _bbb_fallback(request: dict, why: str) -> Action | None:
-        action = fallback_action(request, _previous_fight_action(request))
+        action = _bbb_default(request)
         logger.warning(
             "Big Bad Bots request %s: %s; sending the protocol default %s",
             request.get("request_id"),
@@ -808,17 +821,21 @@ async def _session_loop(
         except asyncio.TimeoutError:
             return _bbb_fallback(request, f"no answer within {budget_ms}ms"), _elapsed()
         except Exception as exc:
-            logger.exception("Bot.decide() raised an exception")
             if not safe_mode:
+                logger.exception("Bot.decide() raised an exception")
                 raise BotDecisionError(str(exc)) from exc
-            return _bbb_fallback(request, "decide() raised"), _elapsed()
+            default = _bbb_default(request)
+            replaced.crashed(exc, _told(default))
+            return default, _elapsed()
 
         if not is_answer_shaped(action, state.valid_actions):
-            message = f"decide() returned {action!r}, not one of {state.valid_actions}"
+            answer = action.action if isinstance(action, Action) else type(action).__name__
+            message = f"decide() returned {answer}, not one of {', '.join(state.valid_actions)}"
             if not safe_mode:
                 raise BotDecisionError(message)
-            logger.error("Big Bad Bots request %s: %s", state.request_id, message)
-            return _bbb_fallback(request, "the answer was not a valid action"), _elapsed()
+            default = _bbb_default(request)
+            replaced.report(message, _told(default))
+            return default, _elapsed()
         return action, _elapsed()
 
     # --- Chess / Fog of War turn handling ---------------------------------
@@ -832,7 +849,7 @@ async def _session_loop(
             return parse_fogofwar_turn_request(request)
         return parse_chess_turn_request(request)
 
-    def _chess_fallback(request: dict, state: Any, why: str) -> Action | None:
+    def _chess_default(request: dict, state: Any) -> Action | None:
         action: Action | None = None
         if state is not None and isinstance(bot, MoveListBot):
             try:
@@ -842,8 +859,10 @@ async def _session_loop(
                 move = None
             if isinstance(move, str) and move in state.legal_moves:
                 action = Action.move(move)
-        if action is None:
-            action = chess_fallback_action(request)
+        return action if action is not None else chess_fallback_action(request)
+
+    def _chess_fallback(request: dict, state: Any, why: str) -> Action | None:
+        action = _chess_default(request, state)
         logger.warning(
             "%s request %s: %s; sending %s",
             state_shape,
@@ -890,17 +909,21 @@ async def _session_loop(
         except asyncio.TimeoutError:
             return _chess_fallback(request, state, f"no answer within {budget_ms}ms"), _elapsed()
         except Exception as exc:
-            logger.exception("Bot.decide() raised an exception")
             if not safe_mode:
+                logger.exception("Bot.decide() raised an exception")
                 raise BotDecisionError(str(exc)) from exc
-            return _chess_fallback(request, state, "decide() raised"), _elapsed()
+            default = _chess_default(request, state)
+            replaced.crashed(exc, _told(default))
+            return default, _elapsed()
 
         if not is_move_answer(action, state):
-            message = f"decide() returned {action!r}, not a move from legal_moves"
+            answer = _told(action) if isinstance(action, Action) else type(action).__name__
+            message = f"decide() returned {answer}, not a move from legal_moves"
             if not safe_mode:
                 raise BotDecisionError(message)
-            logger.error("%s request %s: %s", state_shape, state.request_id, message)
-            return _chess_fallback(request, state, "the answer was not a legal move"), _elapsed()
+            default = _chess_default(request, state)
+            replaced.report(message, _told(default))
+            return default, _elapsed()
         return action, _elapsed()
 
     def _chess_retry_move(request: dict, tried: list[Any]) -> str | None:

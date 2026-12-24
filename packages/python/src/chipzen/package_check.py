@@ -35,6 +35,12 @@ ON_FLAG, OFF_FLAG = "--package-check", "--no-package-check"
 #: How much of the bot's own output a failure shows.
 LOG_LINES, LOG_WIDTH = 15, 200
 
+#: How the line starts that the SDK writes when it answers in place of the bot
+#: (``chipzen.replaced.REPLACED``). Such an answer is legal, so only this line tells.
+REPLACED = "chipzen-sdk: your bot's answer was replaced: "
+#: What the SDK up to 0.10.0 logs instead, for a crash only, before the traceback.
+OLD_CRASH = "Bot.decide() raised an exception"
+
 
 @dataclass(frozen=True)
 class Outcome:
@@ -150,7 +156,8 @@ def _run(
         # A JSON string is also a Python string literal.
         program += f"\nmain(json.loads({json.dumps(json.dumps(recording))}))\n"
         with tempfile.TemporaryFile() as log:
-            verdict, exit_code = _play(server_command, program, bot_command, log)
+            stop = [*docker, "rm", "-f", bot_name]
+            verdict, exit_code = _play(server_command, program, bot_command, stop, log)
             log.seek(0)
             output = log.read().decode("utf-8", "replace").strip()
     finally:
@@ -159,10 +166,13 @@ def _run(
 
     if exit_code == 125:  # docker's own code for "docker run itself failed"
         raise _CouldNotRunError(f"Docker could not start the bot's container: {output[-300:]}")
-    if verdict is not None and verdict["ok"]:
+    replaced = _replaced_answer(output)
+    if replaced is None and verdict is not None and verdict["ok"]:
         return Outcome("pass", engine + verdict["message"])
     message = verdict["message"] if verdict is not None else "the bot stopped before it was done"
-    if exit_code is not None:
+    if replaced is not None:
+        message = replaced.rstrip(".")  # whatever else went wrong comes after it
+    elif exit_code is not None:
         message += f"; it exited with code {exit_code}"
         if exit_code == 137:
             message += f" (it may have used more than its {recording['memory']} of memory)"
@@ -172,6 +182,25 @@ def _run(
         tail = "\n".join(f"      {line[:LOG_WIDTH]}" for line in output.splitlines()[-LOG_LINES:])
         message += f". The bot's last output:\n{tail}"
     return Outcome("fail", message)
+
+
+def _replaced_answer(output: str) -> str | None:
+    """What to say when the bot's output shows that the SDK answered in its place."""
+    lines = output.splitlines()
+    for line in lines:
+        _, found, reason = line.partition(REPLACED)
+        if found:
+            return f"the SDK had to answer in place of your bot: {reason.strip()}"
+    for number, line in enumerate(lines):
+        if OLD_CRASH in line:
+            # The traceback follows; its last line, the first one not indented, names the error.
+            after = (text for text in lines[number + 2 :] if text and not text.startswith(" "))
+            error = next(after, "see its output")
+            return (
+                f"the SDK had to answer in place of your bot: decide() crashed: {error}. "
+                "It sent fold, or the game's default answer, instead."
+            )
+    return None
 
 
 def _root_problem(docker: list[str], image: str) -> str | None:
@@ -188,7 +217,11 @@ def _root_problem(docker: list[str], image: str) -> str | None:
 
 
 def _play(
-    server_command: list[str], program: str, bot_command: list[str], log: IO[bytes]
+    server_command: list[str],
+    program: str,
+    bot_command: list[str],
+    stop_bot: list[str],
+    log: IO[bytes],
 ) -> tuple[dict[str, Any] | None, int | None]:
     """Run both containers. Returns the server's verdict and the bot's exit code, if any."""
     server = subprocess.Popen(
@@ -215,7 +248,12 @@ def _play(
         verdict = json.loads(last_line) if last_line else None
         if verdict is None or verdict.get("gone"):
             _wait(bot, 2)  # for the last output of a bot that is crashing
-        return verdict, bot.poll()
+        exit_code = bot.poll()
+        if exit_code is None:
+            # docker hands over the last of the bot's output when the container ends.
+            _quiet(stop_bot)
+            _wait(bot, 10)
+        return verdict, exit_code
     finally:
         for process in (server, bot):
             if process is not None:

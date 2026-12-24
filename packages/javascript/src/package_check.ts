@@ -31,6 +31,16 @@ export const OFF_FLAG = "--no-package-check";
 const LOG_LINES = 15;
 const LOG_WIDTH = 200;
 
+/**
+ * How the line starts that the SDK writes when it answers in place of the bot
+ * (`REPLACED` in replaced.ts). Such an answer is legal, so only this line tells.
+ */
+export const REPLACED = "chipzen-sdk: your bot's answer was replaced: ";
+/** What the SDK up to 0.8.0 logs instead, for a crash in Big Bad Bots only. */
+const OLD_CRASH = "chipzen-sdk: bot decide() threw ";
+/** The last version that says nothing when a poker bot's `decide()` crashes. */
+const LAST_SILENT = [0, 8, 0];
+
 /** What the step did: `message` is a skip's reason, or the check's report. */
 export interface Outcome {
   status: "pass" | "fail" | "skip";
@@ -149,7 +159,13 @@ async function buildAndPlay(
     const program =
       readFileSync(path.join(dataDir, "server.py"), "utf-8") +
       `\nmain(json.loads(${JSON.stringify(JSON.stringify(recording))}))\n`;
-    played = await play([...start, serverName, ...server], program, [...start, botName, ...bot]);
+    const stop = [...docker, "rm", "-f", botName];
+    played = await play(
+      [...start, serverName, ...server],
+      program,
+      [...start, botName, ...bot],
+      stop,
+    );
   } finally {
     await run([...docker, "rm", "-f", botName, serverName]);
     await run([...docker, "rmi", "-f", image]);
@@ -160,9 +176,15 @@ async function buildAndPlay(
     // docker's own code for "docker run itself failed"
     throw new CouldNotRunError(`Docker could not start the bot's container: ${output.slice(-300)}`);
   }
-  if (verdict?.ok) return { status: "pass", message: verdict.message };
+  const replaced = replacedAnswer(output);
+  if (verdict?.ok && replaced === null) {
+    const unseen = game === "nlhe" && isSilent(verdict.user_agent ?? "");
+    return { status: "pass", message: verdict.message + (unseen ? NOT_SEEN : "") };
+  }
   let message = verdict?.message ?? "the bot stopped before it was done";
-  if (exitCode !== null) {
+  if (replaced !== null) {
+    message = replaced.replace(/\.$/, ""); // whatever else went wrong comes after it
+  } else if (exitCode !== null) {
     message += `; it exited with code ${exitCode}`;
     if (exitCode === 137) {
       message += ` (it may have used more than its ${recording.memory} of memory)`;
@@ -178,8 +200,33 @@ async function buildAndPlay(
   return { status: "fail", message };
 }
 
+const NOT_SEEN =
+  ". Not checked: whether decide() crashed. The @chipzen-ai/bot in the image does not report " +
+  `that; a version after ${LAST_SILENT.join(".")} does`;
+
+/** Whether the bot's SDK is a version that hides a crash, or one we cannot tell. */
+function isSilent(userAgent: string): boolean {
+  const version = /^chipzen-sdk-js\/(\d+)\.(\d+)\.(\d+)/.exec(userAgent)?.slice(1).map(Number);
+  if (!version) return true;
+  const differs = version.findIndex((part, i) => part !== LAST_SILENT[i]);
+  return differs === -1 || version[differs]! < LAST_SILENT[differs]!;
+}
+
+/** What to say when the bot's output shows that the SDK answered in its place. */
+function replacedAnswer(output: string): string | null {
+  const said = "the SDK had to answer in place of your bot: ";
+  for (const line of output.split(/\r?\n/)) {
+    if (line.includes(REPLACED)) return said + line.split(REPLACED)[1]!.trim();
+    if (line.includes(OLD_CRASH)) {
+      const error = line.split(OLD_CRASH)[1]!.trim();
+      return `${said}decide() crashed: ${error}. It sent the game's default answer instead.`;
+    }
+  }
+  return null;
+}
+
 interface Played {
-  verdict: { ok: boolean; message: string; gone?: boolean } | null;
+  verdict: { ok: boolean; message: string; gone?: boolean; user_agent?: string } | null;
   exitCode: number | null;
   output: string;
 }
@@ -189,6 +236,7 @@ async function play(
   serverCommand: string[],
   program: string,
   botCommand: string[],
+  stopBot: string[],
 ): Promise<Played> {
   const server = start(serverCommand, ["pipe", "pipe", "inherit"]);
   let bot: Started | undefined;
@@ -210,7 +258,13 @@ async function play(
     const verdict = lastLine ? JSON.parse(lastLine) : null;
     // For the last output of a bot that is crashing.
     if (!verdict || verdict.gone) await Promise.race([bot.ended, sleep(2000)]);
-    return { verdict, exitCode: bot.child.exitCode, output: bot.output().trim() };
+    const { exitCode } = bot.child;
+    if (exitCode === null) {
+      // docker hands over the last of the bot's output when the container ends.
+      await run(stopBot);
+      await Promise.race([bot.ended, sleep(10_000)]);
+    }
+    return { verdict, exitCode, output: bot.output().trim() };
   } finally {
     server.child.kill("SIGKILL");
     bot?.child.kill("SIGKILL");
