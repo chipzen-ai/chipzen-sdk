@@ -44,6 +44,16 @@
 //!
 //! [`docs/protocol/`]: https://github.com/chipzen-ai/chipzen-sdk/tree/main/docs/protocol
 
+/// Compiles the Rust in the Big Bad Bots guides. `cargo test` in the repo runs
+/// this; the published crate has neither file.
+#[cfg(doctest)]
+mod guides {
+    #[doc = include_str!("../../../../docs/BIGBADBOTS-QUICKSTART-RUST.md")]
+    mod quickstart {}
+    #[doc = include_str!("../../starters/bigbadbots/AGENTS.md")]
+    mod agents {}
+}
+
 pub mod bigbadbots;
 mod bot;
 mod client;

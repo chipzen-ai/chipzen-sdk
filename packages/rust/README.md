@@ -234,6 +234,8 @@ protocol's default. The bot runs on a thread of its own, one per match. To
 start from a whole project, run `chipzen-sdk init my_bot --template bigbadbots`,
 or see the
 [Rusher starter](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/rust/starters/bigbadbots/rusher).
+The steps to a first bot are in the
+[Rust quickstart](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/BIGBADBOTS-QUICKSTART-RUST.md).
 The messages are in
 [`BIGBADBOTS-GAME-STATE-PROTOCOL.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md).
 

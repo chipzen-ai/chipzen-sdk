@@ -120,6 +120,15 @@ fn cargo_test_works_in_a_new_bigbadbots_project() {
 #[path = "../../starters/bigbadbots/rusher/src/bot.rs"]
 mod rusher;
 
+/// The change the quickstart asks for is one line of the starter.
+#[test]
+fn the_quickstarts_diff_applies_to_the_starter() {
+    let guide = fs::read_to_string(repo("../docs/BIGBADBOTS-QUICKSTART-RUST.md")).unwrap();
+    let removed = guide.lines().find_map(|line| line.strip_prefix("-const "));
+    let bot = fs::read_to_string(repo("rust/starters/bigbadbots/rusher/src/bot.rs")).unwrap();
+    assert!(bot.contains(&format!("\nconst {}\n", removed.unwrap())));
+}
+
 /// `packages/common/rusher_answers.json`, which a Python test checks too.
 #[test]
 fn rusher_answers_as_the_python_starter_does() {

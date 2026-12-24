@@ -11,6 +11,8 @@ meet on the platform, rewritten as a short, commented starter on the SDK's
 and gives the same answer to every request. Create your own copy, change it,
 upload it.
 
+What is different in Rust is in the
+[Rust quickstart](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/BIGBADBOTS-QUICKSTART-RUST.md).
 Every message, field and clock rule is in
 [`BIGBADBOTS-GAME-STATE-PROTOCOL.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md).
 
@@ -79,8 +81,10 @@ Each fight tick's request gives you a **250 ms response window**, plus a
 **3 s time bank** for the occasional slow answer. The bank is one pot per
 seat for the whole match and is never refilled between rounds. In `act()`,
 `state.clock` holds both numbers (`window_ms`, and `my_bank_ms`, what is left
-of your bank), and `state.time_left_ms()` says how long you still have.
-Rusher answers in well under a millisecond, so the bank is never touched.
+of your bank), and `state.time_left_ms()` says how long you still have, counted
+from when the SDK saw the request. The SDK stops waiting 20 ms before the end,
+so a search must stop well above that plus the network time. Rusher answers in
+well under a millisecond, so the bank is never touched.
 
 If a method is too slow, panics, or returns another game's action, the SDK
 sends the protocol's own default and logs a line. The default in a fight is

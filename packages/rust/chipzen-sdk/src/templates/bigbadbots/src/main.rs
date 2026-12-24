@@ -71,6 +71,8 @@ mod tests {
         let checks = run_bigbadbots_checks(Rusher);
         assert!(!checks.is_empty(), "the SDK ran no checks");
         for check in &checks {
+            // Shown by `cargo test -- --nocapture`. Look at the warnings too.
+            println!("{:?} {}: {}", check.severity, check.name, check.message);
             assert_ne!(
                 check.severity,
                 ConformanceSeverity::Fail,
