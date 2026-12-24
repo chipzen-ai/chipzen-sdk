@@ -37,19 +37,16 @@ dependencies = [
     # ``supported_games`` in the match hello, a run_external_bot parameter
     # that only exists from chipzen-bot 0.4.0 (older SDKs raise TypeError).
     # Raised again to 0.8.1 for the move bridge (chipzen-ai/Chipzen#9097),
-    # which imports ``ChessBot``. That is enough for poker. Playing chess also
-    # needs what is under "Unreleased" in packages/python/CHANGELOG.md (a bot
-    # per game on one connection, and a step game carried across a lost
-    # connection): raise this floor to the first release that has it before
-    # releasing a chipzen-mcp that offers chess.
-    "chipzen-bot>=0.8.1",
-    # Official MCP Python SDK (FastMCP server). Floor 1.14: every tool now
-    # sets ``title`` + ``annotations`` (FastMCP.tool() takes both from 1.10),
-    # and before 1.14 FastMCP crashes registering a tool whose parameters are
-    # string annotations (``from __future__ import annotations``, used by
-    # server.py) -- the old ">=1.5" floor could already resolve to a release
-    # on which the server could not start.
-    "mcp>=1.14,<2",
+    # which imports ``ChessBot``. Raised to 0.11.0, the first with
+    # ``on_challenge``: without it ``get_status.pending_challenges`` is always
+    # empty. (Chess and Fog of War need 0.9.0, for a bot per game.)
+    "chipzen-bot>=0.11.0",
+    # Official MCP Python SDK (FastMCP server). Floor 1.27: before 1.21.1 the
+    # server does not start with a current pydantic, and before 1.27 a host that
+    # closes the connection while ``wait_for_turn`` waits leaves the server
+    # running for 5 more seconds, then ends it without closing the lobby. CI runs
+    # tests/test_transport.py on exactly this version.
+    "mcp>=1.27,<2",
     # Not used directly: ``mcp`` pulls it in via ``PyJWT[crypto]``. From 49.0
     # cryptography publishes macOS wheels for arm64 only (48.0.1 was the last
     # with universal2), so an x86_64 Python on macOS (Intel Macs, or an Intel
@@ -86,6 +83,13 @@ Changelog = "https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/mcp/CH
 
 [project.scripts]
 chipzen-mcp = "chipzen_mcp.server:main"
+
+# The licence is the file at the top of the repo. In the sdist it is beside
+# pyproject.toml, and from there it goes into the wheel, so the release workflow
+# builds the wheel from the sdist. A wheel built directly from this folder has no
+# licence.
+[tool.hatch.build.targets.sdist.force-include]
+"../../LICENSE" = "LICENSE"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/chipzen_mcp"]

@@ -8,8 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The server tells your agent's host its own version.** It gave the version of the
+  `mcp` library.
+- **The package contains its licence**, the repo's `LICENSE` file.
+
 ### Changed
 
+- **`chipzen-bot` dependency floor raised to `>=0.11.0`**, the first release that can
+  show waiting challenges in `get_status`. Chess and Fog of War need 0.9.0.
+- **`mcp` dependency floor raised to `>=1.27`.** Before 1.21.1 the server does not start
+  with a current `pydantic`. Before 1.27, closing the agent while it waits for a turn
+  left the server running for 5 more seconds.
 - The log line the SDK writes when it answers in place of the bot (`your bot's answer
   was replaced`) goes through the log guard. At a chess match it says that it
   happened, without the reason and the move, which can quote the game state.
