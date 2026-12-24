@@ -25,6 +25,11 @@ OWN_CLOCK_NOTE = (
 )
 
 
+def clock_note(game: str) -> str:
+    """:data:`OWN_CLOCK_NOTE` to follow a sentence, or nothing for a game without one."""
+    return f" {OWN_CLOCK_NOTE}" if game in MOVE_GAMES else ""
+
+
 def rated_word(rated: object) -> str:
     """How to name a match: "rated" only if the platform said so."""
     return "a rated" if rated is True else "an unrated"

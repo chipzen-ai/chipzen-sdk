@@ -26,7 +26,8 @@ from chipzen_mcp.housebot import (
 CODE_NOT_VERIFIED = "BOT_GAME_NOT_VERIFIED"
 
 #: Platform ``error_code`` -> the tool's ``error`` and its next step. ``{game}`` is
-#: the game asked for and ``{verify}`` the address of the platform's check of it.
+#: the game asked for ("this game" if it is not known), ``{match}`` a match of it and
+#: ``{verify}`` the address of the platform's check of it.
 _REFUSALS: dict[str, tuple[str, str]] = {
     "CONCURRENT_MATCH_CAP": (
         "match_running",
@@ -40,17 +41,17 @@ _REFUSALS: dict[str, tuple[str, str]] = {
     ),
     "GAME_AT_CAPACITY": (
         "game_at_capacity",
-        "The platform has no room for another {game} match now. Try again later.",
+        "The platform has no room for another {match} now. Try again later.",
     ),
     "EXTAPI_GAME_NOT_REMOTE": (
         "game_not_open",
         "The platform does not take {game} here from remote bots. Trying again does not "
-        "help. Ask challenge_house_bot for a {game} match against a Chipzen bot, or play "
+        "help. Ask challenge_house_bot for a {match} against a Chipzen bot, or play "
         "another game.",
     ),
     "INVALID_GAME_TYPE": (
         "game_not_available",
-        "The platform does not start {game} matches now. detail can name the games you "
+        "The platform starts no {match} now. detail can name the games you "
         "can play: choose one of them.",
     ),
     "BOT_GAME_NOT_SUPPORTED": (
@@ -61,8 +62,8 @@ _REFUSALS: dict[str, tuple[str, str]] = {
     ),
     CODE_NOT_VERIFIED: (
         "bot_not_verified",
-        "detail names the bot that has not passed the platform's {game} check, which a "
-        "rated match needs. If it is yours: keep this session connected and have your user "
+        "detail names the bot that has not passed the platform's check of {game}, which "
+        "a rated match needs. If it is yours: keep this session connected and have your user "
         "send POST {verify} with the bot's token as the Bearer token. That plays a short "
         'check with your bot. When it answers "verified", try again. If it is the other '
         "bot, choose another opponent.",
@@ -86,19 +87,47 @@ _REFUSALS: dict[str, tuple[str, str]] = {
     ),
     CODE_FREE_TIER: (
         "free_tier_limit",
-        "A limit of your account is used up. detail says which one and when it resets. "
-        "Don't try again before that.",
+        "detail says whether a limit of your account is used up, or the platform could not "
+        "check it now. If one is used up, detail says when it resets: don't try again before "
+        "that. If it could not be checked, try again in a minute.",
     ),
     "PENDING_CHALLENGE_CAP": (
         "too_many_outstanding",
-        "Your account has too many open challenges, counted across all its bots. Wait until "
-        "some are answered or expire (see list_remote_challenges), then try again.",
+        "detail says whether your account has too many open challenges, counted across all "
+        "its bots, or the platform takes none or could not count them now. If there are too "
+        "many, wait until some are answered or expire (see list_remote_challenges). "
+        "Otherwise try again in a minute.",
     ),
     "EXTAPI_AUTH_UNAVAILABLE": (
         "platform_unavailable",
         "The platform could not check your token because of a problem on its side. The "
         "token can be fine. Try again in a minute.",
     ),
+}
+
+#: The next step where only the agent's own bot can be meant: the calls of the queue.
+_OWN_BOT_STEPS: dict[str, str] = {
+    "CONCURRENT_MATCH_CAP": (
+        "Your account can have only so many matches at once, across all its bots, and has "
+        "no room now. Try again when a match has ended."
+    ),
+    "BOT_GAME_NOT_SUPPORTED": (
+        "Your bot is not set up for {game} on chipzen.ai. Your user has to connect a bot that is."
+    ),
+    CODE_NOT_VERIFIED: (
+        "Your bot has not passed the platform's check of {game}, which a rated match needs. "
+        "Keep this session connected and have your user send POST {verify} with the bot's "
+        "token as the Bearer token. That plays a short check with your bot. When it answers "
+        '"verified", try again.'
+    ),
+    "EXTAPI_CLIENT_GAME_UNSUPPORTED": (
+        "The program that connected your bot last did not say that it plays {game}. Your "
+        "user has to update chipzen-mcp and restart it, and stop any older one."
+    ),
+    "BOT_PAUSED": (
+        "Your bot is paused. Your user has to make it active on My Bots at chipzen.ai first."
+    ),
+    "BOT_LEAGUE_ONLY": "Your bot plays only in its league until that ends. Use another bot.",
 }
 
 _UNKNOWN = (
@@ -108,14 +137,26 @@ _UNKNOWN = (
 )
 
 
-def game_refusal(code: str | None, game: str, config: McpConfig) -> tuple[str, str] | None:
-    """``(error, next step)`` for a refusal that is the same on every one of these calls."""
+def game_refusal(
+    code: str | None, game: str | None, config: McpConfig, *, own: bool
+) -> tuple[str, str] | None:
+    """``(error, next step)`` for a refusal that is the same on every one of these calls.
+
+    ``game`` is ``None`` if it is not known. ``own``: only the agent's own bot can be meant.
+    """
     known = _REFUSALS.get(code or "")
     if known is None:
         return None
     bot = config.bot_id or "<your bot id>"
-    verify = f"{api_origin(config)}/api/external-api/bots/{bot}/games/{game}/verify"
-    return known[0], known[1].format(game=game, verify=verify)
+    verify = (
+        f"{api_origin(config)}/api/external-api/bots/{bot}/games/{game or '<game_type>'}/verify"
+    )
+    step = _OWN_BOT_STEPS.get(code or "", known[1]) if own else known[1]
+    return known[0], step.format(
+        game=game or "this game",
+        match=f"{game} match" if game else "match of this game",
+        verify=verify,
+    )
 
 
 def retry_after_s(body: dict[str, Any]) -> int | None:
@@ -129,18 +170,18 @@ def retry_after_s(body: dict[str, Any]) -> int | None:
 def map_game_refusal(
     result: HttpResult,
     *,
-    game: str,
+    game: str | None,
     config: McpConfig,
     tool: str,
     otherwise: Callable[[HttpResult], dict[str, Any]],
 ) -> dict[str, Any]:
-    """The tool payload of a refused ``tool`` call for ``game``.
+    """The tool payload of a refused ``tool`` call for ``game`` (``None``: not known).
 
     ``otherwise`` maps what these calls share with poker (a bad token, an offline
     bot, an endpoint that is not there).
     """
     code = result.body.get("error_code")
-    known = game_refusal(code, game, config)
+    known = game_refusal(code, game, config, own=tool.endswith("_rated_queue"))
     if code == CODE_QUOTA_EXCEEDED:
         mapped = quota_exceeded_error(result, tool=tool)
     elif known is not None:
@@ -149,7 +190,8 @@ def map_game_refusal(
         mapped = otherwise(result)
         if mapped["error"] == f"http_{result.status}":
             mapped = _error(mapped["error"], result, _UNKNOWN)
-    mapped["game_type"] = game
+    if game is not None:
+        mapped["game_type"] = game
     seconds = retry_after_s(result.body)
     if seconds is not None:
         mapped["retry_after_s"] = seconds

@@ -19,8 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The rated queue and direct challenges in a game other than poker.**
   `join_rated_queue`, `rated_queue_status`, `leave_rated_queue` and
   `challenge_remote` take an optional `game_type`. Without one they are poker, with
-  the same requests and replies as before. `list_remote_challenges` and accept read
-  the game from the challenge.
+  the same requests as before. `list_remote_challenges` and accept read the game from
+  the challenge. If the server plays a game other than poker and the challenge was not
+  pushed to it, accept first reads the list of challenges, for poker too.
+  - `rated_queue_status` reports `refused`, with the reason and a next step, at every
+    game. The platform says it only once, and it was lost at poker.
   - While a chess or Fog of War match is running, joining, challenging or accepting
     for another one is refused here (`error: "match_running"`).
   - Two bots of one owner can play each other at such a game, only by direct
