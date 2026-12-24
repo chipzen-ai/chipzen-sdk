@@ -38,6 +38,7 @@ import {
 import { ruleSetWarnings } from "./bigbadbots_rules.js";
 import { Bot } from "./bot.js";
 import { Action, type GameState } from "./models.js";
+import { kindOf } from "./replaced.js";
 
 /** The fight actions the server repeats on a missed tick (section 3.5). Any other previous action defaults to `idle`. */
 export const REPEATED_ON_MISS: readonly FightActionKind[] = ["block", "move_in", "move_out"];
@@ -67,8 +68,8 @@ export const REPEATED_ON_MISS: readonly FightActionKind[] = ["block", "move_in",
  * `timeoutMs` is left now. The methods are synchronous and JavaScript cannot
  * interrupt them, so keep `act()` well inside `state.clock.windowMs`. The SDK sends the protocol's default
  * for the call (see {@link fallbackAction}) and logs a warning when a method
- * throws (under `safeMode`), returns something that is not one of the
- * call's `validActions` (a Promise included), or when a request already
+ * throws (under `safeMode`), returns something that does not have the
+ * shape of an answer to the call (a Promise included), or when a request already
  * waited out its time behind a slow earlier answer. An answer that comes
  * back after its time is still sent; the server drops a late answer and
  * plays that same default (section 3.5).
@@ -344,4 +345,105 @@ export function fallbackAction(
  */
 export function isAnswerShaped(action: unknown, validActions: readonly string[]): action is Action {
   return action instanceof Action && validActions.includes(action.action);
+}
+
+/** An answer as it goes on the wire. */
+export interface _WireAnswer {
+  readonly action: string;
+  readonly params: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * The longest id or slot key, and the most `fit` entries, that today's server
+ * takes. The table in section 4.4 is stricter. An answer between the two is sent
+ * as it is: the server reads it, and may use the rest of a fitting.
+ */
+const MAX_TEXT = 64;
+const MAX_FIT_ENTRIES = 64;
+/** A bot message is at most 4096 bytes; a longer one closes the connection. The rest is for the envelope. */
+const MAX_ANSWER_BYTES = 3900;
+
+/**
+ * `action` as it goes on the wire, if it has the shape of an answer.
+ *
+ * The rules are those of section 4.4. A legal answer is not required: the
+ * server corrects a body that is not on the offer or a bid that is too high.
+ * The result is a copy, so nothing the bot does later can change it. It has
+ * `action` and `params` only; the server reads no other field.
+ *
+ * @throws RangeError if the server would take the answer for malformed. The
+ * message continues "decide() returned".
+ */
+export function _checkedAnswer(action: unknown, validActions: readonly string[]): _WireAnswer {
+  if (!(action instanceof Action)) {
+    throw new RangeError(`${kindOf(action)}, not one of ${validActions.join(", ")}`);
+  }
+  let raw: unknown;
+  try {
+    raw = action.toWire();
+  } catch (err) {
+    throw new RangeError(`an action whose toWire() threw ${String(err)}`);
+  }
+  if (!isObject(raw)) throw new RangeError(`an action whose toWire() gave ${kindOf(raw)}`);
+  let text: string;
+  let wire: Record<string, unknown>;
+  try {
+    text = JSON.stringify({ action: raw.action, params: raw.params });
+    wire = JSON.parse(text) as Record<string, unknown>;
+  } catch (err) {
+    throw new RangeError(`an action that cannot be sent as JSON (${String(err)})`);
+  }
+  const { action: name, params = {} } = wire;
+  if (typeof name !== "string" || !validActions.includes(name)) {
+    throw new RangeError(
+      `${String(name).slice(0, MAX_TEXT)}, not one of ${validActions.join(", ")}`,
+    );
+  }
+  if (Buffer.byteLength(text, "utf-8") > MAX_ANSWER_BYTES) {
+    throw new RangeError(`${name} with more than ${MAX_ANSWER_BYTES} bytes`);
+  }
+  if (!isObject(params) || !paramsShaped(name, params)) {
+    throw new RangeError(`${name} with malformed params ${JSON.stringify(params).slice(0, 100)}`);
+  }
+  return { action: name, params };
+}
+
+/** Whether `params`, as read from JSON, are those of the answer `name`. */
+function paramsShaped(name: string, params: Record<string, unknown>): boolean {
+  const keys = Object.keys(params);
+  const only = (key: string): boolean => keys.length === 1 && keys[0] === key;
+  switch (name) {
+    case "choose_body":
+      return only("body") && isShortText(params.body);
+    case "bid": {
+      const { amount } = params;
+      // Whole and in the signed 64-bit range: JSON.stringify writes such a number in full.
+      return (
+        only("amount") && Number.isInteger(amount) && (amount as number) >= -(2 ** 63) && (amount as number) < 2 ** 63
+      );
+    }
+    case "fit": {
+      if (!only("fit") || !isObject(params.fit)) return false;
+      const entries = Object.entries(params.fit);
+      // The server drops an odd part alone, and fits the others.
+      return (
+        entries.length <= MAX_FIT_ENTRIES &&
+        entries.every(([slot, part]) => isShortText(slot) && (isShortText(part) || isPlain(part)))
+      );
+    }
+    default:
+      return keys.length === 0; // a fight action
+  }
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isPlain(value: unknown): boolean {
+  return value === null || typeof value === "number" || typeof value === "boolean";
+}
+
+function isShortText(value: unknown): boolean {
+  return typeof value === "string" && [...value].length <= MAX_TEXT;
 }
