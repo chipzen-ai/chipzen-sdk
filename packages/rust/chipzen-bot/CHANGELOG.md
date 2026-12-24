@@ -573,6 +573,7 @@ and
 
 Apache-2.0.
 
+[0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.7.0
 [0.6.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.6.0
 [0.5.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.1
 [0.5.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.0
