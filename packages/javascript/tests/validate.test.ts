@@ -252,6 +252,17 @@ export class StreetBot extends Bot {
 `;
   }
 
+  it("fails a crash with three players", async () => {
+    const dir = await writeBot(
+      "crash_three",
+      botThat(`if (state.opponentStacks.length > 1) throw new Error("one opponent only");`),
+    );
+    const failures = (await validateBot(dir)).filter((r) => r.severity === "fail");
+    expect(failures.map((r) => r.message)).toEqual([
+      "StreetBot.decide() threw: one opponent only (three players)",
+    ]);
+  });
+
   it.each(["preflop", "flop", "turn", "river"])("fails a crash on the %s", async (street) => {
     const dir = await writeBot(
       `crash_${street}`,
@@ -264,7 +275,8 @@ export class StreetBot extends Bot {
       expect(failures).toHaveLength(1);
       expect(failures[0]!.name).toBe("smoke_test");
       expect(failures[0]!.message).toContain("StreetBot.decide() threw: ");
-      expect(failures[0]!.message).toMatch(new RegExp(`\\(${street}\\)$`));
+      const where = street === "preflop" ? "preflop, three players" : street;
+      expect(failures[0]!.message).toMatch(new RegExp(`\\(${where}\\)$`));
     }
   });
 
@@ -275,14 +287,15 @@ export class StreetBot extends Bot {
     const cards = { preflop: 0, flop: 3, turn: 4, river: 5 }[state.phase];
     if (state.board.length !== cards) throw new Error("board");
     if (state.validActions.includes("check") !== (state.toCall === 0)) throw new Error("price");
-    if (!(state.minRaise <= state.maxRaise && state.maxRaise <= state.yourStack)) {
+    if (!(state.minRaise <= state.maxRaise && state.maxRaise <= state.yourStack + 50)) {
       throw new Error("raise");
     }`),
     );
     const results = await validateBot(dir, { checkConnectivity: true });
     expect(results.filter((r) => r.severity !== "pass")).toEqual([]);
     expect(results.find((r) => r.name === "smoke_test")!.message).toBe(
-      "decide() returned call (preflop), check (flop), call (turn), check (river)",
+      "decide() returned call (preflop), check (flop), call (turn), check (river), " +
+        "call (three players)",
     );
   });
 

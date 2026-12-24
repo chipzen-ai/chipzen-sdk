@@ -156,10 +156,12 @@ def _round_start(seq: int = 3) -> dict:
     }
 
 
-#: One heads-up hand, street by street: what changes in ``turn_request`` from
-#: one decision to the next. You post the small blind on the button and call;
-#: the flop is checked to you, the opponent bets the turn, the river is checked
-#: to you.
+#: The decisions ``validate`` asks for: what changes in ``turn_request`` from one
+#: to the next. First one heads-up hand, street by street: you post the
+#: small blind on the button and call; the flop is checked to you, the opponent
+#: bets the turn, the river is checked to you. The last one is preflop at a table
+#: of three, where there are two opponents: the question a real match server sent,
+#: the same as in the package check's recording.
 STREETS: dict[str, dict[str, Any]] = {
     "preflop": {
         "valid_actions": ["fold", "call", "raise"],
@@ -209,6 +211,44 @@ STREETS: dict[str, dict[str, Any]] = {
             "max_raise": 980,
         },
     },
+    "three players": {
+        "seat": 1,
+        "valid_actions": ["fold", "call", "raise"],
+        "state": {
+            "phase": "preflop",
+            "your_hole_cards": ["3h", "Ah"],
+            "board": [],
+            "pot": 250,
+            "your_stack": 9950,
+            "opponent_stacks": [9900, 9900],
+            "to_call": 50,
+            "min_raise": 200,
+            "max_raise": 10000,
+            "action_history": [
+                {
+                    "seat": 1,
+                    "action": "post_small_blind",
+                    "amount": 50,
+                    "phase": "preflop",
+                    "is_timeout": False,
+                },
+                {
+                    "seat": 2,
+                    "action": "post_big_blind",
+                    "amount": 100,
+                    "phase": "preflop",
+                    "is_timeout": False,
+                },
+                {
+                    "seat": 0,
+                    "action": "call",
+                    "amount": 100,
+                    "phase": "preflop",
+                    "is_timeout": False,
+                },
+            ],
+        },
+    },
 }
 
 
@@ -218,7 +258,7 @@ def _turn_request(seq: int = 4, request_id: str = "req_1", street: str = "preflo
         "match_id": MATCH_ID,
         "seq": seq,
         "server_ts": "2026-04-13T14:30:07.500Z",
-        "seat": 0,
+        "seat": STREETS[street].get("seat", 0),
         "request_id": request_id,
         "timeout_ms": 5000,
         "valid_actions": list(STREETS[street]["valid_actions"]),

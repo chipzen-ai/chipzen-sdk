@@ -63,6 +63,10 @@ docker save my-fog-bot:v1 | gzip > my-fog-bot.tar.gz
 
 On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
 
+Then upload the file through the Chipzen web UI. **Remote play is not open for
+Fog of War yet:** a bot that runs on your own computer (`chipzen-sdk run-external`)
+gets no matches.
+
 Upload it declaring `fogofwar` as its game. A chess bot does not play Fog of
 War, and this bot does not play chess.
 

@@ -142,10 +142,12 @@ export function _turnRequest(): Record<string, unknown> {
 }
 
 /**
- * One heads-up hand, street by street: what changes in `turn_request` from
- * one decision to the next. You post the small blind on the button and call;
- * the flop is checked to you, the opponent bets the turn, the river is
- * checked to you. The same hand as the Python SDK's `conformance.STREETS`.
+ * The decisions `validate` asks for: what changes in `turn_request` from one to
+ * the next. First one heads-up hand, street by street: you post the small blind on
+ * the button and call; the flop is checked to you, the opponent bets the turn, the
+ * river is checked to you. The last one is preflop at a table of three, where there
+ * are two opponents: the question a real match server sent, the same as in the
+ * package check's recording. All are those of the Python SDK's `conformance.STREETS`.
  */
 export const STREETS = {
   preflop: {
@@ -196,30 +198,51 @@ export const STREETS = {
       max_raise: 980,
     },
   },
+  "three players": {
+    seat: 1,
+    validActions: ["fold", "call", "raise"],
+    state: {
+      phase: "preflop",
+      your_hole_cards: ["3h", "Ah"],
+      board: [],
+      pot: 250,
+      your_stack: 9950,
+      opponent_stacks: [9900, 9900],
+      to_call: 50,
+      min_raise: 200,
+      max_raise: 10000,
+      action_history: [
+        { seat: 1, action: "post_small_blind", amount: 50, phase: "preflop", is_timeout: false },
+        { seat: 2, action: "post_big_blind", amount: 100, phase: "preflop", is_timeout: false },
+        { seat: 0, action: "call", amount: 100, phase: "preflop", is_timeout: false },
+      ],
+    },
+  },
 };
 export type Street = keyof typeof STREETS;
 
-/** The `turn_request` for one street of {@link STREETS}. */
+/** The `turn_request` for one decision of {@link STREETS}. */
 export function streetTurnRequest(street: Street): Record<string, unknown> {
   return turnRequest(street);
 }
 
 function turnRequest(street: Street = "preflop"): Record<string, unknown> {
+  const asked = STREETS[street];
   return {
     type: "turn_request",
     match_id: MATCH_ID,
     seq: 4,
     server_ts: "2026-04-13T14:30:07.500Z",
-    seat: 0,
+    seat: "seat" in asked ? asked.seat : 0,
     request_id: "req_1",
     timeout_ms: 5000,
-    valid_actions: [...STREETS[street].validActions],
+    valid_actions: [...asked.validActions],
     state: {
       hand_number: 1,
       phase: street,
       your_hole_cards: ["Ah", "Kd"],
       action_history: [],
-      ...structuredClone(STREETS[street].state),
+      ...structuredClone(asked.state),
     },
   };
 }

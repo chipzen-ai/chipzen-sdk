@@ -471,6 +471,8 @@ capture, castling, promotion and en passant on offer).
 
 ## 9. Not supported
 
+- remote play, for chess and Fog of War: it is not open yet, so a bot that runs on your
+  own computer (`chipzen-sdk run-external`) gets no matches. Upload an image;
 - per-move `turn_result` events: the opponent's move arrives in your next
   request (section 2.4);
 - reconnection: a disconnect is a miss, and a miss loses on time (section 1);

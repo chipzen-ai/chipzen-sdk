@@ -186,8 +186,11 @@ export async function runBot(
     let progressed = false;
     try {
       ws = new WebSocket(url, { headers: { "User-Agent": userAgent } });
+      // Before waiting for `open`: the server's first frame can arrive with the
+      // upgrade, and nobody would be listening yet (chipzen-ai/chipzen-sdk#383).
+      const reader = new _NodeWebSocketReader(ws);
       await _waitForOpen(ws);
-      return await _runSession(ws, bot, {
+      const context = {
         matchId,
         token,
         ticket,
@@ -198,7 +201,8 @@ export async function runBot(
         onProgress: () => {
           progressed = true;
         },
-      });
+      };
+      return await _runSession(ws, bot, context, reader);
     } catch (err) {
       if (err instanceof SeatReplacedError) {
         // Another connection of this bot holds the seat now; reconnecting
@@ -382,7 +386,10 @@ export async function _runSession(
   ws: WebSocket | SessionWebSocket,
   bot: Bot,
   ctx: SessionContext,
-  /** Optional pre-built reader; the real client builds one from the ws. */
+  /**
+   * Pass the reader you created before the socket opened. One created here misses
+   * a frame that arrived with the upgrade.
+   */
   readerOverride?: AsyncMessageReader,
 ): Promise<Record<string, unknown> | null> {
   const reader = readerOverride ?? new _NodeWebSocketReader(ws as WebSocket);
