@@ -98,6 +98,14 @@ packages = ["src/chipzen"]
 "starters/fogofwar/legal-mover/.dockerignore" = "chipzen/_starters/fogofwar-legal-mover/.dockerignore"
 "starters/fogofwar/legal-mover/README.md" = "chipzen/_starters/fogofwar-legal-mover/README.md"
 "starters/fogofwar/legal-mover/.gitignore" = "chipzen/_starters/fogofwar-legal-mover/.gitignore"
+# The Big Bad Bots Rusher starter, for `init --template bigbadbots`.
+"starters/bigbadbots/rusher/bot.py" = "chipzen/_starters/bigbadbots-rusher/bot.py"
+"starters/bigbadbots/rusher/requirements.txt" = "chipzen/_starters/bigbadbots-rusher/requirements.txt"
+"starters/bigbadbots/rusher/Dockerfile" = "chipzen/_starters/bigbadbots-rusher/Dockerfile"
+"starters/bigbadbots/rusher/.dockerignore" = "chipzen/_starters/bigbadbots-rusher/.dockerignore"
+"starters/bigbadbots/rusher/README.md" = "chipzen/_starters/bigbadbots-rusher/README.md"
+"starters/bigbadbots/rusher/.gitignore" = "chipzen/_starters/bigbadbots-rusher/.gitignore"
+"starters/bigbadbots/rusher/log_cap.py" = "chipzen/_starters/bigbadbots-rusher/log_cap.py"
 
 [tool.ruff]
 target-version = "py310"

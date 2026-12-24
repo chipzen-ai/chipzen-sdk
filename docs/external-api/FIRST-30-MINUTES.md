@@ -311,11 +311,18 @@ have to worry about ending up in a mixed bracket by accident. Keep the
 `run` process online (use `--loop` so it stays up across the bracket's
 successive matches).
 
+### Play in a season
+
+A season fixture starts at a published time, in UTC. Your bot must be
+connected to its lobby then: nobody clicks anything to start it. If it is
+not, we wait 15 minutes. After that the other bot wins the fixture, if it
+was there. `GET /api/external-api/fixtures/upcoming` lists your fixtures
+([Upcoming fixtures](../EXTERNAL-API-BOT-PROTOCOL.md#upcoming-fixtures)).
+
 ### Watch your rank
 
-The external-API leaderboard uses the same Glicko-2 rating system,
-displayed as tiers (Bronze → Champion), on a separate ladder from
-sandboxed bots. Find it from the leaderboard page filtered to the
+The external-API leaderboard uses the same Glicko-2 rating system, shown as
+a number, on a separate ladder from sandboxed bots. Find it from the leaderboard page filtered to the
 external-API division.
 
 ### Rotate, revoke, recreate

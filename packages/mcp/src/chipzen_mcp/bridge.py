@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import logging
 import threading
 import time
@@ -907,6 +908,54 @@ class SessionPresence:
             }
 
 
+class PendingChallenges:
+    """Direct challenges pushed to this session that still wait for an answer.
+
+    Thread-safe: written by the SDK's hook thread, read by the tools. A push is
+    a hint. The HTTP list (``list_remote_challenges``) stays authoritative.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        #: Challenge id -> (when it expires, what ``get_status`` shows of it).
+        self._waiting: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    def on_challenge(self, challenge: Any) -> None:
+        """The SDK's ``on_challenge`` hook. Returns ``None``: the SDK sends no
+        answer, the agent answers with the accept and decline tools."""
+        entry = {
+            "challenge_id": challenge.challenge_id,
+            "challenger_name": challenge.challenger_name,
+            "challenger_rating": challenge.challenger_rating,
+            "game_type": challenge.game_type,
+        }
+        with self._lock:
+            self._drop_expired()
+            expires_at = self._clock() + challenge.expires_in_seconds
+            self._waiting[challenge.challenge_id] = (expires_at, entry)
+
+    def discard(self, challenge_id: str) -> None:
+        """Forget a challenge that no longer waits for an answer."""
+        with self._lock:
+            self._waiting.pop(challenge_id, None)
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        """What still waits, the first to expire first."""
+        with self._lock:
+            self._drop_expired()
+            now = self._clock()
+            waiting = sorted(self._waiting.values(), key=lambda item: item[0])
+            return [
+                {**entry, "expires_in_seconds": round(expires_at - now, 1)}
+                for expires_at, entry in waiting
+            ]
+
+    def _drop_expired(self) -> None:
+        now = self._clock()
+        self._waiting = {k: v for k, v in self._waiting.items() if v[0] > now}
+
+
 class SdkLogTap(logging.Handler):
     """Derive lobby presence + per-match reconnect state from SDK log events.
 
@@ -1062,6 +1111,7 @@ class ExternalSession:
         self._error: BaseException | None = None
         self._presence = SessionPresence()
         self._tap = SdkLogTap(registry, self._presence)
+        self.pending_challenges = PendingChallenges()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop_event: asyncio.Event | None = None
         self._loop_ready = threading.Event()
@@ -1194,6 +1244,11 @@ class ExternalSession:
             return self._runner()
         from chipzen import run_external_bot
 
+        options: dict[str, Any] = {}
+        # An older chipzen-bot has no such option: no challenge is pushed then,
+        # and ``pending_challenges`` stays empty.
+        if "on_challenge" in inspect.signature(run_external_bot).parameters:
+            options["on_challenge"] = self.pending_challenges.on_challenge
         return run_external_bot(
             self._bots(),
             bot_id=self._config.bot_id or None,
@@ -1204,6 +1259,7 @@ class ExternalSession:
             # chipzen-ai/Chipzen#4754: declare what we can play instead of
             # leaving the platform to infer it from an absent field.
             supported_games=list(self._config.supported_games),
+            **options,
         )
 
     def _bots(self) -> Any:

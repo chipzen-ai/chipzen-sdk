@@ -21,7 +21,7 @@ beta. A match is one bot against one bot, in two stages:
 
 This page uses the JavaScript **Rusher** starter in
 [`packages/javascript/starters/bigbadbots/rusher/`](../packages/javascript/starters/bigbadbots/rusher/)
-as the worked example. You copy it, make one change, check it with
+as the worked example. You create a copy of it, make one change, check it with
 `chipzen-sdk validate`, build and upload the image, then challenge the platform
 bots and watch the replays.
 
@@ -67,15 +67,24 @@ instead:
 npm install @chipzen-ai/bot@^0.8.0
 ```
 
-## 3. Copy the starter
+## 3. Create your bot
+
+```bash
+npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots
+cd my-bot
+npm install
+npx chipzen-sdk --help    # sanity check: lists init, validate, run-external
+ls -A    # .dockerignore  .gitignore  Dockerfile  README.md  bot.js  log_cap.py  node_modules  package-lock.json  package.json
+```
+
+This writes the Rusher starter into `my-bot/`. `--template` is in
+`@chipzen-ai/bot` from the release after 0.8.1. If `init` stops with an error about
+`--template`, your release does not have it: copy the folder in place of the
+first line, then go on from `cd my-bot`.
 
 ```bash
 git clone https://github.com/chipzen-ai/chipzen-sdk.git
 cp -r chipzen-sdk/packages/javascript/starters/bigbadbots/rusher my-bot
-cd my-bot
-npm install
-npx chipzen-sdk --help    # sanity check: lists init, validate, run-external
-ls -A    # .dockerignore  Dockerfile  README.md  bot.js  log_cap.py  node_modules  package-lock.json  package.json
 ```
 
 Rusher fights with fast bodies and fast hands: it walks in, jabs, throws
@@ -88,7 +97,7 @@ The Python starters also include Zoner (spacing) and Turtle (blocking); their
 The folder is self-contained: the bot, `package.json`, an IP-protected
 `Dockerfile` (it compiles `bot.js` and the SDK into one executable with
 `bun build --compile`, so the image holds no readable source), `log_cap.py`
-(see section 7), `.dockerignore` and a README.
+(see section 7), `.dockerignore`, `.gitignore` and a README.
 
 ## 4. Read the bot
 
