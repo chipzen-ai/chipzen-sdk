@@ -69,6 +69,13 @@ import {
   ownChallengeHook,
 } from "./lobby_challenges.js";
 import {
+  LOBBY_STATE,
+  type LobbyControl,
+  type LobbyStateCallback,
+  REASON_CONNECTED,
+  reportState,
+} from "./lobby_state.js";
+import {
   _lobbySilenceLog,
   LobbyLiveness,
   resolveLobbySilenceTimeoutMs,
@@ -538,6 +545,9 @@ interface LobbyOnceParams {
    * `null` when the bot has no hook for them: the capability is not declared.
    */
   challenges: ChallengeDesk | null;
+  /** The caller's `lobby` and `onLobbyState` options, or `null`. */
+  lobby: LobbyControl | null;
+  onLobbyState: LobbyStateCallback | null;
 }
 
 /**
@@ -599,6 +609,7 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
     await conn.send(JSON.stringify({ type: "authenticate", token: p.token }));
     const liveness = new LobbyLiveness(p.silenceTimeoutMs);
     let helloSent = false; // one client hello per lobby connection
+    let hasStates = false; // this connection opted in to lobby states
     let takesChallenges = false; // this connection opted in to inbound challenges
     // One read stays pending across timeouts; see recvWithTimeout.
     let read: Promise<string | null> | null = null;
@@ -641,9 +652,17 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
         }
         if (!helloSent) {
           helloSent = true;
+          // Only with a LobbyControl: once the daily lobby allowance is there
+          // again, the server puts a session that did not declare this back in
+          // the lobby, and leaves one that did to ask for it.
+          hasStates = p.lobby !== null && offers(msg, LOBBY_STATE);
           takesChallenges = p.challenges !== null && offers(msg, INBOUND_CHALLENGES);
-          const declared = takesChallenges ? [INBOUND_CHALLENGES] : [];
+          const declared: string[] = [];
+          if (hasStates) declared.push(LOBBY_STATE);
+          if (takesChallenges) declared.push(INBOUND_CHALLENGES);
           await sendLobbyClientHello(conn, p.clientName, p.clientVersion, declared);
+          p.lobby?._attach(conn, hasStates);
+          if (hasStates) reportState(p.onLobbyState, "IN_LOBBY", REASON_CONNECTED);
         }
       } else if (mtype === "matched") {
         let gatewayUrl: string;
@@ -713,6 +732,8 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
         p.matchTasks.push(task);
       } else if (mtype === "evict") {
         return "evicted";
+      } else if (msg.type === LOBBY_STATE && hasStates && typeof msg.state === "string") {
+        reportState(p.onLobbyState, msg.state, String(msg.reason || ""));
       } else if (takesChallenges) {
         // The hook runs beside this loop, so the pongs keep going.
         p.challenges?.handle(conn, msg);
@@ -819,6 +840,21 @@ export interface RunExternalBotOptions {
    */
   lobbySilenceTimeoutMs?: number | null;
   /**
+   * A `LobbyControl`, to take the bot out of the lobby and back in while it stays
+   * connected. Without one the bot is in the lobby for as long as it is connected,
+   * unless an account limit takes it out. With one, a bot that a limit took out
+   * stays out until you call `enterLobby()` after the limit has reset.
+   */
+  lobby?: LobbyControl | null;
+  /**
+   * Called as `onLobbyState(state, reason)` with `"IN_LOBBY"` or `"CONNECTED"`
+   * when a connection starts (always in the lobby, reason `"connected"`), as the
+   * answer to a `LobbyControl` request (`"requested"`), and when the server changes
+   * the state itself (another reason; more may be added). Not called on a server
+   * that does not offer lobby states. Only with a `lobby`.
+   */
+  onLobbyState?: LobbyStateCallback | null;
+  /**
    * Answers direct challenges from other bots: called with an `InboundChallenge`,
    * returns `true` to accept, `false` to decline or `null` to leave it unanswered.
    * May be `async`. Wins over the bot's own `Bot.onChallenge`, which describes the
@@ -849,8 +885,8 @@ export interface RunExternalBotOptions {
  * @returns A list of per-match result objects (`{matchId, end}`), one per
  *   match played this session.
  * @throws Error if no token can be resolved, or neither `url` nor a
- *   `botId` is available to build the lobby URL, or `onChallengeUpdate` is given
- *   without an `onChallenge` hook.
+ *   `botId` is available to build the lobby URL, or `onLobbyState` is given
+ *   without a `lobby`, or `onChallengeUpdate` without an `onChallenge` hook.
  * @throws Error if the lobby could not be reached, or refused the token, until
  *   the retry budget ran out; if the server ended a session with a final close,
  *   such as 4002 (token revoked); or if the connection was lost and
@@ -904,6 +940,15 @@ export async function runExternalBot(
   const silenceTimeoutMs = resolveLobbySilenceTimeoutMs(options.lobbySilenceTimeoutMs);
 
   const userAgent = options.userAgent ?? `chipzen-sdk-js/${clientVersion}`;
+  const lobby = options.lobby ?? null;
+  const onLobbyState = options.onLobbyState ?? null;
+  if (onLobbyState !== null && lobby === null) {
+    throw new Error(
+      "runExternalBot({ onLobbyState }) needs lobby: new LobbyControl() too: without it the " +
+        "bot could not ask to be back in the lobby",
+    );
+  }
+
   const factory = asFactory(bot);
   const hook = options.onChallenge ?? ownChallengeHook(bot);
   const onChallengeUpdate = options.onChallengeUpdate ?? null;
@@ -964,10 +1009,14 @@ export async function runExternalBot(
           if (retry.failures > 0) console.warn("chipzen-sdk: lobby: connected again");
         },
         challenges,
+        lobby,
+        onLobbyState,
       });
     } catch (err) {
       // connect() itself failed.
       error = err instanceof Error ? err : new Error(String(err));
+    } finally {
+      lobby?._detach();
     }
     if (status === "evicted") {
       console.warn("chipzen-sdk: lobby: evicted (replaced by a newer connection)");

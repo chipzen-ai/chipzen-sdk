@@ -33,6 +33,8 @@ ENGINE = """\
 import json, sys
 
 ANSWER = {answer!r}
+MODE = {mode!r}
+goes = 0
 moves = {{}}
 for pair in json.load(open({fixtures!r}, encoding="utf-8"))["pairs"]:
     state = pair["request"]["state"]
@@ -48,10 +50,25 @@ for line in sys.stdin:
         fen, _, played = line[len("position fen "):].partition(" moves ")
         best = moves[(fen, tuple(played.split()))]
     elif line.startswith("go"):
+        goes += 1
+        if MODE == "clock" and "wtime" not in line:
+            continue
+        if MODE == "third" and goes % 3 or MODE == "most" and goes % 6 == 0:
+            print("bestmove (none)", flush=True)
+            continue
         print("bestmove", ANSWER or best, flush=True)
     elif line == "quit":
         break
 """
+
+
+def engine_source(answer: str = "", mode: str = "") -> str:
+    """``ENGINE``. ``clock`` answers only a ``go`` with ``wtime``.
+
+    ``third`` answers one in three, ``most`` five in six.
+    """
+    return ENGINE.format(python=sys.executable, answer=answer, mode=mode, fixtures=str(FIXTURES))
+
 
 runs_scripts = pytest.mark.skipif(
     sys.platform == "win32", reason="Windows cannot run a script named `engine` directly"
@@ -66,10 +83,8 @@ def bot(tmp_path, monkeypatch) -> Path:
     return folder
 
 
-def _write_engine(path: Path, answer: str = "") -> None:
-    path.write_text(
-        ENGINE.format(python=sys.executable, answer=answer, fixtures=str(FIXTURES)), "utf-8"
-    )
+def _write_engine(path: Path, answer: str = "", mode: str = "") -> None:
+    path.write_text(engine_source(answer, mode), "utf-8")
     path.chmod(0o755)
 
 
@@ -112,6 +127,48 @@ def test_an_engine_with_no_usable_move_fails(bot):
     _write_engine(bot / "engine" / "engine", answer="a1a1")
     severity, message = _by_name(bot)["chess_engine"]
     assert severity == "fail" and "gave no usable move" in message
+
+
+def _clock_times(bot: Path) -> None:
+    text = (bot / "bot.py").read_text("utf-8")
+    assert text.count("clock_times = False") == 1
+    (bot / "bot.py").write_text(text.replace("clock_times = False", "clock_times = True"), "utf-8")
+
+
+@runs_scripts
+def test_an_engine_that_reads_only_the_clock_fails_and_says_what_to_set(bot, caplog):
+    _write_engine(bot / "engine" / "engine", mode="clock")
+    severity, message = _by_name(bot)["chess_engine"]
+    assert severity == "fail" and "gave no usable move on 42 of 42" in message
+    assert "--clock-times" in message and "clock_times = True" in message
+
+    _clock_times(bot)
+    results = _by_name(bot)
+    assert [r for r in results.values() if r[0] != "pass"] == []
+
+
+@runs_scripts
+def test_an_engine_that_misses_most_moves_fails(bot):
+    _write_engine(bot / "engine" / "engine", mode="third")
+    severity, message = _by_name(bot)["chess_engine"]
+    assert severity == "fail" and "on 28 of 42" in message
+
+
+@runs_scripts
+def test_an_engine_that_misses_a_few_moves_is_a_warning_with_the_number(bot, capsys):
+    _write_engine(bot / "engine" / "engine", mode="most")
+    severity, message = _by_name(bot)["chess_engine"]
+    assert severity == "warn" and "gave no usable move on 7 of 42" in message
+    code, printed = _validate(capsys, bot, "--no-package-check")
+    assert code == 0 and "[WARN] chess_engine" in printed and "on 7 of 42" in printed
+
+
+def test_clock_times_with_an_older_sdk_in_the_image_fails(bot, monkeypatch):
+    _clock_times(bot)
+    _put(bot, elf())
+    monkeypatch.delattr(UciBridgeBot, "clock_times")
+    severity, message = _by_name(bot)["chess_engine"]
+    assert severity == "fail" and "too old" in message and "requirements.txt" in message
 
 
 # --- An engine that does not start here -------------------------------------------
