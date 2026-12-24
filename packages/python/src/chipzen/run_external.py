@@ -1,8 +1,6 @@
 """``chipzen run-external`` CLI wrapper for external-API bots.
 
-Implements the External-API Issue 25 spec
-(``management/ophir-track/external-api-issue-breakdown.md`` §25,
-chipzen-ai/chipzen-sdk#44). Wraps the boilerplate of "load config,
+Implements chipzen-ai/chipzen-sdk#44 (External-API Issue 25). Wraps the boilerplate of "load config,
 connect, run bot" so a dev's main loop is just::
 
     chipzen run-external my_bot.py

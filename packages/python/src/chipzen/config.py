@@ -8,9 +8,7 @@ the discovery + parsing half of that convention; the
 ``chipzen run-external`` CLI) consume the result and prefer explicit
 kwargs over config-file values.
 
-External-API issue breakdown reference:
-``management/ophir-track/external-api-issue-breakdown.md`` (Issue 23,
-chipzen-ai/chipzen-sdk#42).
+Implements chipzen-ai/chipzen-sdk#42 (External-API Issue 23).
 
 Discovery
 ---------
