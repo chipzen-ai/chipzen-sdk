@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Some(true)` to accept, `Some(false)` to decline, `None` to let it expire. Return
   `true` from the new `Bot::answers_challenges` as well: Rust cannot see that a
   default method was replaced. `Bot::on_challenge_update` gets the outcome of the
-  challenges your bot sent. See DEV-MANUAL section 2.7.
+  challenges your bot sent. See DEV-MANUAL section 2.7. For a game with its own
+  clock, such as chess, `challenge.decision_timeout_ms` is `None` and `rule_set_id`,
+  `window_ms`, `bank_ms` and `ply_cap` describe the clock.
 - **The lobby is told which client is connected** (#282): `run_external_bot` sends one
   `hello` with the client's name, version and the lobby capabilities it uses, after
   the server's.

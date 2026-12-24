@@ -351,7 +351,7 @@ async fn the_hook_gets_every_field() {
                 && c.challenger_rating == Some(1512.5)
                 && c.game_type == "poker"
                 && c.rated
-                && c.decision_timeout_ms == 30_000
+                && c.decision_timeout_ms == Some(30_000)
                 && c.expires_in_seconds == 57.0
                 && !c.auto_accepted,
         )
@@ -561,4 +561,101 @@ async fn updates_reach_the_bot_also_after_a_panic() {
     let played = play(script, |_| None).await;
     assert_eq!(played.called, [update("panic"), update("x")]);
     assert_eq!(played.kinds(), ["authenticate", "hello"]);
+}
+
+/// A game on a rule set with its own clock: no `decision_timeout_ms`.
+fn chess_frame() -> Value {
+    let mut frame = challenge_frame();
+    frame.as_object_mut().unwrap().remove("decision_timeout_ms");
+    frame["game_type"] = json!("chess");
+    frame["rule_set_id"] = json!("chess-1.0");
+    frame["window_ms"] = json!(1000);
+    frame["bank_ms"] = json!(60000);
+    frame["ply_cap"] = json!(300);
+    frame
+}
+
+fn has_the_chess_clock(c: &InboundChallenge) -> bool {
+    c.game_type == "chess"
+        && c.decision_timeout_ms.is_none()
+        && c.rule_set_id.as_deref() == Some("chess-1.0")
+        && (c.window_ms, c.bank_ms, c.ply_cap) == (Some(1000), Some(60_000), Some(300))
+}
+
+#[tokio::test]
+async fn a_challenge_with_its_own_clock_reaches_the_hook() {
+    let script = vec![hello(), Frame(chess_frame()), Sent(3), evict()];
+    let played = play(script, |c| Some(c.rated && has_the_chess_clock(c))).await;
+    assert_eq!(
+        played.sent[0][2],
+        json!({"type": "challenge_accept", "challenge_id": "c1"})
+    );
+}
+
+#[tokio::test]
+async fn an_unrated_challenge_from_an_own_bot_reaches_the_hook() {
+    let mut frame = chess_frame();
+    frame["rated"] = json!(false);
+    frame["challenger_rating"] = Value::Null;
+    let script = vec![hello(), Frame(frame), Sent(3), evict()];
+    // Declines when every field is right, so both answers are covered.
+    let played = play(script, |c| {
+        Some(c.rated || c.challenger_rating.is_some() || !has_the_chess_clock(c))
+    })
+    .await;
+    assert_eq!(
+        played.sent[0][2],
+        json!({"type": "challenge_decline", "challenge_id": "c1"})
+    );
+}
+
+#[tokio::test]
+async fn a_limit_the_rule_set_does_not_have_is_none() {
+    let mut frame = chess_frame();
+    for key in ["bank_ms", "ply_cap"] {
+        frame.as_object_mut().unwrap().remove(key);
+    }
+    let script = vec![hello(), Frame(frame), Sent(3), evict()];
+    let played = play(script, |c| {
+        Some((c.window_ms, c.bank_ms, c.ply_cap) == (Some(1000), None, None))
+    })
+    .await;
+    assert_eq!(played.kinds()[2], "challenge_accept");
+}
+
+#[tokio::test]
+async fn a_poker_challenge_has_no_rule_set() {
+    let script = vec![hello(), challenge(), Sent(3), evict()];
+    let played = play(script, |c| {
+        Some(c.rule_set_id.is_none() && (c.window_ms, c.bank_ms, c.ply_cap) == (None, None, None))
+    })
+    .await;
+    assert_eq!(played.kinds()[2], "challenge_accept");
+}
+
+#[tokio::test]
+async fn a_challenge_without_a_usable_clock_is_refused() {
+    let chess_with = |key: &str, value: Value| {
+        let mut frame = chess_frame();
+        frame[key] = value;
+        Frame(frame)
+    };
+    let script = vec![
+        hello(),
+        // Neither a time per decision nor a rule set.
+        challenge_with("decision_timeout_ms", Value::Null),
+        chess_with("rule_set_id", Value::Null),
+        challenge_with("decision_timeout_ms", json!("soon")),
+        chess_with("rule_set_id", json!("")),
+        chess_with("rule_set_id", json!(1)),
+        chess_with("window_ms", json!("soon")),
+        chess_with("rated", Value::Null),
+        ping(),
+        Sent(3),
+        Sleep(20),
+        evict(),
+    ];
+    let played = play(script, |_| Some(true)).await;
+    assert!(played.called.is_empty());
+    assert_eq!(played.kinds(), ["authenticate", "hello", "pong"]);
 }
