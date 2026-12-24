@@ -18,9 +18,9 @@
 # Stage 1: cargo build --release. The .rs source lives only in this stage and
 # is discarded before the runtime stage starts.
 # -----------------------------------------------------------------------------
-# rust:1-slim (debian-bookworm-based; the runtime stage below also uses
-# debian-bookworm so glibc + libssl line up for the compiled binary).
-FROM rust:1-slim AS builder
+# The tag names bookworm because the runtime stage below is Debian 12
+# (bookworm): glibc + libssl must line up for the compiled binary.
+FROM rust:1-slim-bookworm AS builder
 
 WORKDIR /build
 
