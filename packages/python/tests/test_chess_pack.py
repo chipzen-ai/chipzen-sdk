@@ -394,7 +394,7 @@ def test_an_existing_upload_file_needs_force(engine, out, docker):
 
 
 def test_a_package_over_the_limits_warns(engine, out, docker, capfd, monkeypatch):
-    docker.set(FAKE_SIZE=str(1501 * 1024 * 1024))
+    docker.set(FAKE_SIZES=f"{1500 * 1024 * 1024} 0 {1024 * 1024}")
     monkeypatch.setattr(chess_pack, "DEFAULT_MAX_UPLOAD_BYTES", 5)
     assert _pack(engine, out).is_file()
     printed = capfd.readouterr().out

@@ -416,12 +416,11 @@ def save_image(docker: Sequence[str], image: str, target: Path) -> int:
     finally:
         partial.unlink(missing_ok=True)
 
-    # With Docker's containerd store the saved layers are compressed already,
-    # so ask Docker for the size too.
-    size = [*docker, "image", "inspect", "--format", "{{.Size}}", image]
-    done = subprocess.run(size, capture_output=True, text=True)
-    text = done.stdout.strip()
-    return max(unpacked, int(text)) if done.returncode == 0 and text.isdigit() else unpacked
+    # With Docker's containerd store the saved layers are compressed already (and
+    # so is the size "image inspect" gives), so add up the layers' own sizes too.
+    history = [*docker, "history", "--human=false", "--format", "{{.Size}}", image]
+    done = subprocess.run(history, capture_output=True, text=True)
+    return max(unpacked, sum(int(size) for size in done.stdout.split() if size.isdigit()))
 
 
 @contextlib.contextmanager

@@ -12,6 +12,7 @@ Usage: python scripts/check_chess_pack.py    (Linux x86-64, with gcc, Docker and
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -65,7 +66,10 @@ def main() -> None:
         check(code == 0, "the engine is packaged")
         check("[PASS] chess_engine" in output, "it answered every request in the image")
         check("[PASS] package" in output, "the package check passed")
-        check("[WARN]" not in output and "WARNING" not in output, "without a warning")
+        check("[WARN]" not in output and "Ready: upload it" in output, "without a warning")
+        sizes = re.search(r"\((\d+) MB compressed, (\d+) unpacked\)", output)
+        # The base image alone is over 100 MB, however this Docker stores it.
+        check(sizes is not None and int(sizes[1]) < 100 < int(sizes[2]), "the sizes are right")
         run("docker", "load", "-i", archive)
         images = subprocess.run(
             ["docker", "images", "-q", "table-engine"], capture_output=True, text=True, check=True

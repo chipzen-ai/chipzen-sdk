@@ -11,7 +11,7 @@ Environment:
     FAKE_ENGINE      for ``run --entrypoint python``: the command (JSON) of the
                      engine that the image's bot starts, or ``killed``
     FAKE_SAVE        ``docker save``: the bytes to write, or ``broken``
-    FAKE_SIZE        the image's size (default 1000)
+    FAKE_SIZES       ``docker history``: the layers' sizes (default "1000 0")
     FAKE_BOT         ``good``, ``crash``, ``late``, ``illegal``, ``silent``,
                      ``docker-error``, or a folder with a Python bot.py to run
 """
@@ -126,8 +126,9 @@ def main(args):
     elif args[0] == "build":
         return 1 if mode == "no-build" else 0
     elif args[:2] == ["image", "inspect"]:
-        size = "{{.Size}}" in args
-        print(os.environ.get(*(("FAKE_SIZE", "1000") if size else ("FAKE_USER", "10001"))))
+        print(os.environ.get("FAKE_USER", "10001"))
+    elif args[0] == "history":
+        print(os.environ.get("FAKE_SIZES", "1000 0").replace(" ", "\n"))
     elif args[0] == "save":
         data = os.environ.get("FAKE_SAVE", "an image")
         sys.stdout.write(data)
