@@ -20,10 +20,11 @@
 # Stage 1: cargo build --release. The .rs source lives only in this stage and
 # is discarded before the runtime stage starts.
 # -----------------------------------------------------------------------------
-# Base pinned by tag — Dependabot can rotate to digest pinning later. Tag:
-# rust:1-slim (debian-bookworm-based; the runtime stage below also uses
-# debian-bookworm so glibc + libssl line up for the compiled binary).
-FROM rust:1-slim AS builder
+# Base pinned by tag — Dependabot can rotate to digest pinning later. The tag
+# names Debian 12 (bookworm), the release the runtime stage below uses: a
+# binary built on a newer Debian may not start on an older one. Change both
+# stages together.
+FROM rust:1-slim-bookworm AS builder
 
 WORKDIR /build
 
