@@ -10,6 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The npm package contains the LICENSE file.**
+- **`validate` warns when the image seems to lack a file the bot imports**
+  (`image_files`). A bot split into `bot.js` and `strategy.js` passed, and its image
+  could not be built or did not start. It checks relative `import` lines and
+  `import("./x.js")` with a plain string, not `require()` or a path that is put
+  together at run time. An image can get a file in ways the check does not see, so
+  it never fails a bot; `validate . --package-check` tests the real image.
+- **`validate` reads more Dockerfiles**: quoted file names, `[...]` patterns and
+  heredocs. A `/*` in a string or a line comment no longer hides the code after it.
+- **The types work in a CommonJS TypeScript project.** With `"module": "node16"`,
+  `tsc` stopped with TS1479 on the import of this package.
+- **`npm start` and `node bot.js` start the bot in any folder.** On Node 20 a
+  starter did nothing, without an error, when its path had a space or a letter such
+  as `ü` in it. In a bot you already have, copy the lines above
+  `await main();` and the two `node:` imports from the new starter.
 - **The package check fails a bot whose `decide()` crashes** (#367). The SDK
   answers in place of such a bot, and `validate` called it "ready to upload". The
   check now fails and gives the reason. For an image with an older SDK, which does
@@ -36,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`chipzen-sdk --version`** prints the installed version.
 - **`init --template bigbadbots` starts a Big Bad Bots bot** (#328). It writes the
   Rusher starter, with the log-cap wrapper as the image's ENTRYPOINT. The links in
   that starter's README work in a new project. Without `--template`, `init` writes
@@ -58,8 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The lobby is told which client and version is connected.** `runExternalBot`
   sends one client `hello` per lobby connection, after the server's. A platform
   that does not know the frame drops it.
-- **`validate` fails a bot that reads a file the image will not have**
-  (`image_data`), as the Python one does.
+- **`validate` warns when the image seems to lack a file the bot reads**
+  (`image_data`). Like `image_files`, it never fails a bot.
 - **Big Bad Bots: check that a match was played from the seed the server
   committed to** (#191). The game config has `engineVersion` and
   `seedCommitment` (`null` from a server that does not send them), and

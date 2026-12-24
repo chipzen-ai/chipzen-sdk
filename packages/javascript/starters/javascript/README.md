@@ -16,7 +16,7 @@ for what this protects (and what it doesn't).
 
 | File | Purpose |
 |---|---|
-| `bot.js` | Your bot. Subclass `Bot`, implement `decide()`. Keep `main()` and the `if (import.meta.main ...)` block at the bottom: the compiled image starts the bot through them. |
+| `bot.js` | Your bot. Subclass `Bot`, implement `decide()`. Keep `main()` and the `isProgram` lines at the bottom: the compiled image starts the bot through them. |
 | `package.json` | Pins the SDK version. Add your own deps here. |
 | `Dockerfile` | Multi-stage Bun build. The runtime image contains no `.js` source for the bot. |
 | `.dockerignore` | Keeps the build context tight (no node_modules, caches, secrets, etc.). |

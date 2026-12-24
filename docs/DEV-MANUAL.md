@@ -863,11 +863,17 @@ exits non-zero on any failure. Categories:
   `from bot import main; main()`, or an `if __name__ == "__main__":`
   block for `python bot.py`. A folder without these passes every other
   check and then never plays after upload (issue #260).
-- **Complete image** (Python SDK): every local file and every installed
-  package the bot imports, and every file it opens while the checks run, is
-  one the `Dockerfile` puts in the image. Your computer has them all; the
-  image has only what the `Dockerfile` copies and installs. Any package may be
-  used: the platform runs your image as it is and installs nothing.
+- **Complete image** (Python and JavaScript SDKs): every local file the bot
+  imports, and every file it opens while the checks run, is one the
+  `Dockerfile` puts in the image. The Python SDK checks this for every
+  installed package the bot imports too. Your
+  computer has them all; the image has only what the `Dockerfile` copies and
+  installs. Any package may be used: the platform runs your image as it is and
+  installs nothing. The JavaScript SDK follows relative `import` lines and
+  `import("./x.js")` with a plain string, not `require()` or a path that is put
+  together at run time. Its two checks (`image_files`, `image_data`) only warn,
+  because an image can get a file in ways they do not see:
+  `chipzen-sdk validate . --package-check` tests the real image.
 - **Imports** — your bot module imports cleanly under the same Python
   version the platform uses, with only the SDK + your stated deps on the
   path.
@@ -2271,7 +2277,7 @@ speaks the protocol some other way, add `--game bigbadbots`.
 | `bigbadbots_timing` | Every answer arrives within `timeout_ms`; warns when `act()` takes over the rule set's 100 ms `deadline_ms` (stricter than the platform's 250 ms window, §10.3). |
 | `bigbadbots_exit` | No method raises `SystemExit` or another `BaseException`. |
 | `bigbadbots_crash_every_tick` | `act()` does not crash on every tick. |
-| `dockerfile`, `entry_main`, `image_files`, `image_packages` | As for any bot (§4.1): the image starts your bot and holds what it imports. |
+| `dockerfile`, `entry_main`, `image_files`, `image_packages` | As for any bot (§4.1): the image starts your bot and holds what it imports (`image_files` only warns in the JavaScript SDK). |
 | `bigbadbots_dockerfile` | The `Dockerfile`'s final stage copies `log_cap.py` to `/opt/chipzen/log_cap.py` and its ENTRYPOINT is `["python", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]` (`python3` in the JavaScript starter), so the image starts through the platform's log-cap wrapper. The platform's review rejects an image that does not. |
 
 The file, syntax, import, requirements and size checks run as for any bot.

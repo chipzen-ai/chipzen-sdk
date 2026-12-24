@@ -3,3 +3,5 @@ dist/
 coverage/
 *.tsbuildinfo
 .DS_Store
+# The build copies the one in the repo root here (tsup.config.ts).
+/LICENSE
