@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **`chipzen-bot` dependency floor raised to `>=0.11.0`**, the first release that can
-  play chess and Fog of War through this server.
+  show waiting challenges in `get_status`. Chess and Fog of War need 0.9.0.
 - **`mcp` dependency floor raised to `>=1.27`.** Before 1.21.1 the server does not start
   with a current `pydantic`. Before 1.27, closing the agent while it waits for a turn
   left the server running for 5 more seconds.

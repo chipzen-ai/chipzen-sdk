@@ -37,9 +37,9 @@ dependencies = [
     # ``supported_games`` in the match hello, a run_external_bot parameter
     # that only exists from chipzen-bot 0.4.0 (older SDKs raise TypeError).
     # Raised again to 0.8.1 for the move bridge (chipzen-ai/Chipzen#9097),
-    # which imports ``ChessBot``. Raised to 0.11.0 for playing chess and Fog of
-    # War: the first release with a bot per game on one connection and with a
-    # step game carried across a lost connection.
+    # which imports ``ChessBot``. Raised to 0.11.0, the first with
+    # ``on_challenge``: without it ``get_status.pending_challenges`` is always
+    # empty. (Chess and Fog of War need 0.9.0, for a bot per game.)
     "chipzen-bot>=0.11.0",
     # Official MCP Python SDK (FastMCP server). Floor 1.27: before 1.21.1 the
     # server does not start with a current pydantic, and before 1.27 a host that

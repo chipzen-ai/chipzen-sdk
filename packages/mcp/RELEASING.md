@@ -106,7 +106,9 @@ configured them for that package, no new environment is needed here.)
    python -m build
    ls dist/  # expect chipzen_mcp-X.Y.Z.tar.gz + .whl
    ```
-3. **Tag the release** (after merging the version-bump PR to `main`):
+3. **Tag the release** (after merging the version-bump PR to `main`). If
+   [`pyproject.toml`](pyproject.toml) needs a new `chipzen-bot`, publish that one to
+   PyPI first; until then nobody can install this package:
    ```bash
    git checkout main
    git pull

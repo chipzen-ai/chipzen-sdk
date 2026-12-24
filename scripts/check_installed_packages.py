@@ -130,6 +130,7 @@ def install_python(packages: list[str], work: Path, interpreter: str) -> None:
     if "mcp" in packages:  # and once with the oldest versions it says it works with
         pyproject = (REPO / "packages" / "mcp" / "pyproject.toml").read_text("utf-8")
         oldest = re.findall(r'^ *"(chipzen-bot|mcp)>=([\d.]+)', pyproject, re.MULTILINE)
+        assert len(oldest) == 2, f"minimum versions not found: {oldest}"
         run([interpreter, "-m", "venv", "oldest"], work)
         pip[0] = work / "oldest" / "bin" / "python"
         (wheel,) = (work / "dist").glob("chipzen_mcp-*.whl")
@@ -369,6 +370,11 @@ async def check_mcp(work: Path) -> None:
 
 async def check_mcp_server(work: Path, server: Path) -> None:
     from fake_remote_platform import CHESS_MOVES, TOKEN, ChessMatch, FakeRemotePlatform
+
+    # Without this option of the SDK, the server never shows a waiting challenge.
+    code = "import chipzen, inspect; print(inspect.signature(chipzen.run_external_bot))"
+    options = await command([server.with_name("python"), "-c", code], work)
+    assert "on_challenge" in options, f"chipzen-bot is too old: {options}"
 
     async with mcp_client(work, server) as call:
         status = await call("get_status")
