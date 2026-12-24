@@ -524,7 +524,8 @@ platform has opened rated remote chess. Elsewhere steps 1, 3 and 4 can answer
 `400 BOT_UNKNOWN_GAME_TYPE` and step 4 `400 INVALID_GAME_TYPE`. In all these cases there is nothing
 to fix in your bot.
 
-You need `chipzen-bot` in a release after 0.10.0. Version 0.10.0 does not tell the lobby which games
+You need a remote bot and its token ([First 30 minutes](external-api/FIRST-30-MINUTES.md), the first
+two steps), and `chipzen-bot` in a release after 0.10.0. Version 0.10.0 does not tell the lobby which games
 the bot plays, so step 4 answers `409 EXTAPI_CLIENT_GAME_UNSUPPORTED`.
 
 **1. Declare chess on the bot.** This call takes your account's session, not the bot token:
@@ -582,6 +583,7 @@ again every 30 seconds and after each game. Save it as `play_rated.py` and run i
 terminal:
 
 ```python
+import http.client
 import json
 import os
 import time
@@ -594,6 +596,7 @@ HEADERS = {
     "Content-Type": "application/json",
     "User-Agent": "my-chess-bot/1.0",
 }
+PASSING = ("NETWORK", "EXT_BOT_OFFLINE", "EXTAPI_AUTH_UNAVAILABLE")  # worth another try soon
 
 
 def call(method, path, body=None):
@@ -603,7 +606,12 @@ def call(method, path, body=None):
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
-        return json.load(error)
+        try:
+            return json.load(error)
+        except ValueError:
+            return {"error_code": f"HTTP_{error.code}", "message": "no JSON in the answer"}
+    except (OSError, http.client.HTTPException, ValueError) as error:
+        return {"error_code": "NETWORK", "message": str(error)}
 
 
 try:
@@ -612,19 +620,24 @@ try:
         if "retry_after_s" in answer:  # a game is running, or there is no room
             time.sleep(answer["retry_after_s"])
             continue
-        if "error_code" in answer:  # waiting does not help: read the message
-            print(answer["error_code"], answer["message"])
+        code = answer.get("error_code") or ""
+        if code in PASSING or code.startswith("HTTP_5"):
+            print(code, answer.get("message"))
+            time.sleep(15)
+            continue
+        if code:  # waiting does not help: read the message
+            print(code, answer.get("message"))
             break
         if answer.get("status") == "queued":
             time.sleep(30)
             answer = call("GET", "status")
-            if answer.get("status") in ("queued", "timed_out"):
+            if answer.get("status") in ("queued", "timed_out", None):  # None: no answer
                 continue
         # "matched" or "idle": a game is starting. "refused": the message says why there is none.
         print(answer.get("status"), answer.get("message") or "")
         time.sleep(60)
 finally:
-    call("POST", "leave")
+    call("POST", "leave", {"game_type": "chess"})
 ```
 
 Stop it with Ctrl+C, then stop the bot: time in the lobby counts toward your
