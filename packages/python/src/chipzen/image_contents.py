@@ -328,7 +328,8 @@ def _missing_from_image(bot_dir: Path, stages: list[_Stage], rel: str) -> str | 
 # The Dockerfile: which packages it installs
 # ---------------------------------------------------------------------------
 
-#: What every image with the SDK can import. ``tomli`` is not one of them.
+#: What every image with the SDK can import. ``tomli`` is not one of them:
+#: only an image with Python 3.10 gets it.
 _SDK_PACKAGE = "chipzen-bot"
 _SDK_BRINGS = {_SDK_PACKAGE, "websockets"}
 

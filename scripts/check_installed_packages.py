@@ -20,6 +20,10 @@ Needs Python 3.11+ with ``pip install build``, and for ``rust`` a stable cargo. 
 
     python scripts/check_installed_packages.py                 # all three
     python scripts/check_installed_packages.py python mcp
+    python scripts/check_installed_packages.py python --python python3.10
+
+``--python`` installs and uses the packages with another Python. ``mcp`` needs 3.11+
+there too.
 
 Exit status: 0 when every check passes, 1 otherwise.
 """
@@ -43,14 +47,24 @@ PACKAGES = ("python", "mcp", "rust")
 MATCH_TIMEOUT_S = 60
 
 # Raises to 400, which the SDK never does by itself: its own answers are check and fold.
-RAISING_BOT = """\
+# It gets the amount from a file and a package beside it, and imports one of them late.
+RAISING_BOT = {
+    "raising.py": """\
+from strategy import AMOUNT
+
 from chipzen import Action, Bot
 
 
 class MyBot(Bot):
     def decide(self, state):
-        return Action.raise_to(400)
-"""
+        from engine.eval import double
+
+        return Action.raise_to(double(AMOUNT))
+""",
+    "strategy.py": "AMOUNT = 200\n",
+    "engine/__init__.py": "",
+    "engine/eval.py": "def double(amount):\n    return 2 * amount\n",
+}
 
 SEATS = [
     {"seat": 0, "participant_id": "p-0", "is_self": True},
@@ -76,6 +90,9 @@ def main() -> int:
     parser.add_argument(
         "packages", nargs="*", help=f"any of {', '.join(PACKAGES)} (default: all)"
     )
+    parser.add_argument(
+        "--python", default=sys.executable, help="the Python to install into"
+    )
     parser.add_argument("--in", dest="work", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     packages = args.packages or list(PACKAGES)
@@ -87,7 +104,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="chipzen-installed-") as tmp:
         work = Path(tmp).resolve()
         try:
-            install_python(packages, work)
+            install_python(packages, work, args.python)
             if "rust" in packages:
                 install_rust(work)
             python = work / "venv" / "bin" / "python"
@@ -98,20 +115,16 @@ def main() -> int:
     return 0
 
 
-def install_python(packages: list[str], work: Path) -> None:
+def install_python(packages: list[str], work: Path, interpreter: str) -> None:
     """The wheels, in a new environment. The stand-in platform needs ``chipzen-bot`` too."""
     for package in ["python", "mcp"] if "mcp" in packages else ["python"]:
-        build = [
-            sys.executable,
-            "-m",
-            "build",
-            "--sdist",
-            "--wheel",
-            "--outdir",
-            work / "dist",
-        ]
+        build = [sys.executable, "-m", "build", "--outdir", work / "dist"]
+        if (
+            package == "mcp"
+        ):  # its release builds the wheel from the folder, not the sdist
+            build += ["--sdist", "--wheel"]
         run([*build, REPO / "packages" / package], work)
-    run([sys.executable, "-m", "venv", "venv"], work)
+    run([interpreter, "-m", "venv", "venv"], work)
     pip = [work / "venv" / "bin" / "python", "-m", "pip", "install", "--quiet"]
     # Together, so that chipzen-mcp gets this chipzen-bot and not a published one. A
     # chipzen-mcp that needs a newer chipzen-bot than the one in this repo fails here.
@@ -187,7 +200,7 @@ async def command(args: list[Any], cwd: Path, timeout: int = 600, **env: str) ->
         )
         try:
             ended = f"exit code {await asyncio.wait_for(process.wait(), timeout)}"
-        except TimeoutError:
+        except asyncio.TimeoutError:  # not yet the built-in one on 3.10
             ended = f"still running after {timeout} s"
             process.kill()
             await process.wait()
@@ -300,9 +313,17 @@ async def play(args: list[Any], cwd: Path, match: Any, toml: Path) -> None:
 
 
 async def check_python(work: Path) -> None:
+    from importlib.metadata import distribution
+
     from chipzen.scaffold import TEMPLATES
 
     sdk = work / "venv" / "bin" / "chipzen-sdk"
+    package = distribution("chipzen-bot")
+    for name in ("chipzen-sdk", "chipzen"):
+        output = await command([sdk.with_name(name), "--version"], work)
+        assert output == f"chipzen-bot {package.version}\n", output
+    licence = package.read_text("licenses/LICENSE")
+    assert licence == (REPO / "LICENSE").read_text("utf-8"), "the wheel has no LICENSE"
     for template in TEMPLATES:
         name = f"{template}-bot"
         await command([sdk, "init", name, "--template", template], work)
@@ -318,8 +339,10 @@ async def check_python(work: Path) -> None:
         )
 
     # The bot's own answers arrive, also when it is started from another folder.
-    (work / "raising").mkdir()
-    (work / "raising" / "raising.py").write_text(RAISING_BOT)
+    for name, text in RAISING_BOT.items():
+        path = work / "raising" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
     match = poker_match()
     args = [sdk, "run-external", "raising/raising.py"]
     await play(args, work, match, work / "chipzen.toml")

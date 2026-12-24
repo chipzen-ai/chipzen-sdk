@@ -8,9 +8,7 @@ the discovery + parsing half of that convention; the
 ``chipzen run-external`` CLI) consume the result and prefer explicit
 kwargs over config-file values.
 
-External-API issue breakdown reference:
-``management/ophir-track/external-api-issue-breakdown.md`` (Issue 23,
-chipzen-ai/chipzen-sdk#42).
+Implements chipzen-ai/chipzen-sdk#42 (External-API Issue 23).
 
 Discovery
 ---------
@@ -62,18 +60,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-# stdlib ``tomllib`` is 3.11+. For 3.10 we fall back to the third-party
-# ``tomli`` package (same API; tomllib is literally vendored from tomli).
-# We don't list ``tomli`` as a hard dep — bots on 3.10 that want
-# config-file support install it themselves, and the missing-import path
-# raises a clear error instead of a cryptic ``ModuleNotFoundError``.
+# stdlib ``tomllib`` is 3.11+. On 3.10 the package depends on ``tomli``, which
+# has the same API.
 if sys.version_info >= (3, 11):
-    import tomllib as _toml
-else:  # pragma: no cover - covered indirectly by 3.10 CI run
-    try:
-        import tomli as _toml  # type: ignore[no-redef,import-not-found]
-    except ImportError:  # pragma: no cover
-        _toml = None  # type: ignore[assignment]
+    import tomllib
+else:  # pragma: no cover - covered by the 3.10 CI run
+    import tomli as tomllib
 
 
 CONFIG_FILENAME = "chipzen.toml"
@@ -159,20 +151,6 @@ def discover_config_path(search_paths: list[Path] | None = None) -> Path | None:
     return None
 
 
-def _ensure_toml_parser_available() -> None:
-    """Raise a helpful error if no TOML parser is importable.
-
-    On 3.11+, stdlib ``tomllib`` is always available. On 3.10, the user
-    needs the optional ``tomli`` dependency installed.
-    """
-    if _toml is None:
-        raise ChipzenConfigError(
-            "Reading chipzen.toml on Python 3.10 requires the 'tomli' package. "
-            "Install it with: pip install tomli (or upgrade to Python 3.11+ "
-            "where TOML parsing is in the stdlib)."
-        )
-
-
 def load_chipzen_config(
     search_paths: list[Path] | None = None,
 ) -> ChipzenConfig | None:
@@ -198,12 +176,10 @@ def load_chipzen_config(
     if path is None:
         return None
 
-    _ensure_toml_parser_available()
-
     try:
         with path.open("rb") as fh:
-            data = _toml.load(fh)
-    except _toml.TOMLDecodeError as exc:  # type: ignore[union-attr]
+            data = tomllib.load(fh)
+    except tomllib.TOMLDecodeError as exc:
         raise ChipzenConfigError(
             f"Failed to parse {path}: {exc}. Fix the syntax or delete "
             f"the file to fall back to explicit run_external_bot(token=...) args."

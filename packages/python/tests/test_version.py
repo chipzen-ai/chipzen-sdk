@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import chipzen  # noqa: E402
 
-# stdlib ``tomllib`` is 3.11+; on 3.10 the dev extra installs ``tomli``
+# stdlib ``tomllib`` is 3.11+; on 3.10 the package installs ``tomli``
 # (identical API), the same fallback ``chipzen.config`` uses.
 try:
     import tomllib as _toml
