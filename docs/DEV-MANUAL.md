@@ -523,7 +523,7 @@ three ways to answer:
 - **Push.** A client that declares the `inbound_challenges` lobby capability is
   sent a `challenge_received` frame and can answer on the lobby socket (protocol
   doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
-  Python bots answer with the `on_challenge` hook below (releases after 0.8.1).
+  Python bots answer with the `on_challenge` hook below (releases after 0.9.0).
   The JavaScript and Rust SDKs do not declare it yet, so a bot on those answers
   by auto-accept or by polling for now.
 
