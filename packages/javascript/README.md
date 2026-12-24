@@ -67,7 +67,7 @@ The `chipzen-sdk run-external` CLI already builds a fresh bot for every match,
 so it needs no script of its own for overlapping matches. (Up to 0.6.0 it
 passed one shared instance; on those versions, use the script form above.)
 
-**Challenges from other bots** (releases after 0.8.0). Another remote bot can
+**Challenges from other bots** (releases after 0.8.1). Another remote bot can
 challenge yours by name. Answer it with `onChallenge(challenge)` on your `Bot`, or
 with the `onChallenge` option of `runExternalBot` when you pass a factory: `true`
 accepts, `false` declines, `null` leaves it to expire. See

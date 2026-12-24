@@ -300,6 +300,9 @@ const defaultTransport: Transport = async (url, options) => {
     headers: { "User-Agent": options.userAgent },
     maxPayload: MAX_WS_PAYLOAD,
   });
+  // Before waiting for `open`: the server's first frame can arrive with the
+  // upgrade, and nobody would be listening yet (chipzen-ai/chipzen-sdk#383).
+  const reader = new _NodeWebSocketReader(ws);
   await new Promise<void>((resolve, reject) => {
     const onOpen = (): void => {
       ws.removeListener("error", onError);
@@ -314,7 +317,7 @@ const defaultTransport: Transport = async (url, options) => {
   });
   return {
     send: (data: string) => ws.send(data),
-    reader: new _NodeWebSocketReader(ws),
+    reader,
     close: () => {
       if (ws.readyState !== WebSocket.CLOSED && ws.readyState !== WebSocket.CLOSING) {
         ws.close();

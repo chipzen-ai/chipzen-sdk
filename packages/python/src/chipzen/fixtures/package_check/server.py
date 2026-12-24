@@ -217,7 +217,8 @@ def play_back(connection: Connection, steps: list[dict[str, Any]]) -> str:
         raise CheckFailedError(
             f"the bot closed the connection instead of {waiting_for}", gone=True
         ) from None
-    return f"answered all {total} recorded questions in time (slowest {slowest * 1000:.0f} ms)"
+    what = "the recorded question" if total == 1 else f"all {total} recorded questions"
+    return f"answered {what} in time (slowest {slowest * 1000:.0f} ms)"
 
 
 def _wait_for(connection: Connection, step: dict[str, Any]) -> None:

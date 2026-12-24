@@ -291,7 +291,8 @@ async function runDirectoryChecks(
   // dockerfile + entry_main — can the uploaded image start the bot (#260, #239)?
   results.push(...(await checkImageStart(dir, entry, source)));
 
-  // smoke_test + timeout — dynamic import + invoke decide() on every street.
+  // smoke_test + timeout — dynamic import + invoke decide() on every street
+  // and with three players.
   results.push(
     ...(await smokeTest(entry, botClassName, timeoutWarnMs, checkConnectivity, conformanceTimeoutMs)),
   );
@@ -550,7 +551,7 @@ async function smokeTest(
   }
   const bot = loaded.bot;
 
-  // One decision per street, each on its own state, each one timed.
+  // One decision per street and one with three players, each on its own state, each one timed.
   const streets = Object.keys(STREETS) as Street[];
   const problems = new Map<string, Street[]>(); // what went wrong -> the streets
   const answers: string[] = [];

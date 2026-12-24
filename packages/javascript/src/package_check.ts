@@ -3,7 +3,9 @@
  *
  * It builds the bot's Docker image, starts it the way the platform's upload
  * review does (its own entrypoint, the same environment variables, memory and
- * sandbox, no network) and plays one recorded hand to it.
+ * sandbox, no network) and plays one recorded hand to it. In poker it then starts
+ * it once more, for a question at a table of three players: a real match never
+ * changes its table.
  *
  * THE LIMIT: recorded messages only. No dealing, no rules, no opponent, no
  * result or score, and no way to chain hands into a match. The messages and the
@@ -36,10 +38,13 @@ const LOG_WIDTH = 200;
  * (`REPLACED` in replaced.ts). Such an answer is legal, so only this line tells.
  */
 export const REPLACED = "chipzen-sdk: your bot's answer was replaced: ";
-/** What the SDK up to 0.8.0 logs instead, for a crash in Big Bad Bots only. */
+/** What the SDK up to 0.8.1 logs instead, for a crash in Big Bad Bots only. */
 const OLD_CRASH = "chipzen-sdk: bot decide() threw ";
-/** The last version that says nothing when a poker bot's `decide()` crashes. */
-const LAST_SILENT = [0, 8, 0];
+/**
+ * The last version that says nothing when a poker bot's `decide()` crashes. 0.8.1 is a
+ * patch release made from 0.8.0, without that line; the next one, 0.9.0, has it.
+ */
+const LAST_SILENT = [0, 8, 1];
 
 /** What the step did: `message` is a skip's reason, or the check's report. */
 export interface Outcome {
@@ -56,9 +61,16 @@ export interface PackageCheckOptions {
   docker?: string[];
 }
 
+/** package_check/ is next to both src/ and dist/. */
+const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "package_check");
+
 interface Recording {
   memory: string;
   cpus: string;
+  /** The messages of one hand. */
+  steps: unknown[];
+  /** Poker: another start of the bot, at a table of three players. */
+  steps_three_players?: unknown[];
 }
 
 /** Docker, not the bot, stopped the check. */
@@ -121,20 +133,18 @@ async function buildAndPlay(
   docker: string[],
   arch: string,
 ): Promise<Outcome> {
-  // package_check/ is next to both src/ and dist/.
-  const dataDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "package_check");
-  const data = JSON.parse(readFileSync(path.join(dataDir, "recordings.json"), "utf-8"));
+  const data = JSON.parse(readFileSync(path.join(DATA_DIR, "recordings.json"), "utf-8"));
   const recording: Recording = data.games[game];
   const name = `pkgcheck-${randomBytes(5).toString("hex")}`;
   const image = `${name}:bot`;
-  const [serverName, botName] = [`${name}-server`, `${name}-bot`];
 
   console.log("Building the package (docker build)...");
   const build = ["build", "--platform", "linux/amd64", "-t", image, path.resolve(botDir)];
   if ((await run([...docker, ...build], "inherit")).code !== 0) {
     return { status: "fail", message: "docker build failed; its output is above" };
   }
-  let played: Played;
+  const playSteps = (steps: unknown[], suffix = "") =>
+    playRecording(data, recording, steps, docker, arch, image, name + suffix);
   try {
     const user = await run([...docker, "image", "inspect", "--format", "{{.Config.User}}", image]);
     if (user.code !== 0) {
@@ -149,17 +159,45 @@ async function buildAndPlay(
       };
     }
     console.log("Starting your bot...");
-    const limits = ["--memory", recording.memory, "--memory-swap", recording.memory];
-    // Elsewhere the package is emulated, which is slow enough.
-    if (arch === "amd64") limits.push("--cpus", recording.cpus);
-    const start = [...docker, "run", "--rm", "--name"];
-    const server = ["-i", "--network", "none", data.server_image, "python", "-u", "-"];
-    const bot = ["--network", `container:${serverName}`, ...data.bot_args, ...limits, image];
-    // A JSON string is also a Python string literal.
-    const program =
-      readFileSync(path.join(dataDir, "server.py"), "utf-8") +
-      `\nmain(json.loads(${JSON.stringify(JSON.stringify(recording))}))\n`;
-    const stop = [...docker, "rm", "-f", botName];
+    let { status, message, userAgent = "" } = await playSteps(recording.steps);
+    if (status === "pass" && recording.steps_three_players) {
+      console.log("Starting it again, at a table of three players...");
+      const again = await playSteps(recording.steps_three_players, "-3");
+      const report = `at a table of three players, ${again.message}`;
+      message = again.status === "pass" ? `${message}; ${report}` : report;
+      status = again.status;
+    }
+    if (status === "pass" && game === "nlhe" && isSilent(userAgent)) message += NOT_SEEN;
+    return { status, message };
+  } finally {
+    await run([...docker, "rmi", "-f", image]);
+  }
+}
+
+/** Start the package and play `steps`, one recorded hand, to it. */
+async function playRecording(
+  data: { server_image: string; bot_args: string[] },
+  recording: Recording,
+  steps: unknown[],
+  docker: string[],
+  arch: string,
+  image: string,
+  name: string,
+): Promise<Outcome & { userAgent?: string }> {
+  const [serverName, botName] = [`${name}-server`, `${name}-bot`];
+  const limits = ["--memory", recording.memory, "--memory-swap", recording.memory];
+  // Elsewhere the package is emulated, which is slow enough.
+  if (arch === "amd64") limits.push("--cpus", recording.cpus);
+  const start = [...docker, "run", "--rm", "--name"];
+  const server = ["-i", "--network", "none", data.server_image, "python", "-u", "-"];
+  const bot = ["--network", `container:${serverName}`, ...data.bot_args, ...limits, image];
+  // A JSON string is also a Python string literal.
+  const program =
+    readFileSync(path.join(DATA_DIR, "server.py"), "utf-8") +
+    `\nmain(json.loads(${JSON.stringify(JSON.stringify({ steps }))}))\n`;
+  const stop = [...docker, "rm", "-f", botName];
+  let played: Played;
+  try {
     played = await play(
       [...start, serverName, ...server],
       program,
@@ -168,7 +206,6 @@ async function buildAndPlay(
     );
   } finally {
     await run([...docker, "rm", "-f", botName, serverName]);
-    await run([...docker, "rmi", "-f", image]);
   }
 
   const { verdict, exitCode, output } = played;
@@ -178,8 +215,7 @@ async function buildAndPlay(
   }
   const replaced = replacedAnswer(output);
   if (verdict?.ok && replaced === null) {
-    const unseen = game === "nlhe" && isSilent(verdict.user_agent ?? "");
-    return { status: "pass", message: verdict.message + (unseen ? NOT_SEEN : "") };
+    return { status: "pass", message: verdict.message, userAgent: verdict.user_agent };
   }
   let message = verdict?.message ?? "the bot stopped before it was done";
   if (replaced !== null) {
@@ -309,11 +345,17 @@ function sleep(ms: number): Promise<void> {
 }
 
 /** What was checked and what was not. Only a tested package is ready to upload. */
-export function lastLine(failed: number, outcome: Outcome | null): string {
+export function lastLine(failed: number, outcome: Outcome | null, notRun = false): string {
   if (outcome === null) {
     return (
       `${failed} check${failed === 1 ? "" : "s"} failed. Fix the issues above before uploading. ` +
       "Not checked: the finished package."
+    );
+  }
+  if (notRun) {
+    return (
+      "The checks on your folder passed, but the package check you asked for could not run: " +
+      `${outcome.message}. The finished package was not checked.`
     );
   }
   switch (outcome.status) {
