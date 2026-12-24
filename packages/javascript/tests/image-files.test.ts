@@ -214,6 +214,24 @@ describe("the Dockerfile", () => {
   });
 
   it.each([
+    ['ENTRYPOINT ["./start.sh"]', "warn"],
+    ['ENTRYPOINT ["./start"]\nCMD ["node", "bot.js"]', "warn"],
+    ["CMD node gen.js && node bot.js", "warn"],
+    ['CMD ["sh", "-c", "node bot.js"]', "warn"],
+    ['CMD ["npm", "start"]', "warn"],
+    ['CMD ["bun", "run", "start"]', "warn"],
+    ['CMD ["bun", "run", "bot.js"]', "fail"],
+    ['ENTRYPOINT ["dumb-init", "--"]\nCMD ["node", "--enable-source-maps", "/app/bot.js"]', "fail"],
+    ["CMD node bot.js", "fail"],
+  ])("with %s a missing file is a %s", async (start, severity) => {
+    const dir = await project('import "./strategy.js";');
+    writeFileSync(path.join(dir, "start"), "#!/bin/sh\n");
+    const copy = "FROM node:22\nWORKDIR /app\nCOPY bot.js start ./\n";
+    writeFileSync(path.join(dir, "Dockerfile"), `${copy}${start}\n`);
+    expect((await check(dir)).map((r) => r.severity)).toEqual([severity, severity]);
+  });
+
+  it.each([
     ["quoted names", 'FROM node:22\nCOPY "bot.js" "strategy.js" ./\nCOPY data \'data\'\n', []],
     ["a [...] pattern", "FROM node:22\nCOPY [a-z]*.js ./\nCOPY data data\n", []],
     ["heredocs", `FROM node:22\nCOPY bot.js ./\n${HEREDOCS}`, ["data/odds.js"]],
@@ -229,9 +247,17 @@ describe("the Dockerfile", () => {
     ["no COPY of the bot at all", "FROM node:22\nRUN git clone https://example.com/bot .\n", ["bot.js", ...BOTH]],
     ["a WORKDIR in a variable", "FROM node:22\nWORKDIR ${APP}\nCOPY bot.js strategy.js ./\nCOPY data $APP/data\n", []],
     ["a base image of their own", "FROM example.com/me/bots:1\nCOPY bot.js ./\n", BOTH],
+    ["files under another name", "FROM node:22\nCOPY bot.js ./\nCOPY prod/strategy.prod.js ./strategy.js\nCOPY data.prod ./data\n", []],
+    ["a folder with the files inside", "FROM node:22\nCOPY bot.js ./\nCOPY prod/ ./\n", []],
+    ["files another stage has under another name", "FROM node:22 AS b\nRUN x\nFROM node:22\nCOPY bot.js ./\nCOPY --from=b /b/s.min.js ./strategy.js\nCOPY --from=b /b/o.min.js data/odds.js\n", []],
+    ["a folder that the first stage has", "FROM node:22 AS b\nWORKDIR /app\nCOPY . .\nRUN npm ci\nFROM node:22\nWORKDIR /app\nCOPY package.json bot.js strategy.js ./\nCOPY --from=b /app/data ./data\n", []],
     ["RUN steps after they are copied", "FROM node:22\nCOPY . .\nRUN npm ci && npm run build\n", []],
   ])("is not a failure: %s", async (_what, dockerfile, unsure) => {
     const dir = await project('import "./strategy.js";');
+    for (const file of ["prod/strategy.prod.js", "prod/strategy.js", "prod/data/odds.js", "data.prod/odds.js"]) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), "");
+    }
     writeFileSync(path.join(dir, "Dockerfile"), dockerfile + START);
     const found = await check(dir);
     if (unsure.length === 0) return expect(found).toMatchObject([PASS]);

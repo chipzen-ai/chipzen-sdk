@@ -123,6 +123,21 @@ describe("where the Dockerfile puts a file", () => {
     expect(await check(dockerfile, file)).toBe("");
   });
 
+  it.each([
+    ["under another name", "COPY ranges.prod.json ranges.json\n", undefined],
+    ["as a heredoc", "COPY <<EOF ranges.json\n{}\nEOF\n", undefined],
+    ["from another stage, under another name", "COPY --from=x /r.json ./ranges.json\n", undefined],
+    ["by a RUN step", "RUN node gen.js\n", "warn"],
+    ["by a start script", 'ENTRYPOINT ["./start.sh"]\n', "warn"],
+    ["by nothing", "COPY other.json ./\n", "fail"],
+  ])("brought %s", async (_what, step, severity) => {
+    const dir = await folder("", "", `FROM node:22\nCOPY bot.js ./\n${step}`);
+    await fs.writeFile(path.join(dir, "ranges.prod.json"), "{}");
+    const [found] = checkImageData(dir, [path.join(dir, "ranges.json")]);
+    expect(found?.severity).toBe(severity);
+    if (severity === "warn") expect(found?.message).toContain("reads ranges.json, and validate could not");
+  });
+
   it("not copied", async () => {
     expect(await check("FROM debian\nCOPY *.json /bot/\n", "data/flop.bin")).toContain("does not copy it");
     expect(await check(`${BUILD}FROM debian\nCOPY --from=build /build/bot /bot/bot\n`)).toContain(

@@ -15,154 +15,19 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { copyOperands, dockerfileInstructions } from "./bigbadbots_dockerfile.js";
+import { Image } from "./image_contents.js";
 import type { ValidationResult } from "./validate.js";
-
-export interface Stage {
-  base: string;
-  name: string;
-  steps: { keyword: string; args: string }[];
-}
-
-export function stagesOf(dockerfile: string): Stage[] {
-  const stages: Stage[] = [];
-  for (const { keyword, args } of dockerfileInstructions(dockerfile)) {
-    if (keyword === "FROM") {
-      const words = args.split(/\s+/).filter((word) => !word.startsWith("--"));
-      const name = words[1]?.toLowerCase() === "as" ? (words[2] ?? "") : "";
-      stages.push({ base: (words[0] ?? "").toLowerCase(), name: name.toLowerCase(), steps: [] });
-    } else {
-      stages.at(-1)?.steps.push({ keyword, args });
-    }
-  }
-  return stages;
-}
-
-/** The last stage, and the earlier stages it is built FROM. */
-export function finalChain(stages: Stage[]): Stage[] {
-  const chain = [stages.at(-1)!];
-  for (let i = stages.length - 2; i >= 0; i--) {
-    if (stages[i]!.name && stages[i]!.name === chain.at(-1)!.base) chain.push(stages[i]!);
-  }
-  return chain;
-}
-
-/** One part of a path (`*.json`) as a regular expression source. */
-function globSource(pattern: string): string {
-  const wild: Record<string, string> = { "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]" };
-  const tokens = pattern.match(/\*\*\/|\*\*|\*|\?|\[[^\]]+\]|\[|[^*?[]+/g) ?? [];
-  const source = (t: string): string =>
-    wild[t] ?? (/^\[.+\]$/.test(t) ? t : t.replace(/[.+^${}()|[\]\\]/g, "\\$&"));
-  return tokens.map(source).join("");
-}
-
-/** Whether `text` matches. `[z-a]` is not a pattern: Docker stops on it. */
-export function matches(text: string, pattern: string, tail = ""): boolean {
-  try {
-    return new RegExp(`^${globSource(pattern)}${tail}$`).test(text);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * What a COPY source (a file, a folder or a pattern) leaves of `rel`: its path in
- * the folder that is copied, "" for the file itself, null if it is not taken in.
- */
-export function restOfPath(source: string, rel: string): string | null {
-  const clean = path.posix.normalize(source.replace(/^\/+/, "") || ".").replace(/\/$/, "");
-  if (clean === ".") return rel;
-  const patterns = clean.split("/");
-  const parts = rel.split("/");
-  if (patterns.length > parts.length || !patterns.every((p, i) => matches(parts[i]!, p))) return null;
-  return parts.slice(patterns.length).join("/");
-}
-
-/** Whether the stage copies `rel` from the bot folder. */
-function copies(stage: Stage, rel: string): boolean {
-  return stage.steps.some(({ keyword, args }) => {
-    if (keyword === "RUN") return /--mount=\S*type=bind/.test(args);
-    if (keyword !== "COPY" && keyword !== "ADD") return false;
-    const { flags, operands } = copyOperands(args);
-    if (flags.some((flag) => flag.startsWith("--from"))) return false;
-    // A build argument gets the benefit of the doubt.
-    return operands.slice(0, -1).some((s) => s.includes("$") || restOfPath(s, rel) !== null);
-  });
-}
-
-/** The ignore list Docker uses: `Dockerfile.dockerignore`, if there is one, replaces the other. */
-export function ignoreList(dir: string): string {
-  const own = path.join(dir, "Dockerfile.dockerignore");
-  return readIfThere(fs.existsSync(own) ? own : path.join(dir, ".dockerignore"));
-}
-
-/** What the image takes from other stages with `COPY --from`. */
-function takenFromBuilders(chain: Stage[]): string[] {
-  return chain.flatMap(({ steps }) =>
-    steps.flatMap(({ keyword, args }) => {
-      const { flags, operands } = copyOperands(args);
-      const from = keyword === "COPY" && flags.some((flag) => flag.startsWith("--from"));
-      return from ? operands.slice(0, -1) : [];
-    }),
-  );
-}
-
-export function isIgnored(dockerignore: string, rel: string): boolean {
-  let ignored = false;
-  for (const raw of dockerignore.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const pattern = line.replace(/^!/, "").trim().replace(/^\.?\//, "").replace(/\/$/, "");
-    if (pattern && matches(rel, pattern, "(?:/.*)?")) ignored = !line.startsWith("!");
-  }
-  return ignored;
-}
-
-/** Why `rel` will not be in the image, or null if it will be. */
-function missingFromImage(stages: Stage[], dockerignore: string, rel: string): string | null {
-  if (isIgnored(dockerignore, rel)) return "the .dockerignore leaves it out";
-  const chain = finalChain(stages);
-  if (chain.some((stage) => copies(stage, rel))) return null;
-  const taken = takenFromBuilders(chain);
-  const name = path.posix.basename(rel);
-  let reason = "the Dockerfile does not copy it";
-  for (const stage of stages) {
-    if (chain.includes(stage) || !copies(stage, rel)) continue;
-    // A whole folder of the build stage, or the file itself, is copied on.
-    const goesOn = taken.some((source) => {
-      const last = path.posix.basename(source);
-      return source.includes("$") || matches(name, last);
-    });
-    // `bun build --compile bot.js ranges.json` puts the file inside the program.
-    const compiledIn = stage.steps.some(
-      ({ keyword, args }) =>
-        keyword === "RUN" && args.split(/&&|;/).some((c) => /\bbuild\b/.test(c) && c.includes(name)),
-    );
-    if (goesOn || compiledIn) return null;
-    reason = "the Dockerfile copies it into a build stage, not into the last one";
-  }
-  return reason;
-}
 
 /** Files that belong on the builder's computer, or that the build itself reads. */
 const NOT_DATA = /^(?:Dockerfile|\.dockerignore|chipzen\.toml|\.env(?:\..*)?|package\.json)$|\.(?:[cm]?js|node)$/;
-
-export function readIfThere(file: string): string {
-  try {
-    return fs.readFileSync(file, "utf-8");
-  } catch {
-    return "";
-  }
-}
 
 /**
  * The `image_data` results for the files in `opened`. Only problems are
  * reported: a bot that reads nothing gets no line.
  */
 export function checkImageData(dir: string, opened: Iterable<string>): ValidationResult[] {
-  const stages = stagesOf(readIfThere(path.join(dir, "Dockerfile")));
-  if (stages.length === 0) return [];
-  const dockerignore = ignoreList(dir);
+  const image = Image.of(dir);
+  if (image === null) return [];
   const root = fs.realpathSync(dir);
   const files = new Set<string>();
   for (const name of opened) {
@@ -180,16 +45,20 @@ export function checkImageData(dir: string, opened: Iterable<string>): Validatio
   }
   const results: ValidationResult[] = [];
   for (const rel of [...files].sort()) {
-    const reason = missingFromImage(stages, dockerignore, rel);
-    if (reason === null) continue;
+    const missing = image.missingData(rel);
+    if (missing === null) continue;
+    const { reason, sure } = missing;
     results.push({
-      severity: "fail",
+      severity: sure ? "fail" : "warn",
       name: "image_data",
-      message:
-        `The bot reads ${rel}, but it will not be in the image: ${reason}. The read would fail ` +
-        `with ENOENT. Add a line to the Dockerfile's last stage: COPY ${rel} /bot/${rel}, and ` +
-        `read it as "/bot/${rel}" or, from the bot's folder, "${rel}": in the compiled program ` +
-        "import.meta.url does not point to that folder.",
+      message: !sure
+        ? `The bot reads ${rel}, and validate could not follow whether the image gets it: ${reason}, ` +
+          "but another step may bring it. Check that the image has it where the bot reads it. " +
+          "If it does, ignore this."
+        : `The bot reads ${rel}, but it will not be in the image: ${reason}. The read would fail ` +
+          `with ENOENT. Add a line to the Dockerfile's last stage: COPY ${rel} /bot/${rel}, and ` +
+          `read it as "/bot/${rel}" or, from the bot's folder, "${rel}": in the compiled program ` +
+          "import.meta.url does not point to that folder.",
     });
   }
   return results;
