@@ -1,11 +1,12 @@
 # Shared files
 
-Files the Python and JavaScript packages both use.
+Files that more than one package uses.
 
 | File | Purpose |
 |---|---|
 | [`log_cap.py`](log_cap.py) | The platform's per-match log-cap wrapper. Every Big Bad Bots image starts through it: its ENTRYPOINT is `python -I -S -u /opt/chipzen/log_cap.py --` and the bot command is `CMD`. Stdlib only. |
 | [`log_cap.py.sha256`](log_cap.py.sha256) | The pinned sha256 of `log_cap.py`. |
+| [`rusher_answers.json`](rusher_answers.json) | What the Rusher starter answers to recorded requests. The Python and Rust tests both read it, so the two starters cannot drift apart. `packages/python/tests/test_rusher_answers.py` writes it. |
 
 `log_cap.py` is a byte-identical copy of the platform's own wrapper
 (`src/chipzen/bots/log_cap.py` in chipzen-ai/Chipzen), which is its canonical

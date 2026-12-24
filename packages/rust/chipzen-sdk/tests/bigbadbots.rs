@@ -1,10 +1,16 @@
 //! Big Bad Bots in the command line: `init --template bigbadbots`, what
 //! `validate` checks, and the package check's recorded match.
 
+use chipzen_bot::bigbadbots::{
+    answer_text, call_of, load_fixtures, parse_bigbadbots_turn_request, BigBadBotsGameConfig,
+    BigBadBotsTurnState,
+};
+use chipzen_bot::BigBadBotsBot;
 use chipzen_sdk::package_check::{package_check_for, Outcome};
 use chipzen_sdk::{
     scaffold_bigbadbots_bot, validate_bot, ScaffoldOptions, Severity, ValidateOptions,
 };
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -109,6 +115,49 @@ fn cargo_test_works_in_a_new_bigbadbots_project() {
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{out}\n{err}");
     assert!(out.contains("1 passed"), "{out}");
+}
+
+#[path = "../../starters/bigbadbots/rusher/src/bot.rs"]
+mod rusher;
+
+/// `packages/common/rusher_answers.json`, which a Python test checks too.
+#[test]
+fn rusher_answers_as_the_python_starter_does() {
+    let recorded = fs::read_to_string(repo("common/rusher_answers.json")).unwrap();
+    let recorded: Value = serde_json::from_str(&recorded).unwrap();
+    let config = BigBadBotsGameConfig::from_value(&recorded["game_config"]).unwrap();
+    let mut fixtures = BTreeMap::<_, Vec<Value>>::new();
+    for fixture in load_fixtures() {
+        let call = call_of(&fixture.request).unwrap();
+        fixtures.entry(call).or_default().push(fixture.request);
+    }
+
+    let mut bot = rusher::Rusher;
+    let answers = recorded["answers"].as_array().unwrap();
+    assert!(answers.len() > 200);
+    for answer in answers {
+        let index = answer["index"].as_u64().unwrap() as usize;
+        let mut request = fixtures[answer["call"].as_str().unwrap()][index].clone();
+        for (key, value) in answer["set"].as_object().unwrap() {
+            match value.as_object() {
+                Some(fields) => fields.iter().for_each(|(name, value)| {
+                    request["state"][key][name] = value.clone();
+                }),
+                None => request["state"][key] = value.clone(),
+            }
+        }
+        let state = parse_bigbadbots_turn_request(&request).unwrap();
+        let action = match state.with_game_config(&config) {
+            BigBadBotsTurnState::BodyShop(state) => bot.choose_body(&state),
+            BigBadBotsTurnState::Auction(state) => bot.bid(&state),
+            BigBadBotsTurnState::Fitting(state) => bot.fit(&state),
+            BigBadBotsTurnState::Fight(state) => bot.act(&state),
+            other => panic!("{other:?}"),
+        };
+        let sent: Value = serde_json::from_str(&answer_text(&request, &action)).unwrap();
+        assert_eq!(sent["action"], answer["action"], "{answer}");
+        assert_eq!(sent["params"], answer["params"], "{answer}");
+    }
 }
 
 // ---------------------------------------------------------------------------
