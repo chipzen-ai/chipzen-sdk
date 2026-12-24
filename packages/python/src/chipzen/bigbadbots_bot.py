@@ -37,6 +37,7 @@ from chipzen.bigbadbots import (
     BigBadBotsGameConfig,
     BigBadBotsTurnState,
     BodyShopState,
+    FightClock,
     FightState,
     FittingState,
     StateParseError,
@@ -76,8 +77,10 @@ class BigBadBotsBot(ChipzenBot):
     as a warning and the bot plays on the server's numbers. See
     https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/RULESETS.md
 
-    **Timing.** A fight tick's ``state.timeout_ms`` is the per-tick deadline
-    plus what is left of your time bank (section 3.4). The SDK waits for
+    **Timing.** A fight tick's ``state.timeout_ms`` is the response window
+    plus what is left of your time bank (section 3.4), which lasts the whole
+    match; ``state.clock`` has the two apart, and ``state.time_left_ms()``
+    says how much of ``timeout_ms`` is left now. The SDK waits for
     :meth:`act` until just short of ``timeout_ms``; past that it sends the
     protocol's default for the call (see :func:`fallback_action`) and logs a
     warning. The same default is sent when a method raises (under
@@ -119,7 +122,8 @@ class BigBadBotsBot(ChipzenBot):
         """Route one ``turn_request`` to the method for its phase.
 
         You do not normally override this; override the per-phase methods.
-        It fills in ``state.rules`` from :attr:`rules` before routing.
+        It fills in ``state.rules`` from :attr:`rules`, and on a fight tick
+        ``state.clock``, before routing.
 
         Raises:
             TypeError: ``state`` is not a Big Bad Bots state (the bot was
@@ -131,6 +135,8 @@ class BigBadBotsBot(ChipzenBot):
         if self.rules is not None and state.rules is None:
             state = dataclasses.replace(state, rules=self.rules)
         if isinstance(state, FightState):
+            if state.clock is None:
+                state = dataclasses.replace(state, clock=self._fight_clock(state))
             return self.act(state)
         if isinstance(state, AuctionState):
             return self.bid(state)
@@ -139,6 +145,15 @@ class BigBadBotsBot(ChipzenBot):
         if isinstance(state, FittingState):
             return self.fit(state)
         raise ValueError(f"not a Big Bad Bots phase: {getattr(state, 'phase', None)!r}")
+
+    def _fight_clock(self, state: FightState) -> FightClock | None:
+        if self.game_config is not None and self.game_config.response_clock is not None:
+            window_ms = self.game_config.response_clock.deadline_ms
+        elif state.rules is not None:
+            window_ms = state.rules.deadline.deadline_ms
+        else:
+            return None
+        return FightClock(window_ms=window_ms, my_bank_ms=max(state.timeout_ms - window_ms, 0))
 
     # ------------------------------------------------------------------
     # One method per phase
@@ -184,7 +199,7 @@ class BigBadBotsBot(ChipzenBot):
         """Fight: this tick's action, built with :meth:`chipzen.Action.act`.
 
         Called once per tick, several times a second, so keep it fast: stay
-        inside ``state.rules.deadline.deadline_ms`` and the time
+        inside ``state.clock.window_ms`` and the time
         bank is never touched. ``state.valid_actions`` is always all ten fight
         actions; whether one can be performed now (stamina, a busy fighter, a
         used special) is decided when the tick resolves.
@@ -214,8 +229,27 @@ class BigBadBotsBot(ChipzenBot):
         if "game_config" in message:
             self._learn_game_config(message)
 
+    @staticmethod
+    def _read_game_config(message: Mapping[str, Any]) -> BigBadBotsGameConfig:
+        try:
+            return BigBadBotsGameConfig.from_match_start(message)
+        except StateParseError as exc:
+            raw = message.get("game_config")
+            if not isinstance(raw, Mapping) or "response_clock" not in raw:
+                raise
+            # An unreadable clock must not cost the bot its rule set. If
+            # something else is wrong, this raises for that.
+            rest = {key: value for key, value in raw.items() if key != "response_clock"}
+            config = BigBadBotsGameConfig.from_dict(rest)
+            logger.warning(
+                "game_config.response_clock could not be read (%s); state.clock uses "
+                "the rule set's own deadline for this match",
+                exc,
+            )
+            return config
+
     def _learn_game_config(self, message: Mapping[str, Any]) -> None:
-        self.game_config = BigBadBotsGameConfig.from_match_start(message)
+        self.game_config = self._read_game_config(message)
         try:
             self.rules = RuleSet.from_game_config(self.game_config)
         except StateParseError as exc:

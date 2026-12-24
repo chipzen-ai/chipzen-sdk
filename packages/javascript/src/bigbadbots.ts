@@ -400,6 +400,22 @@ export const RULESETS_URL = "https://github.com/chipzen-ai/chipzen-sdk/blob/main
  */
 export const DEFAULT_TIMEOUT_TIEBREAK = "hp_pct";
 
+/**
+ * `game_config.response_clock`: the clock the fight ticks run on (section
+ * 3.4). It overrides the window and the bank in `rule_set.deadline`.
+ */
+export interface ResponseClock {
+  /** The response window per fight tick. An answer inside it costs nothing. */
+  readonly deadlineMs: number;
+  /** Each seat's time bank at the start of the match. An answer later than the window is paid for from it. */
+  readonly timeBankMs: number;
+  /**
+   * `"match"`: one bank per seat for the whole match, never refilled.
+   * `"round"` would mean a bank refilled every round.
+   */
+  readonly bankScope: string;
+}
+
 /** `match_start.game_config` at a Big Bad Bots table. */
 export interface BigBadBotsGameConfig {
   /** Always `"bigbadbots"`. */
@@ -425,6 +441,19 @@ export interface BigBadBotsGameConfig {
    * match. `null` from a server that does not send it.
    */
   readonly seedCommitment: string | null;
+  /**
+   * The clock the fight ticks run on. `null` from a server that does not send
+   * it; the rule set's own `deadline` section applies then.
+   */
+  readonly responseClock: ResponseClock | null;
+}
+
+function parseResponseClock(data: Json, where: string): ResponseClock {
+  return Object.freeze({
+    deadlineMs: readInt(data, "deadline_ms", where),
+    timeBankMs: readInt(data, "time_bank_ms", where),
+    bankScope: readStr(data, "bank_scope", where),
+  });
 }
 
 /**
@@ -447,6 +476,10 @@ export function parseBigBadBotsGameConfig(
     ruleSet: deepFreeze({ ...readObject(data, "rule_set", where) }),
     engineVersion: readAddedStr(data, "engine_version", where),
     seedCommitment: readAddedStr(data, "seed_commitment", where),
+    responseClock:
+      (data.response_clock ?? null) === null
+        ? null
+        : parseResponseClock(readObject(data, "response_clock", where), `${where}.response_clock`),
   });
 }
 
@@ -530,11 +563,16 @@ export interface ForfeitRules {
   readonly roundsForMatch: number;
 }
 
-/** `rule_set.deadline`: the per-tick deadline and the time bank (sections 3.4, 3.5). */
+/**
+ * `rule_set.deadline`: late answers and missed ticks (sections 3.4, 3.5).
+ *
+ * The platform does not take the window and the bank from here: its
+ * `game_config.response_clock` overrides both. Read `state.clock`.
+ */
 export interface DeadlineRules {
-  /** The per-tick deadline. Answer inside it and the time bank is never touched. */
+  /** The rule set's own response window. It applies only when the server sends no `response_clock`. */
   readonly deadlineMs: number;
-  /** Each seat's time bank per round, reset every round. */
+  /** The rule set's own time bank, likewise. */
   readonly timeBankMs: number;
   /** What the server plays on a missed tick. */
   readonly defaultActionPolicy: string;
@@ -648,6 +686,14 @@ export function ruleSetToWire(rules: RuleSet): Record<string, unknown> {
 // Turn request states (section 4.3)
 // ---------------------------------------------------------------------------
 
+/** `state.clock` of a fight tick: the time an answer has, split into window and bank. */
+export interface FightClock {
+  /** The response window per fight tick. An answer inside it does not touch the bank. */
+  readonly windowMs: number;
+  /** What is left of this seat's time bank: `timeoutMs - windowMs`, never below 0. */
+  readonly myBankMs: number;
+}
+
 /** What every Big Bad Bots `turn_request` carries, whatever the call. */
 export interface BigBadBotsState {
   // Envelope (Layer 1)
@@ -657,8 +703,8 @@ export interface BigBadBotsState {
   readonly seat: number;
   /**
    * The whole time the server waits for this answer. In the fight that is
-   * the per-tick deadline plus what is left of this seat's time bank;
-   * `timeoutMs - rules.deadline.deadlineMs` is the bank.
+   * the response window plus what is left of this seat's time bank (section
+   * 3.4); `clock` has the two apart. See also {@link timeLeftMs}.
    */
   readonly timeoutMs: number;
   /** The call's legal `action` strings (section 3.1). */
@@ -685,6 +731,28 @@ export interface BigBadBotsState {
    * `super.onMatchStart`).
    */
   readonly rules: RuleSet | null;
+  /**
+   * In the fight, the response window and what is left of this seat's bank.
+   * Filled in like `rules`, from `game_config.response_clock`, or from
+   * `rules.deadline.deadlineMs` when the server does not send that. `null` in
+   * gear-up, and when neither is known.
+   */
+  readonly clock: FightClock | null;
+  /**
+   * How much of `timeoutMs` is left now, in whole milliseconds, never below 0.
+   *
+   * Counted on a monotonic clock from when this request arrived. A request
+   * sent again after a reconnect counts from its new arrival. The network's
+   * way there and back is not in it: the server's count started when it sent
+   * the request, and runs until your answer is there.
+   *
+   * A state that did not come from a match (parsed in a test, or by
+   * `chipzen-sdk validate`) counts from when it was parsed. The method is not
+   * enumerable, so a state can still be cloned or turned into JSON; a copy
+   * made with `{ ...state }` does not have it until it goes through
+   * `BigBadBotsBot.decide()`, and counts from then.
+   */
+  timeLeftMs(): number;
 }
 
 /** What the three gear-up calls share (sections 4.3.1 to 4.3.3). */
@@ -758,6 +826,35 @@ export interface FightState extends BigBadBotsState {
 /** Any parsed Big Bad Bots `turn_request`. Narrow on `phase`. */
 export type BigBadBotsTurnState = BodyShopState | AuctionState | FittingState | FightState;
 
+/** When each state's request arrived, on the `performance.now()` clock. */
+const arrivals = new WeakMap<object, number>();
+
+/** Give a new state its `timeLeftMs` and make it read-only. */
+function finish<S extends { readonly timeoutMs: number }>(
+  state: S,
+  arrivedAt: number,
+): Readonly<S & Pick<BigBadBotsState, "timeLeftMs">> {
+  const timeLeftMs = (): number =>
+    Math.max(Math.floor(state.timeoutMs - (performance.now() - arrivedAt)), 0);
+  Object.defineProperty(state, "timeLeftMs", { value: timeLeftMs });
+  arrivals.set(state, arrivedAt);
+  return Object.freeze(state as S & Pick<BigBadBotsState, "timeLeftMs">);
+}
+
+/**
+ * A copy of `state` with other match context or another arrival time
+ * (`performance.now()`). Not part of the supported API.
+ *
+ * @internal
+ */
+export function _withContext<S extends BigBadBotsTurnState>(
+  state: S,
+  context: { rules?: RuleSet | null; clock?: FightClock | null; arrivedAt?: number },
+): S {
+  const { arrivedAt = arrivals.get(state) ?? performance.now(), ...rest } = context;
+  return finish({ ...state, ...rest }, arrivedAt) as S;
+}
+
 /**
  * Parse a Big Bad Bots `turn_request` into the model for its call.
  *
@@ -785,10 +882,12 @@ export function parseBigBadBotsTurnRequest(message: Record<string, unknown>): Bi
     yourStack: readInt(state, "your_stack", where),
     opponentStacks: readIntList(state, "opponent_stacks", where),
     rules: null,
+    clock: null,
   };
+  const madeAt = performance.now();
 
   if (phase === "fight") {
-    return Object.freeze({
+    return finish({
       ...common,
       phase,
       tick: readInt(state, "tick", where),
@@ -799,7 +898,7 @@ export function parseBigBadBotsTurnRequest(message: Record<string, unknown>): Bi
       distance: readNumber(state, "distance", where),
       facing: readInt(state, "facing", where),
       walls: readNumberList(state, "walls", where),
-    });
+    }, madeAt);
   }
   if (phase === "body_shop" || phase === "auction" || phase === "fitting") {
     const gearup = {
@@ -814,7 +913,7 @@ export function parseBigBadBotsTurnRequest(message: Record<string, unknown>): Bi
       ),
     };
     if (phase === "body_shop") {
-      return Object.freeze({
+      return finish({
         ...common,
         ...gearup,
         phase,
@@ -823,17 +922,17 @@ export function parseBigBadBotsTurnRequest(message: Record<string, unknown>): Bi
             parseBody(body, `${where}.offer[${i}]`),
           ),
         ),
-      });
+      }, madeAt);
     }
     if (phase === "auction") {
-      return Object.freeze({
+      return finish({
         ...common,
         ...gearup,
         phase,
         lot: parsePart(readObject(state, "lot", where), `${where}.lot`),
-      });
+      }, madeAt);
     }
-    return Object.freeze({
+    return finish({
       ...common,
       ...gearup,
       phase,
@@ -843,7 +942,7 @@ export function parseBigBadBotsTurnRequest(message: Record<string, unknown>): Bi
         ),
       ),
       slots: readStrList(state, "slots", where),
-    });
+    }, madeAt);
   }
   throw new StateParseError(
     `${where}.phase: ${JSON.stringify(phase)} is not a Big Bad Bots phase ` +
@@ -863,7 +962,7 @@ export function isBigBadBotsState(state: unknown): state is BigBadBotsTurnState 
 
 /** Return a copy of `state` with `rules` set. States are read-only, so this never mutates. */
 export function withRules<S extends BigBadBotsTurnState>(state: S, rules: RuleSet | null): S {
-  return Object.freeze({ ...state, rules } as S);
+  return _withContext(state, { rules });
 }
 
 // ---------------------------------------------------------------------------

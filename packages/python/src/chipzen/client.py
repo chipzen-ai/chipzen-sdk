@@ -24,6 +24,7 @@ other shape ends the session before the client ``hello`` is sent.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import time
@@ -678,8 +679,11 @@ async def _session_loop(
             decision_ms, seat.unreported_ms = seat.unreported_ms, None
             _call_hook(bot.on_decision_latency, decision_ms)
 
-    async def _answer_step(request: dict) -> None:
-        """Answer one request of a step game, or send its kept answer again."""
+    async def _answer_step(request: dict, arrived_at: float) -> None:
+        """Answer one request of a step game, or send its kept answer again.
+
+        ``arrived_at`` is the :func:`time.monotonic` value when it was received.
+        """
         request_id = request.get("request_id")
         seat.asked_id = request_id
         has_id = isinstance(request_id, str)
@@ -706,7 +710,7 @@ async def _session_loop(
             if is_chess:
                 action, decision_ms = await _decide_chess(request)
             else:
-                action, decision_ms = await _decide_bigbadbots(request)
+                action, decision_ms = await _decide_bigbadbots(request, arrived_at)
         except _ConnectionGone:
             # The decision goes on, and answers the request when it is sent
             # again. The message loop reads what had arrived, then the close.
@@ -797,7 +801,7 @@ async def _session_loop(
         )
         return action
 
-    async def _decide_bigbadbots(request: dict) -> tuple[Action | None, float]:
+    async def _decide_bigbadbots(request: dict, arrived_at: float) -> tuple[Action | None, float]:
         """Answer one Big Bad Bots ``turn_request``: the bot's action or the default.
 
         Never sends a silent wrong action. The protocol default (section 3.5)
@@ -819,7 +823,9 @@ async def _session_loop(
             return _bbb_fallback(request, "the previous decision is still running"), _elapsed()
 
         try:
-            state = parse_bigbadbots_turn_request(request)
+            state = dataclasses.replace(
+                parse_bigbadbots_turn_request(request), _arrived_at=arrived_at
+            )
         except StateParseError as exc:
             logger.exception("Big Bad Bots turn_request failed to parse")
             if not safe_mode:
@@ -1081,6 +1087,7 @@ async def _session_loop(
 
     # --- Main message loop --------------------------------------------
     async for raw in ws:
+        arrived_at = time.monotonic()
         try:
             payload: dict[str, Any] = json.loads(raw)
         except (TypeError, ValueError):
@@ -1137,7 +1144,7 @@ async def _session_loop(
             if "round_id" not in payload and current_round_id:
                 payload = {**payload, "round_id": current_round_id}
             if is_bigbadbots or is_chess:
-                await _answer_step(payload)
+                await _answer_step(payload, arrived_at)
                 continue
             turn_seat, turn_dealer = _turn_seat_context(
                 payload,
@@ -1325,7 +1332,7 @@ async def _session_loop(
             _call_hook(bot.on_reconnected, payload)
             pending = payload.get("pending_request")
             if pending and (is_bigbadbots or is_chess):
-                await _answer_step(pending)
+                await _answer_step(pending, arrived_at)
             elif pending:
                 # Treat the pending request exactly like a ``turn_request``.
                 turn_seat, turn_dealer = _turn_seat_context(

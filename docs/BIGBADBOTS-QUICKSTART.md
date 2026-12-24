@@ -285,8 +285,10 @@ Each has a section in the dev manual chapter.
    match**, never refilled between rounds. The platform announces both in
    `match_start` as `game_config.response_clock` (`deadline_ms`,
    `time_bank_ms`, `bank_scope`), not in `state.rules.deadline`, which still
-   shows the rule set's older numbers. A slow `act()` spends the bank for the
-   rest of the match; an empty bank means defaults. See
+   shows the rule set's older numbers. In releases after `chipzen-bot` 0.10.0,
+   `state.clock` has the window and what is left of your bank, and
+   `state.time_left_ms()` the time left for this answer. A slow `act()` spends
+   the bank for the rest of the match; an empty bank means defaults. See
    [§10.3](DEV-MANUAL.md#103-the-per-tick-budget).
 2. **Send `block` again on every tick you want to block.** There is no
    "hold" action: each tick is a new question, and a tick you skip or miss

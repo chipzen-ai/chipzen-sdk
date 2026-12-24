@@ -18,8 +18,10 @@
  */
 
 import {
+  _withContext,
   gameConfigFromMatchStart,
   isBigBadBotsState,
+  parseBigBadBotsGameConfig,
   ruleSetFromGameConfig,
   StateParseError,
   withRules,
@@ -28,6 +30,7 @@ import {
   type BigBadBotsTurnState,
   type BodyShopState,
   type FightActionKind,
+  type FightClock,
   type FightState,
   type FittingState,
   type RuleSet,
@@ -58,10 +61,11 @@ export const REPEATED_ON_MISS: readonly FightActionKind[] = ["block", "move_in",
  * sent them. Read the numbers from there and the bot runs unchanged when a
  * new rule set changes them.
  *
- * **Timing.** A fight tick's `state.timeoutMs` is the per-tick deadline plus
- * what is left of your time bank (section 3.4). The methods are synchronous
- * and JavaScript cannot interrupt them, so keep `act()` well inside
- * `state.rules.deadline.deadlineMs`. The SDK sends the protocol's default
+ * **Timing.** A fight tick's `state.timeoutMs` is the response window plus
+ * what is left of your time bank (section 3.4), which lasts the whole match;
+ * `state.clock` has the two apart, and `state.timeLeftMs()` says how much of
+ * `timeoutMs` is left now. The methods are synchronous and JavaScript cannot
+ * interrupt them, so keep `act()` well inside `state.clock.windowMs`. The SDK sends the protocol's default
  * for the call (see {@link fallbackAction}) and logs a warning when a method
  * throws (under `safeMode`), returns something that is not one of the
  * call's `validActions` (a Promise included), or when a request already
@@ -104,7 +108,8 @@ export abstract class BigBadBotsBot extends Bot {
   /**
    * Route one `turn_request` to the method for its phase. You do not
    * normally override this; override the per-phase methods. It fills in
-   * `state.rules` from {@link rules} before routing.
+   * `state.rules` from {@link rules}, and on a fight tick `state.clock`,
+   * before routing.
    *
    * @throws TypeError if `state` is not a Big Bad Bots state (the bot was seated at a poker table).
    */
@@ -112,10 +117,12 @@ export abstract class BigBadBotsBot extends Bot {
     if (!isBigBadBotsState(state)) {
       throw new TypeError("BigBadBotsBot received a poker GameState; it only plays bigbadbots");
     }
-    const s = this.rules !== null && state.rules === null ? withRules(state, this.rules) : state;
+    let s = this.rules !== null && state.rules === null ? withRules(state, this.rules) : state;
+    // A state built by hand, or copied with `{ ...state }`, has no timeLeftMs.
+    if (typeof s.timeLeftMs !== "function") s = _withContext(s, {});
     switch (s.phase) {
       case "fight":
-        return this.act(s);
+        return this.act((s.clock ?? null) === null ? _withContext(s, { clock: this.fightClock(s) }) : s);
       case "auction":
         return this.bid(s);
       case "body_shop":
@@ -127,6 +134,13 @@ export abstract class BigBadBotsBot extends Bot {
           `not a Big Bad Bots phase: ${JSON.stringify((s as { phase?: unknown }).phase)}`,
         );
     }
+  }
+
+  private fightClock(state: FightState): FightClock | null {
+    const windowMs =
+      this.gameConfig?.responseClock?.deadlineMs ?? state.rules?.deadline.deadlineMs ?? null;
+    if (windowMs === null) return null;
+    return Object.freeze({ windowMs, myBankMs: Math.max(state.timeoutMs - windowMs, 0) });
   }
 
   // ------------------------------------------------------------------
@@ -183,7 +197,7 @@ export abstract class BigBadBotsBot extends Bot {
    * Fight: this tick's action, built with `Action.act`.
    *
    * Called once per tick, several times a second, so keep it fast: stay
-   * inside `state.rules.deadline.deadlineMs` and the time bank is never
+   * inside `state.clock.windowMs` and the time bank is never
    * touched. `state.validActions` is always all ten fight actions; whether
    * one can be performed now (stamina, a busy fighter, a used special) is
    * decided when the tick resolves.
@@ -216,7 +230,7 @@ export abstract class BigBadBotsBot extends Bot {
   }
 
   private learnGameConfig(message: Record<string, unknown>): void {
-    this.gameConfig = gameConfigFromMatchStart(message);
+    this.gameConfig = readGameConfig(message);
     try {
       this.rules = ruleSetFromGameConfig(this.gameConfig);
     } catch (err) {
@@ -232,6 +246,25 @@ export abstract class BigBadBotsBot extends Bot {
       return;
     }
     for (const warning of ruleSetWarnings(this.rules)) console.warn(`chipzen-sdk: ${warning}`);
+  }
+}
+
+function readGameConfig(message: Record<string, unknown>): BigBadBotsGameConfig {
+  try {
+    return gameConfigFromMatchStart(message);
+  } catch (err) {
+    const raw = message?.game_config;
+    if (!(err instanceof StateParseError) || raw === null || typeof raw !== "object") throw err;
+    if (!("response_clock" in raw)) throw err;
+    // An unreadable clock must not cost the bot its rule set. If something
+    // else is wrong, this throws for that.
+    const { response_clock: _unreadable, ...rest } = raw as Record<string, unknown>;
+    const config = parseBigBadBotsGameConfig(rest);
+    console.warn(
+      `chipzen-sdk: game_config.response_clock could not be read (${err.message}); ` +
+        "state.clock uses the rule set's own deadline for this match",
+    );
+    return config;
   }
 }
 

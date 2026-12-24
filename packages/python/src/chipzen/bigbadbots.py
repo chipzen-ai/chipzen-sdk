@@ -31,6 +31,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import math
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Union
@@ -65,8 +66,12 @@ PHASES = ("body_shop", "auction", "fitting", "fight")
 
 #: The Layer 1 ``turn_request`` envelope fields a state model carries. Every
 #: other field of a state model is a key of ``turn_request.state``, except
-#: ``rules``, which comes from ``match_start``.
+#: the ones in :data:`_NOT_ON_THE_WIRE`.
 _ENVELOPE = ("request_id", "seat", "timeout_ms", "valid_actions")
+
+#: What the SDK adds to a state: the match context (from ``match_start``) and
+#: when the request arrived.
+_NOT_ON_THE_WIRE = ("rules", "clock", "_arrived_at")
 
 
 class StateParseError(ValueError):
@@ -422,6 +427,34 @@ class Fighter(_WireModel):
 
 
 @dataclass(frozen=True, slots=True)
+class ResponseClock(_WireModel):
+    """``game_config.response_clock``: the clock the fight ticks run on (section 3.4).
+
+    It overrides the window and the bank in ``rule_set.deadline``.
+
+    Attributes:
+        deadline_ms: The response window per fight tick. An answer inside it
+            costs nothing.
+        time_bank_ms: Each seat's time bank at the start of the match. An
+            answer later than the window is paid for from it.
+        bank_scope: ``"match"``: one bank per seat for the whole match, never
+            refilled. ``"round"`` would mean a bank refilled every round.
+    """
+
+    deadline_ms: int
+    time_bank_ms: int
+    bank_scope: str
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any], where: str = "response_clock") -> ResponseClock:
+        return cls(
+            deadline_ms=_int(data, "deadline_ms", where),
+            time_bank_ms=_int(data, "time_bank_ms", where),
+            bank_scope=_str(data, "bank_scope", where),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class BigBadBotsGameConfig(_WireModel):
     """``match_start.game_config`` at a Big Bad Bots table.
 
@@ -444,6 +477,10 @@ class BigBadBotsGameConfig(_WireModel):
             lowercase hex characters (section 4.1.1). Keep it, and check it
             with :func:`verify_seed` after the match. ``None`` from a server
             that does not send it.
+        response_clock: The clock the fight ticks run on
+            (:class:`ResponseClock`). ``None`` from a server that does not
+            send it; the rule set's own ``deadline`` section applies then.
+            :meth:`to_dict` leaves it out.
     """
 
     variant: str
@@ -452,6 +489,7 @@ class BigBadBotsGameConfig(_WireModel):
     rule_set: dict[str, Any]
     engine_version: str | None = None
     seed_commitment: str | None = None
+    response_clock: ResponseClock | None = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any], where: str = "game_config") -> BigBadBotsGameConfig:
@@ -465,6 +503,13 @@ class BigBadBotsGameConfig(_WireModel):
             rule_set=_object(data, "rule_set", where),
             engine_version=_added_str(data, "engine_version", where),
             seed_commitment=_added_str(data, "seed_commitment", where),
+            response_clock=(
+                ResponseClock.from_dict(
+                    _object(data, "response_clock", where), f"{where}.response_clock"
+                )
+                if data.get("response_clock") is not None
+                else None
+            ),
         )
 
     @classmethod
@@ -473,9 +518,13 @@ class BigBadBotsGameConfig(_WireModel):
         return cls.from_dict(_object(message, "game_config", "match_start"))
 
     def to_dict(self) -> dict[str, Any]:
-        """Return this object as its wire JSON object, without the keys the server did not send."""
+        """Return this object as its wire JSON object, without the keys the server did not send.
+
+        ``response_clock`` is left out too; it has its own ``to_dict()``.
+        """
         # Not super(): slots=True builds a new class, which breaks it on 3.10.
         wire = _WireModel.to_dict(self)
+        del wire["response_clock"]
         for key in ("engine_version", "seed_commitment"):
             if wire[key] is None:
                 del wire[key]
@@ -502,6 +551,21 @@ def verify_seed(commitment: str, seed: int, nonce: str) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class FightClock:
+    """``state.clock`` of a fight tick: the time an answer has, split into window and bank.
+
+    Attributes:
+        window_ms: The response window per fight tick. An answer inside it
+            does not touch the bank.
+        my_bank_ms: What is left of this seat's time bank:
+            ``timeout_ms - window_ms``, never below 0.
+    """
+
+    window_ms: int
+    my_bank_ms: int
+
+
+@dataclass(frozen=True, slots=True)
 class BigBadBotsState:
     """What every Big Bad Bots ``turn_request`` carries, whatever the call.
 
@@ -510,9 +574,9 @@ class BigBadBotsState:
         seat: The receiving seat. At a simultaneous step both seats are the
             seat whose turn it is.
         timeout_ms: The whole time the server waits for this answer. In the
-            fight that is the per-tick deadline plus what is left of this
-            seat's time bank; ``timeout_ms - rule_set.deadline.deadline_ms``
-            is the bank.
+            fight that is the response window plus what is left of this
+            seat's time bank (section 3.4); ``clock`` has the two apart. See
+            also :meth:`time_left_ms`.
         valid_actions: The call's legal ``action`` strings (section 3.1).
 
     State attributes (Layer 2):
@@ -531,6 +595,11 @@ class BigBadBotsState:
             ``on_match_start`` override did not call ``super()``). Read the
             numbers from here and the bot runs unchanged on a new rule set.
             See https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/RULESETS.md
+        clock: In the fight, the response window and what is left of this
+            seat's bank (:class:`FightClock`). Filled in like ``rules``, from
+            ``game_config.response_clock``, or from
+            ``rules.deadline.deadline_ms`` when the server does not send that.
+            ``None`` in gear-up, and when neither is known.
     """
 
     request_id: str
@@ -547,13 +616,35 @@ class BigBadBotsState:
     your_stack: int
     opponent_stacks: list[int]
     rules: RuleSet | None = dataclasses.field(default=None, kw_only=True, compare=False, repr=False)
+    clock: FightClock | None = dataclasses.field(
+        default=None, kw_only=True, compare=False, repr=False
+    )
+    # time.monotonic() when the request arrived, or when the state was made.
+    _arrived_at: float = dataclasses.field(
+        default_factory=lambda: time.monotonic(), kw_only=True, compare=False, repr=False
+    )
+
+    def time_left_ms(self) -> int:
+        """How much of ``timeout_ms`` is left now, in whole milliseconds, never below 0.
+
+        Counted on a monotonic clock from when this request arrived. A request
+        sent again after a reconnect counts from its new arrival. The network's
+        way there and back is not in it: the server's count started when it
+        sent the request, and runs until your answer is there.
+
+        A state that did not come from a match (parsed or built in a test, or
+        by ``chipzen validate``) counts from when it was made. A copy made with
+        ``dataclasses.replace`` keeps the count of the original.
+        """
+        elapsed_ms = (time.monotonic() - self._arrived_at) * 1000.0
+        return max(math.floor(self.timeout_ms - elapsed_ms), 0)
 
     def to_state(self) -> dict[str, Any]:
         """Return the ``turn_request.state`` payload this state was parsed from."""
         return {
             f.name: _to_wire(getattr(self, f.name))
             for f in dataclasses.fields(self)
-            if f.name not in _ENVELOPE and f.name != "rules"
+            if f.name not in _ENVELOPE and f.name not in _NOT_ON_THE_WIRE
         }
 
     @staticmethod
