@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-12-24
+
+Patch release: two fixes, nothing else. Upgrade with
+`npm install @chipzen-ai/bot@^0.8.1`.
+
+### Fixed
+
+- **`chipzen-sdk run-external` finds your bot** (#380). For every bot that imports
+  the installed package it stopped with "No Bot subclass found", in every release up
+  to 0.8.0. It now also runs a bot that uses `require()`, and one whose project has
+  another installed copy of the package than the command.
+- **A first frame that arrives together with the WebSocket upgrade is no longer lost**
+  (#383). It needs a server that speaks first; the Chipzen platform waits for the
+  bot's `authenticate`.
+
 ## [0.8.0] — 2026-12-24
 
 Minor release. `validate` can test the finished package, and a remote bot comes
