@@ -288,6 +288,7 @@ def run_guarded_stdio(
     eof_grace_s: float = DEFAULT_EOF_GRACE_S,
     stdin: BinaryIO | None = None,
     stdout: BinaryIO | None = None,
+    on_eof: Callable[[], None] | None = None,
 ) -> None:
     """Run ``server`` on the Windows-resilient stdio transport (blocking).
 
@@ -297,10 +298,22 @@ def run_guarded_stdio(
 
     ``stdin`` / ``stdout`` default to the process's own binary std streams and
     are injectable for tests.
+
+    ``on_eof`` is called on a thread of its own as soon as stdin closes. This function
+    itself returns only when no tool call is running any more, which can be too late:
+    the watchdog may have ended the process by then.
     """
     grace = _resolve_eof_grace(eof_grace_s)
     eof_event = threading.Event()
     disarm = _start_watchdog(eof_event, grace)
+    if on_eof is not None:
+        call = on_eof
+
+        def at_eof() -> None:
+            eof_event.wait()
+            call()
+
+        threading.Thread(target=at_eof, name="chipzen-mcp-stdin-eof", daemon=True).start()
     try:
         anyio.run(lambda: _serve(server, max_frame_bytes, eof_event, stdin=stdin, stdout=stdout))
     finally:

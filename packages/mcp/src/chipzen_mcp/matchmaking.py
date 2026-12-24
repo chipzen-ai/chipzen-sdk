@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -86,6 +87,7 @@ from chipzen_mcp.games import clock_note, rated_word
 from chipzen_mcp.housebot import (
     CODE_BOT_OFFLINE,
     CODE_QUOTA_EXCEEDED,
+    NETWORK_ERRORS,
     HttpResult,
     _with_request_id_hint,
     api_origin,
@@ -118,7 +120,12 @@ HttpRequest = Callable[[str, str, dict[str, str], dict[str, Any] | None], HttpRe
 
 
 def _urllib_request(
-    method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    body: dict[str, Any] | None,
+    *,
+    timeout_s: float = _REQUEST_TIMEOUT_S,
 ) -> HttpResult:
     """Default transport: stdlib request (no new runtime dependency).
 
@@ -129,7 +136,7 @@ def _urllib_request(
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT_S) as response:
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:
             return HttpResult(
                 status=response.status,
                 body=_parse_json(response.read()),
@@ -141,6 +148,28 @@ def _urllib_request(
             body=_parse_json(exc.read()),
             headers=lower_headers(exc.headers),
         )
+
+
+def limited(request: HttpRequest | None, seconds: float) -> HttpRequest:
+    """``request``, or the default transport with a shorter time limit."""
+    return request or (lambda *args: _urllib_request(*args, timeout_s=seconds))
+
+
+class TimeLimit:
+    """A transport for the requests of one tool call, which all end by one time."""
+
+    def __init__(self, request: HttpRequest | None, seconds: float) -> None:
+        self._request = request
+        self._end = time.monotonic() + seconds
+
+    def __call__(
+        self, method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None
+    ) -> HttpResult:
+        left = self._end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("no time was left for this request, so it was not sent")
+        transport = limited(self._request, min(left, _REQUEST_TIMEOUT_S))
+        return transport(method, url, headers, body)
 
 
 def _parse_json(raw: bytes) -> dict[str, Any]:
@@ -389,7 +418,7 @@ def request_join_rated_queue(
     url = f"{api_origin(config)}{MATCHMAKING_JOIN_PATH}"
     try:
         result = transport("POST", url, _headers(config), _join_body(config, game_type))
-    except (OSError, urllib.error.URLError) as exc:
+    except NETWORK_ERRORS as exc:
         return _network_error(url, exc)
     if game_type:
         return _map_game_join(result, config, game_type)
@@ -463,6 +492,8 @@ def _map_game_status(result: HttpResult, config: McpConfig, asked: str | None) -
     # Out of every queue the platform names its default game, which says nothing.
     waited = queue_status in ("queued", "timed_out")
     game = str(body.get("game_type") or POKER) if waited else asked
+    if queue_status == "refused" and body.get("game_type") not in (None, POKER):
+        game = str(body["game_type"])  # it says for which game
     rejoin = "join_rated_queue()" if game == POKER else f'join_rated_queue(game_type="{game}")'
     payload = _with_message(
         {
@@ -551,10 +582,10 @@ def request_rated_queue_status(
     url = f"{api_origin(config)}{MATCHMAKING_STATUS_PATH}"
     try:
         result = transport("GET", url, _headers(config), None)
-    except (OSError, urllib.error.URLError) as exc:
+    except NETWORK_ERRORS as exc:
         return _network_error(url, exc)
     if result.status == 200 and result.body.get("status") == "refused":
-        # Told only once, and always with poker as its game.
+        # Told only once. Poker as its game can stand for any game.
         return _map_game_status(result, config, game_type)
     waits_in = result.body.get("game_type") if result.status == 200 else None
     if game_type or waits_in not in (None, POKER):
@@ -626,7 +657,7 @@ def request_leave_rated_queue(
     url = f"{api_origin(config)}{MATCHMAKING_LEAVE_PATH}"
     try:
         result = transport("POST", url, _headers(config), _join_body(config, game_type))
-    except (OSError, urllib.error.URLError) as exc:
+    except NETWORK_ERRORS as exc:
         return _network_error(url, exc)
     if game_type:
         return _map_game_leave(result, config, game_type)

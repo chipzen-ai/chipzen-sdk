@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from chipzen_mcp.config import McpConfig
+from chipzen_mcp.games import MOVE_GAMES
 from chipzen_mcp.housebot import (
     CODE_CONCURRENT_CAP,
     CODE_FREE_TIER,
@@ -27,7 +28,7 @@ CODE_NOT_VERIFIED = "BOT_GAME_NOT_VERIFIED"
 
 #: Platform ``error_code`` -> the tool's ``error`` and its next step. ``{game}`` is
 #: the game asked for ("this game" if it is not known), ``{match}`` a match of it and
-#: ``{verify}`` the address of the platform's check of it.
+#: ``{run}`` how to have the platform check the bot at it.
 _REFUSALS: dict[str, tuple[str, str]] = {
     "CONCURRENT_MATCH_CAP": (
         "match_running",
@@ -63,10 +64,8 @@ _REFUSALS: dict[str, tuple[str, str]] = {
     CODE_NOT_VERIFIED: (
         "bot_not_verified",
         "detail names the bot that has not passed the platform's check of {game}, which "
-        "a rated match needs. If it is yours: keep this session connected and have your user "
-        "send POST {verify} with the bot's token as the Bearer token. That plays a short "
-        'check with your bot. When it answers "verified", try again. If it is the other '
-        "bot, choose another opponent.",
+        "a rated match needs. If it is the other bot, choose another opponent. If it is "
+        "yours: {run}",
     ),
     "EXTAPI_CLIENT_GAME_UNSUPPORTED": (
         "client_does_not_play_game",
@@ -115,10 +114,7 @@ _OWN_BOT_STEPS: dict[str, str] = {
         "Your bot is not set up for {game} on chipzen.ai. Your user has to connect a bot that is."
     ),
     CODE_NOT_VERIFIED: (
-        "Your bot has not passed the platform's check of {game}, which a rated match needs. "
-        "Keep this session connected and have your user send POST {verify} with the bot's "
-        "token as the Bearer token. That plays a short check with your bot. When it answers "
-        '"verified", try again.'
+        "Your bot has not passed the platform's check of {game}, which a rated match needs. {run}"
     ),
     "EXTAPI_CLIENT_GAME_UNSUPPORTED": (
         "The program that connected your bot last did not say that it plays {game}. Your "
@@ -130,11 +126,32 @@ _OWN_BOT_STEPS: dict[str, str] = {
     "BOT_LEAGUE_ONLY": "Your bot plays only in its league until that ends. Use another bot.",
 }
 
+#: How to get the check of :data:`CODE_NOT_VERIFIED`, with and without ``CHIPZEN_BOT_ID``.
+_RUN_CHECK = (
+    "Call check_my_bot for {game}. The platform then checks the bot, and this server "
+    "answers the check by itself."
+)
+_NO_CHECK = (
+    "This server can have the platform check the bot only if CHIPZEN_BOT_ID is set. Your "
+    "user has to set it and restart this server."
+)
+
+#: A server that plays only poker has no such tool, and its matches need no check.
+_NOTHING_TO_CHECK = (
+    "This server plays no game that needs the check. For another game your user has to "
+    "add it to CHIPZEN_SUPPORTED_GAMES and restart this server."
+)
+
 _UNKNOWN = (
     "The platform refused this for a reason this server does not know. detail has the "
     "platform's words. Don't repeat the call in a loop: try once more in a few minutes, "
     "then tell your user."
 )
+
+
+def verify_url(config: McpConfig, game: str) -> str:
+    """Where the platform's check of the configured bot at ``game`` is started."""
+    return f"{api_origin(config)}/api/external-api/bots/{config.bot_id}/games/{game}/verify"
 
 
 def game_refusal(
@@ -147,15 +164,18 @@ def game_refusal(
     known = _REFUSALS.get(code or "")
     if known is None:
         return None
-    bot = config.bot_id or "<your bot id>"
-    verify = (
-        f"{api_origin(config)}/api/external-api/bots/{bot}/games/{game or '<game_type>'}/verify"
-    )
+    named = game or "this game"
+    if not MOVE_GAMES.keys() & set(config.supported_games):
+        run = _NOTHING_TO_CHECK
+    elif not config.bot_id:
+        run = _NO_CHECK
+    else:
+        run = _RUN_CHECK if own else f"{_RUN_CHECK} Then make this call again."
     step = _OWN_BOT_STEPS.get(code or "", known[1]) if own else known[1]
     return known[0], step.format(
-        game=game or "this game",
+        game=named,
         match=f"{game} match" if game else "match of this game",
-        verify=verify,
+        run=run.format(game=named),
     )
 
 
