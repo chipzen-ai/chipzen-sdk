@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`validate --check-connectivity` plays with your bot's own answers.** It took
   them for something that is not an `Action`, and played check or fold instead.
 
+### Changed
+
+- `init` says that PowerShell corrupts the `docker save | gzip` archive (#368).
+
 ### Added
 
 - **`validate` fails a bot that reads a file the image will not have**

@@ -5,8 +5,14 @@ The Python-specific path. For the broader story (Docker, upload, debugging on th
 ## 1. Install
 
 ```bash
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install chipzen-bot
 ```
+
+The first two lines make a virtual environment and turn it on. Debian and Ubuntu
+refuse `pip install` outside one (`externally-managed-environment`), and need
+`sudo apt install python3-venv` to make one. Turn it on again in every new terminal.
 
 Python 3.10+. One runtime dependency (`websockets`).
 

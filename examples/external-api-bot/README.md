@@ -17,6 +17,8 @@ strategy — it exists to demonstrate the **protocol**, not to play well.
 ## Packaged SDK (the easy path)
 
 ```bash
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install chipzen-bot
 ```
 
