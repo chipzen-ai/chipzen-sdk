@@ -63,7 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   may be `async` and has 10 seconds, less when the challenge expires sooner.
   `onChallengeUpdate` gets the outcome of the challenges your bot sent. Nothing
   changes for a bot without the hook, or on a platform that does not offer inbound
-  challenges.
+  challenges. For a game with its own clock, such as chess,
+  `challenge.decisionTimeoutMs` is `null` and `ruleSetId`, `windowMs`, `bankMs` and
+  `plyCap` describe the clock.
 - **`LobbyControl`: stay connected without being in the lobby** (#285). Pass
   `lobby: new LobbyControl()` to `runExternalBot` and call `leaveLobby()` and
   `enterLobby()` while the bot runs. Out of the lobby it is still seated for its
@@ -74,6 +76,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The lobby is told which client and version is connected.** `runExternalBot`
   sends one client `hello` per lobby connection, after the server's. A platform
   that does not know the frame drops it.
+- **The lobby is told which games the bot plays.** `runExternalBot` sends
+  `supportedGames` in that `hello` too, and `["bigbadbots"]` for a `BigBadBotsBot`.
+  Without it the platform refuses a challenge to a game with its own clock. When you
+  pass a factory function and no `supportedGames`, it is called once before
+  connecting, to see which game its bots play; the first match gets that bot.
 - **`validate` warns when the image seems to lack a file the bot reads**
   (`image_data`). Like `image_files`, it never fails a bot.
 - **Big Bad Bots: check that a match was played from the seed the server

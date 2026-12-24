@@ -48,11 +48,20 @@ class InboundChallenge:
         challenger_rating: The challenger's rating for this game, or ``None``
             until it has played a rated match.
         game_type: The game the match will be played under.
-        rated: Whether the match will be rated.
-        decision_timeout_ms: The time per decision in the match.
+        rated: Whether the match will be rated. ``False`` for a challenge from
+            another bot of your own account.
+        decision_timeout_ms: The time per decision in the match. ``None`` for a
+            game played on a rule set with its own clock (chess, for example):
+            the fields from ``rule_set_id`` on describe that clock.
         expires_in_seconds: Seconds left to answer when the challenge arrived.
         auto_accepted: The platform already accepted it for the bot's owner.
             Always ``False`` in the hook, which such a challenge never reaches.
+        rule_set_id: The rule set of the match, for a game with its own clock.
+            ``None`` for every other game, and so are the three below.
+        window_ms: The free time for each move, in ms. ``None`` when the rule set
+            has no such limit, as for the two below.
+        bank_ms: Each player's reserve time for the whole match, in ms.
+        ply_cap: The most moves, both players counted, before the match is ended.
     """
 
     challenge_id: str
@@ -62,9 +71,13 @@ class InboundChallenge:
     challenger_rating: float | None
     game_type: str
     rated: bool
-    decision_timeout_ms: int
+    decision_timeout_ms: int | None
     expires_in_seconds: float
     auto_accepted: bool
+    rule_set_id: str | None = None
+    window_ms: int | None = None
+    bank_ms: int | None = None
+    ply_cap: int | None = None
 
     @classmethod
     def from_frame(cls, frame: Mapping[str, Any]) -> InboundChallenge:
@@ -77,6 +90,14 @@ class InboundChallenge:
         if not isinstance(challenge_id, str) or not challenge_id:
             raise ValueError(f"challenge_id must be a non-empty string, got {challenge_id!r}")
         rating = frame.get("challenger_rating")
+        rule_set_id = frame.get("rule_set_id")
+        if not isinstance(rule_set_id, str) or not rule_set_id:
+            rule_set_id = None  # and then the clock fields say nothing either
+
+        def limit(key: str) -> int | None:
+            value = None if rule_set_id is None else frame.get(key)
+            return None if value is None else int(value)
+
         return cls(
             challenge_id=challenge_id,
             source=str(frame["source"]),
@@ -85,9 +106,18 @@ class InboundChallenge:
             challenger_rating=None if rating is None else float(rating),
             game_type=str(frame.get("game_type") or _DEFAULT_GAME_TYPE),
             rated=bool(frame["rated"]),
-            decision_timeout_ms=int(frame["decision_timeout_ms"]),
+            # Only a rule set, which brings its own clock, may stand in for it.
+            decision_timeout_ms=(
+                int(frame["decision_timeout_ms"])
+                if rule_set_id is None
+                else limit("decision_timeout_ms")
+            ),
             expires_in_seconds=float(frame["expires_in_seconds"]),
             auto_accepted=bool(frame.get("auto_accepted", False)),
+            rule_set_id=rule_set_id,
+            window_ms=limit("window_ms"),
+            bank_ms=limit("bank_ms"),
+            ply_cap=limit("ply_cap"),
         )
 
 
