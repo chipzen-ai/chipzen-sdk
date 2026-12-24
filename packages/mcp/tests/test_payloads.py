@@ -99,7 +99,7 @@ TOOL_OUTPUT: dict[str, set[str]] = {
         *(f"next.{name}" for name in TURN | {"status"}),
     },
     "list_matches": MATCH,
-    "get_last_result": RESULT | {"status", "note"},
+    "get_last_result": RESULT | {"status", "note", "moves_played", "fallback_moves"},
     "get_status": {
         "active_matches",
         "pending_turns",

@@ -207,6 +207,24 @@ Rules of the road:
   diamonds. State semantics: docs/protocol/POKER-GAME-STATE-PROTOCOL.md.
 """
 
+#: Appended only when the server was configured for a move-list game, so a poker
+#: agent's instructions are unchanged.
+_CHESS_INSTRUCTIONS = """
+Chess: this server also plays chess. The clock is about 1 second a move, plus 60
+seconds in reserve for the whole game.
+- Start a game with `challenge_house_bot(game_type="chess")`, then call
+  `wait_for_turn` for your first turn. From then on make one call per move:
+  `play_move(match_id, request_id, move)` plays your move and returns your next
+  turn as `next`. Answer that one right away.
+- Answer fast. If you need more than about 2 seconds for a move, most of your
+  moves will be random: when a turn's `remaining_ms` is over, a random legal move
+  is played for you. `sent` says when that happened, and `get_last_result` counts
+  them (`fallback_moves` of `moves_played`). Tell your user that number.
+- `move` is one of `state.legal_moves`, exactly as listed.
+- Play one game per conversation. A game can be long and end in a draw, and there
+  is no resign, so play until `next.status` is `match_over`.
+"""
+
 #: Appended only when the server plays a game that needs a check, so that a server that
 #: plays only poker keeps its instructions and tools.
 _CHECK_INSTRUCTIONS = """
@@ -712,11 +730,15 @@ def get_last_result_impl(registry: TurnRegistry, match_id: str | None = None) ->
     if result is None:
         return {"status": "no_results_yet"}
     if result.get("connection_lost"):
+        counts: dict[str, Any] = {
+            k: result[k] for k in ("moves_played", "fallback_moves") if k in result
+        }
         return {
             "match_id": result["match_id"],
             "status": "connection_lost",
             "match_end": None,
             "last_round_result": result["last_round_result"],
+            **counts,
             "note": "The connection to this match was lost and the server did not "
             "give the seat back. This is not a result: how the match ended is not "
             "known here.",
@@ -1340,7 +1362,7 @@ def build_server(
     instructions = _INSTRUCTIONS if configured else _INSTRUCTIONS + _UNCONFIGURED_INSTRUCTIONS
     checks = config is not None and bool(MOVE_GAMES.keys() & set(config.supported_games))
     if checks:
-        instructions += _CHECK_INSTRUCTIONS
+        instructions += _CHESS_INSTRUCTIONS + _CHECK_INSTRUCTIONS
     mcp = FastMCP("chipzen", instructions=instructions)
 
     def tool(name: str) -> Callable[[_ToolFn], _ToolFn]:
@@ -1433,7 +1455,8 @@ def build_server(
         """Latest hand/match outcome (winners, payouts, showdown) for one
         match, or the most recent across all matches. ``status:
         "connection_lost"`` means there is no result to report: the connection
-        was lost before the match ended."""
+        was lost before the match ended. After a chess match, fallback_moves of
+        the moves_played were random ones, sent when no answer came in time."""
         if not configured:
             return _not_configured()
         return get_last_result_impl(registry, match_id)

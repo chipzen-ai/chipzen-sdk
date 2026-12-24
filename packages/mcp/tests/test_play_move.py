@@ -118,6 +118,7 @@ async def test_a_seat_that_is_not_given_back_ends_the_wait() -> None:
         first = await _first_turn(agent)
         [reply] = await agent.peek("play_move", **_ids(first), move=CHESS_MOVES[0])
         [result] = await agent.peek("get_last_result", match_id="m1")
+    assert (result["moves_played"], result["fallback_moves"]) == (1, 0)
     assert reply["accepted"] is True
     assert reply["next"]["status"] == "match_over"
     assert result["status"] == "connection_lost"
@@ -185,6 +186,42 @@ async def test_play_move_waits_for_its_own_match_only() -> None:
 async def test_an_unknown_match_is_refused_at_once() -> None:
     reply = await play_move_async(TurnRegistry(), "nope", "r1", "e2e4")
     assert (reply["accepted"], reply["error"]) == (False, "unknown_match")
+
+
+@pytest.mark.parametrize("delay_s", [0.0, 0.8], ids=["fast", "slow"])
+async def test_the_fallback_count_is_the_harness_own_count(delay_s: float) -> None:
+    """Every fifth answer comes late, or every one does; the platform's side is counted too."""
+    match = ChessMatch("m1", 0)
+    match._banks = [0, 0]
+    chosen: dict[str, str] = {}
+    async with _online([match]) as (_, agent):
+        turn = await _first_turn(agent)
+        while turn["status"] == "your_turn":
+            await asyncio.sleep(0.7 if turn["state"]["ply"] % 10 == 4 else delay_s)
+            move = CHESS_MOVES[turn["state"]["ply"]]
+            [reply] = await agent.peek("play_move", **_ids(turn), move=move)
+            if reply["accepted"]:
+                chosen[turn["request_id"]] = move
+            turn = reply["next"]
+        [result] = await agent.peek("get_last_result", match_id="m1")
+    answered = {a["request_id"]: a["params"]["move"] for a in match.answers}
+    assert all(answered[request_id] == move for request_id, move in chosen.items())
+    assert result["moves_played"] == len(answered) == len(CHESS_MOVES[0::2])
+    assert result["fallback_moves"] == len(answered) - len(chosen)
+    assert result["fallback_moves"] >= (3 if delay_s == 0 else 17)
+
+
+async def test_a_fallback_the_sdk_asked_for_is_counted_once() -> None:
+    """The platform rejects two answers; those turns end with a random move."""
+    match = ChessMatch("m1", 0, reject_at=(0, 4))
+    async with _online([match]) as (_, agent):
+        turn = await _first_turn(agent)
+        while turn["status"] == "your_turn":
+            move = CHESS_MOVES[turn["state"]["ply"]]
+            [reply] = await agent.peek("play_move", **_ids(turn), move=move)
+            turn = reply["next"]
+        [result] = await agent.peek("get_last_result", match_id="m1")
+    assert (result["moves_played"], result["fallback_moves"]) == (len(CHESS_MOVES[0::2]), 2)
 
 
 async def test_a_seat_closed_without_a_result_ends_the_wait() -> None:
