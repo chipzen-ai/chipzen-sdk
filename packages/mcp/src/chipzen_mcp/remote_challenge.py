@@ -82,6 +82,7 @@ from chipzen_mcp.game_refusals import map_game_refusal
 from chipzen_mcp.games import MOVE_GAMES, clock_note, rated_word
 from chipzen_mcp.housebot import (
     CODE_BOT_OFFLINE,
+    NETWORK_ERRORS,
     HttpResult,
     _with_request_id_hint,
     api_origin,
@@ -247,7 +248,7 @@ def _call(
     url = f"{api_origin(config)}{path}"
     try:
         return transport(method, url, _headers(config), body)
-    except (OSError, urllib.error.URLError) as exc:
+    except NETWORK_ERRORS as exc:
         return _network_error(url, exc)
 
 
