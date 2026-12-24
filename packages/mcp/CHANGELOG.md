@@ -56,7 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows your own view: `side`, `ply`, `visible`, `pieces`, `castling`,
   `legal_moves` and `clock`; `get_match_state` adds `start_fen` and `my_moves`.
   There is no `fen` and no `last_move`, because the position and the opponent's
-  moves are hidden at this game.
+  moves are hidden at this game. The limit of one match at a time counts chess
+  and Fog of War matches together.
 
 ### Changed
 

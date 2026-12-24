@@ -411,7 +411,9 @@ class _Fog(Match):
     """One seat of a recorded Fog of War game: the platform's own masked requests.
 
     With ``leaky``, a platform that forgot the mask: every kind of frame also
-    carries the hidden position, wherever an object has room for it.
+    carries the hidden position, wherever an object has room for it, and the
+    frames whose text the SDK logs quote it. One request is unparsable, one is
+    answered too late and one loses its connection.
     """
 
     game_type = "fogofwar"
@@ -429,8 +431,9 @@ class _Fog(Match):
         ][:4]
         self.leaky = leaky
 
-    def wanted(self, _state: dict[str, Any], legal: list[str]) -> str:
-        return legal[-1]
+    def wanted(self, state: dict[str, Any], legal: list[str]) -> str:
+        late = self.leaky and state["ply"] == self.requests[1]["state"]["ply"]
+        return "no move" if late else legal[-1]
 
     def _leak(self, value: Any) -> Any:
         """``value`` with the hidden fields added to every object in it."""
@@ -446,13 +449,33 @@ class _Fog(Match):
         async def send(frame: dict[str, Any]) -> None:
             await seat.send(self._leak(frame) if self.leaky else frame)
 
-        await send({"type": "match_start", "seats": [], "game_config": {}})
-        for n, request in enumerate(self.requests):
-            request = {**request, "match_id": self.match_id, "request_id": f"r{n}"}
-            await seat.ask(self._leak(request) if self.leaky else request)
-            if n == 0:
-                await send({**REJECTED, "request_id": "r0", "remaining_ms": 60_000})
-                await seat._next()
+        requests = [
+            {**request, "match_id": self.match_id, "request_id": f"r{n}"}
+            for n, request in enumerate(self.requests)
+        ]
+        first, late, *_, last = requests
+        if self.connects == 1:
+            await send({"type": "match_start", "seats": [], "game_config": {}})
+            await seat.ask(self._leak(first) if self.leaky else first)
+            rejected = {**REJECTED, "request_id": "r0", "remaining_ms": 60_000}
+            if self.leaky:
+                rejected |= {"reason": SECRET, "message": SECRET, "details": {"code": SECRET}}
+            await send(rejected)
+            await seat._next()
+            if self.leaky:
+                late = self._leak({**late, "timeout_ms": 1_500})
+                bad = {**first["state"], "pieces": {"a1": SECRET}}
+                await seat.ask({**first, "request_id": "unparsable", "state": bad})
+            await seat.ask(late)
+            for request in requests[2:-1]:
+                await seat.ask(self._leak(request) if self.leaky else request)
+            if self.leaky:
+                await send({"type": "error", "code": "boom", "message": SECRET})
+                await send({"type": "session_control", "action": SECRET, "reason": SECRET})
+                await send(last)
+                await asyncio.sleep(0.1)  # it has arrived, and the agent is at it
+                await seat.cut()
+        await seat.ask(self._leak(last) if self.leaky else last)
         await send({"type": "round_result", "round_id": "r", "result": {"winner": 0}})
         await send(MATCH_ENDS[0])
 
@@ -488,6 +511,13 @@ async def test_fog_of_war_shows_the_players_view_and_nothing_hidden(
     for turn in seen:
         keys = view | {"start_fen", "my_moves"}
         assert turn["state"] == {key: sent[turn["request_id"]][key] for key in keys}
+    if leaky:  # the lines that could have quoted it were written, without it
+        assert match.connects == 2
+        assert "answer rejected ((withheld)): (withheld) -- 60000ms remaining" in log
+        assert "turn_request failed to parse [FogOfWarStateParseError]" in log
+        assert "falling back to a random legal move" in log
+        assert "Server error [boom]: (withheld)" in log
+        assert "fogofwar match: a line was withheld (client.py:" in log  # session_control's
     # The log names no move and no position either.
     assert match.requests[0]["state"]["start_fen"] not in log
     assert not any(m in log for state in sent.values() for m in state["legal_moves"])
