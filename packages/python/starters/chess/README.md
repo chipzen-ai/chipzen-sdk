@@ -11,7 +11,7 @@ Two ready-to-run chess bots, one folder each:
 | [`uci-bridge/`](uci-bridge/) | `chipzen-sdk init my_bot --template chess-uci` | Runs a UCI engine you supply (no engine is bundled) and plays its `bestmove`, with a legal fallback. |
 
 Have a UCI engine already? `chipzen-sdk chess-pack ./my-engine` (in `chipzen-bot`
-releases after 0.9.0) packages it for upload with the UCI bridge, in one command.
+from 0.10.0) packages it for upload with the UCI bridge, in one command.
 
 Each folder is self-contained (bot, `requirements.txt`, `Dockerfile`,
 `.dockerignore`, README), so copy one and work from there. Check either with
