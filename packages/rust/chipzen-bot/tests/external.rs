@@ -68,7 +68,7 @@ fn server_hello() -> Value {
     json!({ "type": "hello", "selected_version": "1.0", "game_type": "nlhe_6max" })
 }
 
-/// The lobby's server hello (endpoint=lobby); no client hello on the lobby leg.
+/// The lobby's server hello (endpoint=lobby).
 fn server_hello_lobby() -> Value {
     json!({ "type": "hello", "endpoint": "lobby" })
 }

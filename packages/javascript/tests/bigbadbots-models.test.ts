@@ -29,6 +29,7 @@ import {
   ruleSetFromGameConfig,
   ruleSetToWire,
   toWireState,
+  verifySeed,
   withRules,
   type AuctionState,
   type BigBadBotsTurnState,
@@ -237,6 +238,50 @@ describe("game config and rule set", () => {
     expect(config.numPlayers).toBe(2);
     expect(config.ruleSet).toEqual(raw.rule_set);
     expect(gameConfigFromMatchStart({ type: "match_start", game_config: raw })).toEqual(config);
+  });
+
+  // The worked example of protocol section 4.1.1.
+  const NONCE = "ab".repeat(32);
+  const COMMITMENT = "86caf2891ddf3637db400733ce70329093a94354887c255c1308e60656b827d6";
+
+  it("a game config carries the engine version and the seed commitment", () => {
+    const config = parseBigBadBotsGameConfig({
+      ...publishedGameConfig(),
+      engine_version: "1.2.0",
+      seed_commitment: COMMITMENT,
+    });
+    expect(config.engineVersion).toBe("1.2.0");
+    expect(config.seedCommitment).toBe(COMMITMENT);
+  });
+
+  it("a game config from a server without the seed keys still parses", () => {
+    const raw = publishedGameConfig();
+    delete raw.engine_version;
+    delete raw.seed_commitment;
+    const config = parseBigBadBotsGameConfig(raw);
+    expect(config.engineVersion).toBeNull();
+    expect(config.seedCommitment).toBeNull();
+  });
+
+  it.each(["engine_version", "seed_commitment"])("a mistyped %s fails loudly", (key) => {
+    expect(() => parseBigBadBotsGameConfig({ ...publishedGameConfig(), [key]: 12 })).toThrow(key);
+  });
+
+  it("verifySeed opens the published commitment and refuses anything else", () => {
+    expect(readFileSync(DOC, "utf-8")).toContain(COMMITMENT);
+    for (const seed of [5096, 5096n, "5096"]) {
+      expect(verifySeed(COMMITMENT, seed, NONCE)).toBe(true);
+    }
+    expect(verifySeed(COMMITMENT, 5097, NONCE)).toBe(false);
+    expect(verifySeed(COMMITMENT, 5096, "ac".repeat(32))).toBe(false);
+    expect(sdk.verifySeed).toBe(verifySeed);
+  });
+
+  it("verifySeed takes the largest seed exactly, and refuses one a double has changed", () => {
+    const commitment = "8d71f61ca3c261e709e4a545dacce70d31693ca634c1dd201720c516cd292d17";
+    expect(verifySeed(commitment, "9223372036854775807", NONCE)).toBe(true);
+    expect(verifySeed(commitment, 9223372036854775807n, NONCE)).toBe(true);
+    expect(() => verifySeed(commitment, Number("9223372036854775807"), NONCE)).toThrow(RangeError);
   });
 
   it("a game config for another variant fails loudly", () => {

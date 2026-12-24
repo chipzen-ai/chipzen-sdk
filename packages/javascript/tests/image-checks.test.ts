@@ -9,7 +9,7 @@ import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { checkPokerImage, startCommand } from "../src/image_checks.js";
+import { checkImageStart, startCommand } from "../src/image_checks.js";
 import { scaffoldBot } from "../src/scaffold.js";
 import { validateBot, type ValidationResult } from "../src/validate.js";
 
@@ -72,7 +72,7 @@ async function folder(dockerfile: string | null): Promise<string> {
 
 async function check(source: string, dockerfile: string | null, entry = "bot.js") {
   const dir = await folder(dockerfile);
-  return checkPokerImage(dir, path.join(dir, entry), source);
+  return checkImageStart(dir, path.join(dir, entry), source);
 }
 
 describe("a fresh scaffold, then the pieces removed", () => {

@@ -57,15 +57,19 @@ import asyncio
 import importlib.util
 import inspect
 import logging
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import urlsplit
 
 from chipzen.bot import ChipzenBot
 from chipzen.config import ChipzenConfig, ChipzenConfigError, load_chipzen_config
 from chipzen.connect import ENV_NAMES, ConnectionConfig, connect_to_chipzen
 from chipzen.external import run_external_bot
+from chipzen.lobby_challenges import own_challenge_hook
+from chipzen.lobby_retry import LOBBY_REFUSED
 from chipzen.retry import DEFAULT_RETRY_POLICY, RetryPolicy
 
 logger = logging.getLogger("chipzen.run_external")
@@ -255,6 +259,83 @@ def _per_match_factory(bot_cls: type[ChipzenBot], first: ChipzenBot) -> Callable
 # ---------------------------------------------------------------------------
 
 
+#: The variables the MCP server and the reference client read too.
+BOT_ID_ENV_VAR = "CHIPZEN_BOT_ID"
+TOKEN_ENV_VAR = "CHIPZEN_EXTBOT_TOKEN"
+
+_DOCS = "https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs"
+
+
+class _NextSteps(logging.Handler):
+    """Tells the person at the terminal what to do next, once per event.
+
+    Goes on the root logger behind the console handler, so each hint follows
+    the ``chipzen.external`` line it explains. It knows a line by its template,
+    as ``chipzen-mcp`` does, which leaves the SDK's own lines as they are for
+    everyone who does not use this command.
+    """
+
+    CONNECTED = "lobby: connected (endpoint=%s)"
+    CONNECT_FAILED = "lobby: connect failed (%s); retrying in %.1fs (attempt %d/%d)"
+    NOT_CONNECTED = "lobby: not connected (%s); trying again in %.1fs (attempt %d)"
+
+    def __init__(self, url: str) -> None:
+        super().__init__()
+        site = urlsplit(url)
+        # A local lobby is not where the local website is, so name only a real one.
+        self._challenges = (
+            f"https://{site.netloc}/challenges" if site.scheme == "wss" else "the Challenges page"
+        )
+        self._said: set[str] = set()
+        self._was_connected = False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.name != "chipzen.external":
+            return
+        if record.msg == self.CONNECTED:
+            self._was_connected = True
+            self._say(
+                logging.INFO,
+                f"Your bot is waiting for a match; leave this running. For a first one, open "
+                f"{self._challenges}, start a new challenge with this bot, and pick a Chipzen "
+                "practice bot and an unrated match. Press Ctrl+C to stop: time spent connected "
+                "counts toward your daily allowance.",
+            )
+        elif record.msg in (self.CONNECT_FAILED, self.NOT_CONNECTED) and isinstance(
+            record.args, tuple
+        ):
+            reason = record.args[0]
+            response = getattr(reason, "response", None)
+            if self._was_connected:
+                if reason == LOBBY_REFUSED:
+                    self._say(
+                        logging.WARNING,
+                        "The lobby no longer accepts this token. If you revoked or replaced it, "
+                        "stop the bot and start it with the new one. If you did not, the fault "
+                        "may be on our side: the bot keeps trying.",
+                    )
+            elif reason == LOBBY_REFUSED:
+                self._say(
+                    logging.WARNING,
+                    "The lobby did not accept this token for this bot. Check that the token "
+                    "was not revoked or replaced, and that it belongs to the bot id you gave. "
+                    f"{_DOCS}/external-api/FIRST-30-MINUTES.md#run-it",
+                )
+            elif getattr(response, "status_code", None) == 403:
+                self._say(
+                    logging.WARNING,
+                    "HTTP 403: the connection was stopped before the lobby read the token, so "
+                    "a new token will not help. "
+                    f"{_DOCS}/EXTERNAL-API-BOT-PROTOCOL.md"
+                    "#87-a-403-before-your-request-reaches-chipzen-user-agent",
+                )
+
+    def _say(self, level: int, text: str) -> None:
+        if text not in self._said:
+            self._said.add(text)
+            logger.log(level, "%s", text)
+
+
 def _build_parser(prog: str = "chipzen run-external") -> argparse.ArgumentParser:
     """Construct the ``run-external`` argument parser.
 
@@ -309,7 +390,8 @@ def _build_parser(prog: str = "chipzen run-external") -> argparse.ArgumentParser
         "--token",
         default=None,
         help=(
-            "External-API token (cz_extbot_...). Overrides [external_api].token in chipzen.toml."
+            "External-API token (cz_extbot_...). Overrides [external_api].token in "
+            f"chipzen.toml, which overrides ${TOKEN_ENV_VAR}."
         ),
     )
     parser.add_argument(
@@ -318,7 +400,8 @@ def _build_parser(prog: str = "chipzen run-external") -> argparse.ArgumentParser
         default=None,
         help=(
             "External-API bot UUID. Overrides [external_api].bot_id in "
-            "chipzen.toml. Required when no [external_api].url is set."
+            f"chipzen.toml, which overrides ${BOT_ID_ENV_VAR}. Required when no "
+            "[external_api].url is set."
         ),
     )
     parser.add_argument(
@@ -336,8 +419,8 @@ def _build_parser(prog: str = "chipzen run-external") -> argparse.ArgumentParser
         type=int,
         default=None,
         help=(
-            "Stop after this many matches complete. Default: run until the "
-            "lobby closes (tournament check-in). Pass 1 for a single challenge."
+            "Stop after this many matches complete. Default: keep running "
+            "(tournament check-in). Pass 1 for a single challenge."
         ),
     )
     parser.add_argument(
@@ -378,13 +461,14 @@ def _resolve_connection(
     Logic:
 
     1. If the discovered config has a verbatim ``url``, use it directly.
-       Token comes from ``--token`` arg > config token. No bot_id
+       Token comes from ``--token`` arg > config token >
+       ``$CHIPZEN_EXTBOT_TOKEN``. No bot_id
        resolution is needed in this branch.
     2. Otherwise, the URL must be env-derived. We need a ``bot_id``
-       (from ``--bot-id`` > config) and call
+       (from ``--bot-id`` > config > ``$CHIPZEN_BOT_ID``) and call
        :func:`connect_to_chipzen` to build the lobby URL.
     3. The token resolution in branch 2 follows the same precedence:
-       explicit > config.
+       explicit > config > environment.
 
     Args:
         config: Discovered ``chipzen.toml`` or ``None``.
@@ -406,24 +490,31 @@ def _resolve_connection(
     """
     policy = retry_policy if retry_policy is not None else DEFAULT_RETRY_POLICY
 
+    # An empty variable counts as not set, as for ``$CHIPZEN_ENV``.
+    token = explicit_token
+    if token is None and config is not None:
+        token = config.token
+    if token is None:
+        token = os.environ.get(TOKEN_ENV_VAR) or None
+
     # Branch 1: verbatim URL in config wins outright (same precedence
     # rule connect_to_chipzen / run_bot already use).
     config_url = config.url if config is not None else None
     if config_url is not None:
-        token = (
-            explicit_token
-            if explicit_token is not None
-            else (config.token if config is not None else None)
-        )
         return config_url, token, policy, config
 
     # Branch 2: env-derived URL. Need a bot_id.
-    bot_id = explicit_bot_id or (config.bot_id if config is not None else None)
+    bot_id = (
+        explicit_bot_id
+        or (config.bot_id if config is not None else None)
+        or os.environ.get(BOT_ID_ENV_VAR)
+    )
     if not bot_id:
         raise RuntimeError(
             "No lobby URL is configured. Either:\n"
             "  - Pass --bot-id <id> on the command line, or\n"
             "  - Set [external_api].bot_id in chipzen.toml, or\n"
+            f"  - Set the {BOT_ID_ENV_VAR} environment variable, or\n"
             "  - Set [external_api].url in chipzen.toml for a verbatim URL."
         )
 
@@ -436,10 +527,6 @@ def _resolve_connection(
         retry_policy=policy,
         config=config,
     )
-
-    # Explicit ``--token`` still wins over whatever connect_to_chipzen
-    # picked up from the config file.
-    token = explicit_token if explicit_token is not None else conn.token
 
     return conn.url, token, conn.retry_policy, conn.config
 
@@ -533,6 +620,8 @@ def run_external_cli(args: list[str] | None = None) -> None:
         url,
     )
 
+    next_steps = _NextSteps(url)
+    logging.getLogger().addHandler(next_steps)
     try:
         asyncio.run(
             run_external_bot(
@@ -543,6 +632,8 @@ def run_external_cli(args: list[str] | None = None) -> None:
                 config=config,
                 safe_mode=parsed.safe_mode,
                 max_matches=parsed.max_matches,
+                # A factory hides the bot's own hook, so hand it over.
+                on_challenge=own_challenge_hook(bot_instance),
             )
         )
     except KeyboardInterrupt:
@@ -553,3 +644,5 @@ def run_external_cli(args: list[str] | None = None) -> None:
         # non-zero so a harness / CI sees the failure.
         logger.error("Bot run failed: %s", exc)
         sys.exit(1)
+    finally:
+        logging.getLogger().removeHandler(next_steps)

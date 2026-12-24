@@ -10,11 +10,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The log line the SDK writes when it answers in place of the bot (`your bot's answer
+  was replaced`) goes through the log guard. At a chess match it says that it
+  happened, without the reason and the move, which can quote the game state.
+
+### Added
+
+- **A bridge for chess, beside the poker bridge.** With
+  `CHIPZEN_SUPPORTED_GAMES=poker,chess` the server also plays chess matches,
+  in the same session as poker ones; each match's `game_type` picks the bridge.
+  `act` takes one of the turn's `state.legal_moves` as its `action`, the clock
+  is each request's own, and a turn that is not answered in time gets a random
+  legal move, with a warning in the log. The default is still poker only, and
+  poker matches are played exactly as before. This needs a `chipzen-bot` newer
+  than 0.8.1.
+- **At a chess match, `act` never plays a late move and says what was sent.**
+  It needs the turn's `request_id`. Its reply has `sent`: `your_move`, or
+  `fallback` with the random move (`sent_move`) that was played because the
+  answer came too late. A move `act` accepted is always the one that is sent.
+- **`play_move`: a chess move in one call.** `play_move(match_id, request_id,
+  move)` plays the move and waits up to 50 s for the match's next turn, which is
+  `next` in its reply.
+- **A soft deadline for each chess move.** A turn's `remaining_ms` is the free
+  window plus a share of the bank: `window + bank_left / max(8,
+  estimated_moves_left)`, where `estimated_moves_left` is 40 less the moves you
+  have made (`ply // 2`), and never less than 0. Then the fallback is played, so
+  one slow answer can't spend the whole bank. The bridge always stops waiting
+  500 ms before the request's time ends, so that the fallback arrives in time.
+- **`challenge_house_bot` takes a `game_type`.** Without one it starts a poker
+  match, as before. A refusal passes on the platform's sentence, and
+  `retry_after_s` when it says how long to wait.
+- **One chess match at a time.** While one is being played, a second challenge
+  is refused (`error: "match_running"`), and a chess match that starts any other
+  way is not taken: the seat stays empty, with a warning in the log. Poker
+  matches are not limited by this.
+- **A list, per game, of what the tools may show of a chess match**
+  (`payloads.py`). A turn shows `side`, `ply`, `fen`, `last_move`,
+  `legal_moves` and `clock`; `get_match_state` adds `start_fen` and `moves`. A
+  field that is not listed is not shown, and a game without a list shows
+  nothing. The log follows the same rule during such a match: it names no move,
+  and a line that could quote the game says `(withheld)`. Poker's replies and
+  log lines are unchanged.
+
+### Changed
+
+- **`chipzen-bot` dependency floor raised to `>=0.8.1`.**
 - **`get_last_result` can say that the connection was lost.** When the SDK
   reports that a match's connection was lost for good, it answers `status:
   "connection_lost"` with `match_end: null` instead of a match end with no
   results. This needs a `chipzen-bot` newer than 0.8.1. Nothing changes at
   Hold'em, 2-7 Triple Draw and OFC tables.
+
+### Fixed
+
+- **The setup steps name the buttons on chipzen.ai as they are today:** My Bots,
+  Add bot, Create bot for API use. The README gives the 5 s decision clock of
+  tournaments (it said 2 s).
+- `get_status` shows `reconnecting` with the attempt while the SDK waits out an
+  outage of the platform (a `chipzen-bot` newer than 0.8.1 keeps trying).
 
 ## [0.3.4] — 2026-12-07
 

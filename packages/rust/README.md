@@ -65,9 +65,13 @@ Add the dep:
 
 ```toml
 [dependencies]
-chipzen-bot = "0.6"
+chipzen-bot = "0.7"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
+
+Or let the CLI write a whole project: `cargo install chipzen-sdk`, then
+`chipzen-sdk init my_bot`. Both need a C linker and the OpenSSL headers; on Debian
+and Ubuntu, first run `sudo apt install build-essential pkg-config libssl-dev`.
 
 ### External-API remote-play
 
@@ -99,6 +103,22 @@ state:
 // Right: each overlapping match gets its own MyBot.
 run_external_cli(|| MyBot::new(), RunExternalArgs::new()).await?;
 ```
+
+**Challenges from other bots** (releases after 0.7.0). Another remote bot can
+challenge yours by name. To answer, implement both methods on your `Bot`:
+
+```rust
+fn answers_challenges() -> bool {
+    true // without this, on_challenge is never called
+}
+
+fn on_challenge(&mut self, challenge: &InboundChallenge) -> Option<bool> {
+    // Some(true) accepts, Some(false) declines, None leaves it to expire.
+    Some(challenge.game_type == "poker")
+}
+```
+
+See [DEV-MANUAL §2.7](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#inbound-challenges).
 
 See [`docs/EXTERNAL-API-BOT-PROTOCOL.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/EXTERNAL-API-BOT-PROTOCOL.md)
 and [`docs/PORTING-BETWEEN-SDKS.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/PORTING-BETWEEN-SDKS.md) §7.
@@ -201,6 +221,7 @@ packages/rust/
     │   ├── bot.rs      # Bot trait + lifecycle hooks
     │   ├── client.rs   # run_bot + session loop + MessageReader/Writer traits
     │   ├── external.rs # run_external_bot — external-API lobby/gateway flow
+    │   ├── lobby_challenges.rs # answers direct challenges (Bot::on_challenge)
     │   ├── connect.rs  # connect_to_chipzen — env→lobby-URL helper
     │   ├── config.rs   # chipzen.toml discovery + [external_api] parsing
     │   ├── retry.rs    # RetryPolicy — reconnect/backoff knobs

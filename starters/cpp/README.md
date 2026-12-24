@@ -85,7 +85,7 @@ python scripts/check_cpp_starter.py --binary starters/cpp/build/bot   # from the
 # 4. Build the image (the platform runs linux/amd64).
 docker build --platform linux/amd64 -t my-bot:v1 .
 
-# 5. Export the upload tarball.
+# 5. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
 docker save my-bot:v1 | gzip > my-bot.tar.gz
 
 # 6. Upload via the Chipzen platform UI.
@@ -99,8 +99,8 @@ decision has 5 seconds.
 
 The starter image is about **31 MB compressed** (about 90 MB unpacked):
 `debian:12-slim`, `libssl3`, CA certificates, `dumb-init` and a stripped
-binary of under 1 MB. The upload cap is 250 MB compressed and the built image
-is capped at 200 MB. The image runs as uid 10001; review rejects an image
+binary of under 1 MB. The upload cap is 250 MB compressed and 1500 MB
+unpacked. The image runs as uid 10001; review rejects an image
 that runs as root.
 
 Check what you built:

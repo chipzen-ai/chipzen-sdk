@@ -59,12 +59,12 @@ More detail:
 ## 2. Install the SDK
 
 Big Bad Bots support is in the JavaScript SDK (`@chipzen-ai/bot`) from 0.4.0.
-The starter's `package.json` already depends on it (`"@chipzen-ai/bot": "^0.7.0"`),
+The starter's `package.json` already depends on it (`"@chipzen-ai/bot": "^0.8.0"`),
 so `npm install` in step 3 installs it. To add it to a bot folder of your own
 instead:
 
 ```bash
-npm install @chipzen-ai/bot@^0.7.0
+npm install @chipzen-ai/bot@^0.8.0
 ```
 
 ## 3. Copy the starter
@@ -160,6 +160,8 @@ Chipzen Bot Validation
   [PASS] imports: No blocked imports detected
   [PASS] bot_class: Found bot class: Rusher
   [PASS] act_method: Rusher.act() implemented
+  [PASS] dockerfile: Dockerfile starts the bot with: python3 -I -S -u /opt/chipzen/log_cap.py -- dumb-init /bot/bot
+  [PASS] entry_main: bot.js starts the bot
   [PASS] bigbadbots_dockerfile: Dockerfile starts the bot through the log-cap wrapper
   [PASS] smoke_test: Rusher instantiated
   [PASS] bigbadbots_choose_body: choose_body() answered all 10 requests legally
@@ -169,8 +171,14 @@ Chipzen Bot Validation
   [PASS] bigbadbots_state_mutation: no handler changed its state
   [PASS] bigbadbots_timing: every call answered in time (slowest 0.2ms)
 
-All checks passed! Your bot is ready to upload.
+Also test the finished package? It builds your Docker image and starts your bot, about 1 minute the first time, less after that. [Y/n]
+  [PASS] package: it connected after 0.7 s and answered all 14 recorded questions in time (slowest 3 ms)
+
+All checks passed, on your folder and on the finished package. Your bot is ready to upload.
 ```
+
+The last question needs Docker; see
+[DEV-MANUAL.md section 4.3](DEV-MANUAL.md#43-the-package-check).
 
 `validate` sees `BigBadBotsBot` and runs the Big Bad Bots checks: it hands
 each of your four methods real `turn_request`s from recorded matches (the
@@ -188,7 +196,7 @@ you that.
 ## 7. Build and export
 
 ```bash
-docker build -t my-bot:v1 .
+docker build --platform linux/amd64 -t my-bot:v1 .
 docker save my-bot:v1 | gzip > my-bot.tar.gz
 ls -lh my-bot.tar.gz
 ```
@@ -201,8 +209,8 @@ your folder), which caps how much your bot can log in one match and drops the
 rest. The starter's Dockerfile already makes it the image's ENTRYPOINT, so do
 not change the ENTRYPOINT or `log_cap.py`; put your own bot command in `CMD`.
 
-The upload cap is **250 MB compressed** (the built image is separately capped
-at **200 MB**); this image is roughly 130 MB. The image must run as a
+The upload cap is **250 MB compressed** and 1500 MB unpacked; this image is
+roughly 85 MB compressed. The image must run as a
 non-root user; the starter's Dockerfile already sets one. To check:
 
 ```bash

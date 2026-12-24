@@ -33,8 +33,12 @@ from __future__ import annotations
 import copy
 import functools
 import json
+import os
+import platform
+import subprocess
+import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -46,6 +50,7 @@ from chipzen.chess import (
     parse_chess_turn_request,
 )
 from chipzen.chess_bot import MoveListBot
+from chipzen.chess_uci import ENGINE_ENV, UciBridgeBot, UciEngineError
 from chipzen.fogofwar import parse_fogofwar_turn_request
 from chipzen.models import Action
 
@@ -67,6 +72,12 @@ _PARSERS: dict[str, Callable[[Mapping[str, Any]], Any]] = {
 
 #: Layer 1 cap on a bot message, as sent (TRANSPORT-PROTOCOL section 3.5).
 MAX_BOT_MESSAGE_BYTES = 4096
+
+#: The moves of one seat in a long game. A bank that lasts this many is enough.
+LONG_GAME_MOVES = 80
+#: With a tenth of the bank left, a bot that spends more than a tenth of that on
+#: one move does not adapt to its clock.
+LOW_BANK_DIVISOR = 10
 
 
 def judge_answer(request: Mapping[str, Any], message: object) -> tuple[str, str | None]:
@@ -133,6 +144,50 @@ def _answer_of(bot: ChipzenBot, state: Any) -> object:
     return answer
 
 
+def _bank_warning(
+    bot: ChipzenBot,
+    parse: Callable[[Mapping[str, Any]], Any],
+    requests: Sequence[Mapping[str, Any]],
+    spent: Sequence[tuple[float, int]],
+) -> str | None:
+    """Why the bank would not last for a long game, or ``None`` if it would.
+
+    ``spent`` has, per answer, the bank it used (ms) and its request's index. The
+    recorded requests have a full bank, so a bot that seems to spend too much is
+    asked one of them again with little bank left: an engine that shares out its
+    clock slows down there.
+    """
+    mean_ms = sum(ms for ms, _ in spent) / len(spent)
+    slow = sorted(item for item in spent if item[0] > 0)
+    if not slow:
+        return None
+    request = copy.deepcopy(dict(requests[slow[len(slow) // 2][1]]))
+    clock = request["state"]["clock"]
+    bank_ms = clock["my_bank_ms"]
+    if mean_ms * LONG_GAME_MOVES <= bank_ms:
+        return None
+    low_ms = bank_ms // LOW_BANK_DIVISOR
+    clock["my_bank_ms"] = low_ms
+    request["timeout_ms"] = clock["window_ms"] + low_ms
+    state = parse(request)
+    start = time.perf_counter()
+    try:
+        _answer_of(bot, state)
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:  # noqa: BLE001 - SystemExit included, on purpose
+        return f"with {low_ms / 1000:g}s of the bank left the bot raised {_short(exc)}"
+    used_ms = (time.perf_counter() - start) * 1000 - clock["window_ms"]
+    if used_ms * LOW_BANK_DIVISOR <= low_ms:
+        return None
+    return (
+        f"the bank would run out in a long game: a move uses {mean_ms:.0f}ms of it on average, "
+        f"so {bank_ms / 1000:g}s last about {bank_ms / mean_ms:.0f} moves, and with "
+        f"{low_ms / 1000:g}s left a move still used {used_ms:.0f}ms. Spend less when "
+        "state.clock.my_bank_ms is low"
+    )
+
+
 def _snapshot(state: Any) -> str:
     return json.dumps(state.to_state(), sort_keys=True)
 
@@ -162,11 +217,11 @@ def run_chess_checks(
     rejected: list[str] = []
     crashes: list[str] = []
     mutated: list[str] = []
-    slow: list[str] = []
+    spent: list[tuple[float, int]] = []
     over_budget: list[str] = []
     margin = getattr(bot, "send_margin_ms", 150)
-    for pair in data["pairs"]:
-        request = pair["request"]
+    requests = [pair["request"] for pair in data["pairs"]]
+    for index, request in enumerate(requests):
         where = str(request.get("request_id"))
         try:
             state = parse(request)
@@ -188,8 +243,7 @@ def run_chess_checks(
             mutated.append(where)
         if elapsed_ms > state.timeout_ms - margin:
             over_budget.append(f"{where}: {elapsed_ms:.0f}ms")
-        elif elapsed_ms > state.clock.window_ms:
-            slow.append(f"{where}: {elapsed_ms:.0f}ms")
+        spent.append((max(0.0, elapsed_ms - state.clock.window_ms), index))
         verdict, code = judge_answer(request, answer)
         if verdict != "ok":
             rejected.append(f"{where} ({state.side}): {_short(answer, 60)} -> {code}")
@@ -237,13 +291,14 @@ def run_chess_checks(
                 f"so the SDK would send the fallback move: {'; '.join(over_budget[:3])}",
             )
         )
-    elif slow:
+    elif spent and (warning := _bank_warning(bot, parse, requests, spent)):
+        results.append(("warn", f"{game}_timing", warning))
+    elif used := sum(1 for ms, _ in spent if ms > 0):
         results.append(
             (
-                "warn",
+                "pass",
                 f"{game}_timing",
-                f"{len(slow)} answers took longer than the free window, so each spends bank: "
-                f"{'; '.join(slow[:3])}",
+                f"The bank lasts for a long game ({used} answers used some of it)",
             )
         )
     else:
@@ -251,4 +306,226 @@ def run_chess_checks(
     return results
 
 
-__all__ = ["judge_answer", "judge_turn_action", "load_fixtures", "run_chess_checks"]
+def why_engine_failed(command: Sequence[str]) -> tuple[str, int | None]:
+    """Start an engine that failed once more, for the reason: a text and its exit code.
+
+    The bridge drops the engine's stderr, and that is where the reason is.
+    ``chess-pack`` runs this inside the image too.
+    """
+    try:
+        done = subprocess.run(
+            list(command),
+            input=b"uci\nquit\n",
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=10,
+        )
+    except subprocess.TimeoutExpired:
+        return (
+            "it runs, but does not answer 'uci' with 'uciok' and 'isready' with 'readyok' "
+            "within 10 seconds"
+        ), None
+    except OSError as problem:
+        return str(problem), None
+    return done.stderr.decode("utf-8", "replace").strip()[-600:], done.returncode
+
+
+def explain_engine_failure(why: str, code: int | None, *, in_image: bool) -> str:
+    """What :func:`why_engine_failed` found, and what to do about it."""
+    if code is not None and code < 0:
+        why = f"{why} (stopped by signal {-code})".strip()
+        if code == -4:
+            why += (
+                ": it uses instructions this processor does not have. Build for the x86-64 baseline"
+            )
+    where = "in the image" if in_image else "on this computer"
+    message = f"The engine does not start {where}: {why or f'it exited with code {code}'}."
+    if "No such file" in why:
+        message += (
+            " The file is there, so what is missing is the program that starts it: a script's "
+            "interpreter, or the loader of an engine built for another C library, such as musl. "
+            "Link the engine statically (-static)."
+        )
+    elif "shared librar" in why or code == 127:
+        message += (
+            f" {'The image' if in_image else 'This computer'} does not have every library it "
+            "needs. Link the engine statically (-static)."
+        )
+    return message
+
+
+#: Where the bot's folder is inside the image (the starters' WORKDIR).
+_IMAGE_BOT_DIR = "/bot/"
+
+
+def _other_computer() -> str | None:
+    """What this computer is, when it is not the Linux x86-64 of a chess seat."""
+    machine = platform.machine()
+    if sys.platform == "win32":
+        return "Windows"
+    if sys.platform == "darwin":
+        return "macOS"
+    if sys.platform == "linux" and machine.lower() in ("x86_64", "amd64"):
+        return None
+    return f"{platform.system()} on {machine}"
+
+
+def _engine_did_not_start(
+    command: Sequence[str], problem: UciEngineError, shown: str
+) -> tuple[Severity, str]:
+    """Why no engine started here. Only a good Linux engine on another system is a warning."""
+    # Imported here: chess-pack also runs this module's source inside an image,
+    # next to the SDK release in it, which can be older.
+    from chipzen.chess_pack import PackError, check_engine_file
+
+    untested = "so no move was tested"
+    if not command:
+        return "fail", f"{problem}, {untested}."
+    engine = Path(command[0])
+    error = problem.__cause__
+    if isinstance(error, OSError):
+        if not engine.exists():
+            return "fail", (
+                f"There is no engine file at {shown} on this computer, {untested}. If your image "
+                f"installs it there, set {ENGINE_ENV} to a build of the same engine that runs here."
+            )
+        computer = _other_computer()
+        if computer is not None:
+            try:
+                check_engine_file(engine)
+                with engine.open("rb") as file:
+                    script = file.read(2) == b"#!"
+            except (PackError, OSError):
+                pass  # not a seat's engine: the general message below
+            else:
+                if not script or computer == "Windows":
+                    return "warn", (
+                        f"YOUR ENGINE WAS NOT TESTED. {shown} is a Linux "
+                        f"{'script' if script else 'program'}, and this computer ({computer}) "
+                        "cannot run it. Not checked: that the engine starts, that it finds the "
+                        "files it loads, that its moves are legal, and that it answers in time. "
+                        "To check them, start Docker and run `chipzen-sdk validate <folder> "
+                        "--package-check`, which runs the engine inside your image "
+                        "(`chipzen-sdk chess-pack <engine>` does too)."
+                    )
+        if isinstance(error, PermissionError) and not os.access(engine, os.X_OK):
+            return "fail", f"{shown} is not executable, {untested}. Run: chmod +x {shown}"
+    message = explain_engine_failure(*why_engine_failed(command), in_image=False)
+    return "fail", f"{message} No move was tested."
+
+
+def run_uci_engine_checks(
+    bot: UciBridgeBot, bot_dir: Path | None, *, game: str = "chess"
+) -> list[tuple[Severity, str, str]]:
+    """:func:`run_chess_checks` with the bot's UCI engine really running.
+
+    ``engine_path`` names the engine's place in the image (``/bot/engine/engine``),
+    so here the bot folder stands in for ``/bot``. ``CHIPZEN_UCI_ENGINE`` still wins.
+    Adds a ``chess_engine`` result: a failure when no engine starts (the moves
+    are then not checked: they would all be the SDK's fallback), or when the
+    engine gave no usable move on more than half of the requests. A Linux engine on
+    a computer that cannot run one is a warning, because nothing is wrong with it;
+    see :func:`engine_not_tested`.
+    """
+    name = f"{game}_engine"
+    if getattr(bot, "clock_times", False) and not hasattr(UciBridgeBot, "clock_times"):
+        # Only inside an image, whose SDK can be older than this module.
+        return [
+            (
+                "fail",
+                name,
+                "bot.py sets clock_times, but the chipzen-bot in the image is too old to know "
+                "it, so the engine would get go movetime. Ask for a newer chipzen-bot in "
+                "requirements.txt. No move was tested.",
+            )
+        ]
+    path = bot.engine_path or ""
+    shown = ""
+    if bot_dir is not None and path.startswith(_IMAGE_BOT_DIR) and not Path(path).exists():
+        local = bot_dir.resolve() / path.removeprefix(_IMAGE_BOT_DIR)
+        if not local.is_file() and not os.environ.get(ENGINE_ENV):
+            shown = local.relative_to(bot_dir.resolve()).as_posix()
+            return [
+                (
+                    "fail",
+                    name,
+                    f"No engine at {shown} in the bot folder, so nothing was tested and the image "
+                    "would not have one either. Put your engine there, built for Linux x86-64.",
+                )
+            ]
+        # On the instance only: the bot's class keeps the image's path.
+        bot.engine_path = str(local)  # type: ignore[misc]
+        if not os.environ.get(ENGINE_ENV):
+            from chipzen.chess_pack import PackError, check_engine_file
+
+            shown = local.relative_to(bot_dir.resolve()).as_posix()
+            try:
+                # The image gets this very file, so it must be right for a seat,
+                # whether or not it runs here.
+                check_engine_file(local)
+            except PackError as problem:
+                return [("fail", name, f"{problem} No move was tested.")]
+    command: list[str] = []
+    try:
+        command = bot.engine_command()
+        with bot._lock:
+            bot._ensure_engine()
+    except UciEngineError as exc:
+        severity, message = _engine_did_not_start(
+            command, exc, shown or (command[0] if command else "")
+        )
+        return [(severity, name, message)]
+
+    fallbacks = 0
+    original = bot.fallback_move
+
+    def counted(state: Any) -> str:
+        nonlocal fallbacks
+        fallbacks += 1
+        return original(state)
+
+    bot.fallback_move = counted  # type: ignore[method-assign]
+    try:
+        results = run_chess_checks(bot, game=game)
+    finally:
+        del bot.fallback_move
+        bot.close_engine()
+
+    asked = len(load_fixtures(game)["pairs"])
+    if fallbacks:
+        severity = "fail" if fallbacks * 2 > asked else "warn"
+        message = (
+            f"The engine started ({command[0]}) but gave no usable move on {fallbacks} of {asked} "
+            "requests, so the SDK played its fallback move there. See the messages above."
+        )
+        if severity == "fail" and not getattr(bot, "clock_times", False):
+            message += (
+                " If the engine gives no answer at all, it may read only the clock (wtime and "
+                "btime) and not go movetime: use chess-pack's --clock-times, or set clock_times = "
+                "True in bot.py."
+            )
+        elif severity == "fail":
+            message += (
+                " The engine must answer 'go wtime <ms> btime <ms> winc <ms> binc <ms>' with "
+                "'bestmove <move>'."
+            )
+        return [(severity, name, message), *results]
+    return [("pass", name, f"The engine answered every request ({command[0]})"), *results]
+
+
+def engine_not_tested(results: Sequence[tuple[Severity, str, str]]) -> bool:
+    """Whether the engine was left out: a ``chess_engine`` warning, and no move checked."""
+    names = {name for _, name, _ in results}
+    return ("warn", "chess_engine") in {r[:2] for r in results} and "chess_move" not in names
+
+
+__all__ = [
+    "engine_not_tested",
+    "explain_engine_failure",
+    "judge_answer",
+    "judge_turn_action",
+    "load_fixtures",
+    "run_chess_checks",
+    "run_uci_engine_checks",
+    "why_engine_failed",
+]

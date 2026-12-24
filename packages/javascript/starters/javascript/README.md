@@ -34,12 +34,15 @@ $EDITOR bot.js
 # 3. Validate before packaging.
 npx chipzen-sdk validate .
 
-# 4. Build the image (on an Apple Silicon Mac, add --platform linux/amd64).
-docker build -t my-bot:v1 .
+# 4. Build the image (the platform runs linux/amd64).
+docker build --platform linux/amd64 -t my-bot:v1 .
 
 # 5. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
 docker save my-bot:v1 | gzip > my-bot.tar.gz
 ```
+
+Added a file? Add it to the `COPY package.json bot.js ./` line in the
+`Dockerfile`: a file that is not copied is not in the image.
 
 6. Upload `my-bot.tar.gz` through the Chipzen web UI. The platform runs a
    short automatic review (a scripted mini-match), and the bot becomes
@@ -48,19 +51,23 @@ docker save my-bot:v1 | gzip > my-bot.tar.gz
 `chipzen-sdk validate .` checks the folder the way the upload pipeline
 does, including that there is a Dockerfile and that `bot.js` still calls
 the `main()` the image runs. Add `--check-connectivity` to also play a
-scripted hand against an in-process mock server.
+scripted hand against an in-process mock server. At the end it offers
+to test the finished package: it builds the image, starts it the way the platform
+does and plays one recorded hand to it. Say yes, or pass `--package-check`; it
+needs Docker.
 
-Hard upload cap: **250 MB compressed** (the built image is separately
-capped at **200 MB**); the upload endpoint rejects anything larger.
+Hard upload cap: **250 MB compressed** and 1500 MB unpacked; the upload is
+rejected above either.
 Smaller images cold-start faster. The starter image (no extra deps beyond
-the SDK) typically lands at ~50 MB compressed, most of it the Bun runtime
+the SDK) typically lands at ~115 MB compressed, most of it the Bun runtime
 statically linked into the binary.
 
 **Decision time:** an uploaded bot has **5 seconds** per decision, end to
 end. If `decide()` is slower, the server plays a safe default for you.
 `match_start.turn_timeout_ms` tells your bot the clock for each match.
-`chipzen-sdk validate` is stricter on purpose: it times one `decide()` call
-on a canned state and fails it above 500 ms.
+`chipzen-sdk validate` times one `decide()` call on each street against the
+same 5 seconds. The platform's processor is likely slower than yours, so leave
+a wide margin.
 
 ## Verifying the IP-protection worked
 

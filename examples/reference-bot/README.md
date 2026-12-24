@@ -55,7 +55,7 @@ deps.
 From this directory:
 
 ```bash
-docker build -t reference-bot:test .
+docker build --platform linux/amd64 -t reference-bot:test .
 ```
 
 Export for upload:
@@ -64,6 +64,8 @@ Export for upload:
 docker save reference-bot:test | gzip > reference-bot.tar.gz
 ls -lh reference-bot.tar.gz   # expect < 50 MB
 ```
+
+On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
 
 ## Upload via the frontend
 

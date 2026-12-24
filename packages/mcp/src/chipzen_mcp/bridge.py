@@ -35,10 +35,12 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Coroutine
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
 from chipzen import Action, Bot, GameState
+from chipzen.bot import ChipzenBot
 
 from chipzen_mcp.config import McpConfig
 
@@ -64,6 +66,14 @@ DEFAULT_SAFETY_MARGIN_MS = 1_500
 #: N most-recently-resulted finished matches are kept, so ``last_result()``'s
 #: "most recent across all matches" answer is always retained.
 MAX_FINISHED_MATCHES = 50
+
+#: The ``game_type`` of :class:`BridgeBot`'s matches.
+POKER = "poker"
+
+#: The game of the match this code runs for. Set when a match's bot is made, and
+#: inherited by the match's tasks and threads; :mod:`chipzen_mcp.log_guard` reads
+#: it for each log line.
+match_game: ContextVar[str] = ContextVar("match_game", default=POKER)
 
 #: Outcomes of :meth:`TurnRegistry.submit_action` (mapped 1:1 onto ``act``'s
 #: response by :func:`chipzen_mcp.server.act_impl`).
@@ -118,19 +128,21 @@ class TurnSnapshot:
     published_at: float
     deadline_at: float
     state: dict[str, Any]
+    #: More of the state, for ``get_match_state`` only. Poker has none.
+    detail: dict[str, Any] = field(default_factory=dict)
 
     def remaining_ms(self, now: float | None = None) -> int:
         """Milliseconds until the bridge's local fallback deadline (>= 0)."""
         now = time.time() if now is None else now
         return max(0, int((self.deadline_at - now) * 1000))
 
-    def to_payload(self) -> dict[str, Any]:
+    def to_payload(self, *, detail: bool = False) -> dict[str, Any]:
         """JSON-safe view returned by ``wait_for_turn`` / ``get_match_state``."""
         return {
             "match_id": self.match_id,
             "request_id": self.request_id,
             "remaining_ms": self.remaining_ms(),
-            "state": self.state,
+            "state": {**self.state, **self.detail} if detail else self.state,
         }
 
 
@@ -153,6 +165,23 @@ class _PendingTurn:
     cancelled: bool = False
 
 
+@dataclass
+class TurnDecision:
+    """Which move answers one turn of a move-list game, and who chose it.
+
+    One per ``request_id``, made under the registry's lock, so ``act`` and the
+    bridge's fallback can never both answer a turn.
+    """
+
+    move: str
+    fallback: bool
+    #: The SDK has sent an answer to this turn. If it asks for a move after
+    #: that, the answer was rejected.
+    sent: bool = False
+    #: Moves sent for this turn before, and rejected.
+    rejected: list[str] = field(default_factory=list)
+
+
 #: Per-match gateway connection states surfaced in match summaries.
 #: ``pending`` (dispatched, gateway not opened yet) -> ``connected`` ->
 #: possibly ``reconnecting`` (mid-match drop, resume in progress) ->
@@ -169,6 +198,7 @@ class _MatchRecord:
     """Everything the registry tracks for one match."""
 
     match_id: str
+    game_type: str = POKER
     rated: bool | None = None
     hand_number: int = 0
     connection: str = MATCH_CONN_PENDING
@@ -181,14 +211,18 @@ class _MatchRecord:
     #: The connection was lost for good: ``match_end`` is the relay's and holds
     #: no result.
     connection_lost: bool = False
+    #: A step game only: the SDK has stopped playing it, with or without a result.
+    seat_closed: bool = False
     #: Registry-wide monotonic rank of this match's most recent result
     #: (round result or match end). 0 means "no result yet". Used to answer
     #: "most recent across all matches" by recency of the RESULT rather than
     #: by dict-insertion order of the match (chipzen-ai/Chipzen#3884).
     result_seq: int = 0
+    #: Move-list games only: how each turn so far was decided, by ``request_id``.
+    decisions: dict[str, TurnDecision] = field(default_factory=dict)
 
     def to_summary(self) -> dict[str, Any]:
-        return {
+        summary = {
             "match_id": self.match_id,
             "rated": self.rated,
             "hand_number": self.hand_number,
@@ -198,6 +232,9 @@ class _MatchRecord:
             "my_turn": self.pending is not None,
             "finished": self.match_end is not None,
         }
+        if self.game_type != POKER:
+            summary["game_type"] = self.game_type
+        return summary
 
 
 class TurnRegistry:
@@ -234,13 +271,17 @@ class TurnRegistry:
         *,
         rated: bool | None = None,
         turn_timeout_ms: int | None = None,
+        game_type: str | None = None,
     ) -> None:
         """Record a match the platform dispatched to us.
 
         ``turn_timeout_ms`` is the match's announced decision clock (from
         ``match_start``; the casual agent division advertises + enforces
         ~30s per chipzen-ai/Chipzen#3750), surfaced in match summaries so
-        the agent can see the clock it is playing under.
+        the agent can see the clock it is playing under. At a move-list game
+        it is the latest request's clock, so it changes from move to move.
+
+        ``game_type`` is given by the bridges of every game but poker.
         """
         with self._lock:
             record = self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
@@ -248,6 +289,49 @@ class TurnRegistry:
                 record.rated = rated
             if turn_timeout_ms is not None:
                 record.turn_timeout_ms = turn_timeout_ms
+            if game_type is not None:
+                record.game_type = game_type
+
+    def _live_step_match(self) -> _MatchRecord | None:
+        """The step game being played, if any. Caller MUST hold ``self._lock``."""
+        for record in self._matches.values():
+            over = (
+                record.seat_closed
+                or record.match_end is not None
+                or record.connection == MATCH_CONN_ABANDONED
+            )
+            if record.game_type != POKER and not over:
+                return record
+        return None
+
+    def live_step_match(self) -> tuple[str, str] | None:
+        """``(match_id, game_type)`` of the step game being played, if any."""
+        with self._lock:
+            live = self._live_step_match()
+            return None if live is None else (live.match_id, live.game_type)
+
+    def take_step_match(self, match_id: str, game_type: str) -> str | None:
+        """Take a step game on, unless another one is being played.
+
+        Returns the id of that other match, and then forgets ``match_id``.
+        """
+        with self._lock:
+            offered = self._matches.pop(match_id, None) or _MatchRecord(match_id=match_id)
+            live = self._live_step_match()
+            if live is not None:
+                return live.match_id
+            offered.game_type = game_type
+            offered.seat_closed = False
+            self._matches[match_id] = offered
+            return None
+
+    def close_seat(self, match_id: str) -> None:
+        """The SDK no longer plays this step game."""
+        with self._lock:
+            record = self._matches.get(match_id)
+            if record is not None:
+                record.seat_closed = True
+                self._turn_available.notify_all()
 
     def set_match_connection(
         self, match_id: str, state: str, *, attempt: int | None = None
@@ -265,6 +349,9 @@ class TurnRegistry:
         NOT registered as pending: a ``turn_request`` that lands mid-teardown
         must not park the session thread on an event nobody will ever set
         (chipzen-ai/Chipzen#3900).
+
+        So is one for a turn of a move-list game that is decided already: it
+        carries the move that was chosen, and ``act`` never sees the turn.
         """
         pending = _PendingTurn(snapshot=snapshot)
         with self._turn_available:
@@ -275,6 +362,11 @@ class TurnRegistry:
             record = self._matches.setdefault(
                 snapshot.match_id, _MatchRecord(match_id=snapshot.match_id)
             )
+            decision = record.decisions.get(snapshot.request_id)
+            if decision is not None:
+                pending.action = Action.move(decision.move)
+                pending.event.set()
+                return pending
             record.last_turn = snapshot
             record.pending = pending
             record.hand_number = int(snapshot.state.get("hand_number", record.hand_number))
@@ -287,6 +379,77 @@ class TurnRegistry:
             record = self._matches.get(match_id)
             if record is not None:
                 record.pending = None
+
+    def cancel_turn(self, match_id: str, request_id: str | None = None) -> bool:
+        """Take the pending turn back, so that ``act`` can no longer answer it.
+
+        ``request_id`` limits this to that turn. Wakes the bridge that waits
+        for the answer. ``False`` when there was nothing to take back: the turn
+        was answered, or is gone already.
+        """
+        with self._lock:
+            record = self._matches.get(match_id)
+            if record is None or record.pending is None:
+                return False
+            pending = record.pending
+            if request_id is not None and pending.snapshot.request_id != request_id:
+                return False
+            record.pending = None
+        pending.cancelled = True
+        pending.event.set()
+        return True
+
+    def decide_fallback(
+        self,
+        match_id: str,
+        request_id: str,
+        pick: Callable[[list[str]], str],
+        *,
+        sdk_asks: bool = False,
+    ) -> tuple[str, bool]:
+        """The move to send for a turn of a move-list game when time has run out.
+
+        ``(move, is_new_fallback)``. A turn that ``act`` answered first keeps
+        the agent's move, and one that already fell back keeps that move.
+        Otherwise ``pick`` chooses, given the moves that were rejected for this
+        turn, and ``act`` can no longer answer it.
+
+        ``sdk_asks``: the SDK wants a move to send now. If it has sent one for
+        this turn before, that one was rejected.
+        """
+        with self._lock:
+            record = self._matches.get(match_id)
+            if record is None or record.match_end is not None:
+                return pick([]), False  # over: nothing is sent any more
+            last = record.decisions.get(request_id)
+            if last is not None and not (sdk_asks and last.sent):
+                return last.move, False
+            rejected = [] if last is None else [*last.rejected, last.move]
+            move = pick(rejected)
+            # The SDK reports an answer as sent only once a turn; whatever it
+            # asks for after a rejection it sends at once.
+            record.decisions[request_id] = TurnDecision(
+                move, fallback=True, sent=last is not None, rejected=rejected
+            )
+            pending = record.pending
+            if pending is not None and pending.snapshot.request_id == request_id:
+                record.pending = None
+                pending.cancelled = True
+                pending.event.set()
+            return move, True
+
+    def answer_sent(self, match_id: str) -> None:
+        """The SDK sent the answer to the latest decided turn of ``match_id``."""
+        with self._lock:
+            record = self._matches.get(match_id)
+            if record is not None and record.decisions:
+                record.decisions[next(reversed(record.decisions))].sent = True
+
+    def decision(self, match_id: str, request_id: str) -> TurnDecision | None:
+        """How the turn ``request_id`` of a move-list game was decided, if it was."""
+        with self._lock:
+            record = self._matches.get(match_id)
+            return None if record is None else record.decisions.get(request_id)
 
     def close(self) -> int:
         """Cancel every pending turn and refuse new ones (shutdown).
@@ -351,6 +514,7 @@ class TurnRegistry:
             record.last_turn = None
             record.result_seq = self._next_result_seq()
             self._evict_finished_over_cap()
+            self._turn_available.notify_all()  # for wait_for_match_turn
 
     def _evict_finished_over_cap(self) -> None:
         """Evict oldest FINISHED matches beyond ``MAX_FINISHED_MATCHES``.
@@ -393,6 +557,29 @@ class TurnRegistry:
                     return None
                 self._turn_available.wait(timeout=remaining)
 
+    def wait_for_match_turn(
+        self, match_id: str, timeout_s: float
+    ) -> tuple[TurnSnapshot | None, bool]:
+        """Block until ``match_id`` has a pending turn or no more turns: ``(turn, over)``.
+
+        ``over`` is true when the match has ended, its seat or the registry is closed.
+        ``(None, False)`` is a timeout.
+        """
+        deadline = time.monotonic() + max(0.0, timeout_s)
+        with self._turn_available:
+            while True:
+                record = self._matches.get(match_id)
+                if self._closed or record is None:
+                    return None, True
+                if record.match_end is not None or record.seat_closed:
+                    return None, True
+                if record.pending is not None:
+                    return record.pending.snapshot, False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None, False
+                self._turn_available.wait(timeout=remaining)
+
     def submit_action(self, match_id: str, action: Action, *, request_id: str | None = None) -> str:
         """Answer the pending turn for ``match_id``.
 
@@ -427,9 +614,19 @@ class TurnRegistry:
             if request_id is not None and pending.snapshot.request_id != request_id:
                 return SUBMIT_STALE_TURN
             record.pending = None
+            if record.game_type != POKER:
+                record.decisions[pending.snapshot.request_id] = TurnDecision(
+                    str(action.params["move"]), fallback=False
+                )
         pending.action = action
         pending.event.set()
         return SUBMIT_ACCEPTED
+
+    def game_type(self, match_id: str) -> str | None:
+        """The game ``match_id`` is a match of (``None`` if unknown)."""
+        with self._lock:
+            record = self._matches.get(match_id)
+            return None if record is None else record.game_type
 
     def pending_turn(self, match_id: str) -> tuple[str, dict[str, Any]] | None:
         """``(request_id, state)`` of the turn pending on ``match_id``, if any."""
@@ -456,7 +653,7 @@ class TurnRegistry:
                 return None
             view = record.to_summary()
             view["turn"] = (
-                record.last_turn.to_payload()
+                record.last_turn.to_payload(detail=True)
                 if record.pending is not None and record.last_turn is not None
                 else None
             )
@@ -559,7 +756,7 @@ class BridgeBot(Bot):
             self._turn_timeout_ms = int(announced)
         # Surface the announced clock on the match record too, so
         # list_matches / get_match_state show what clock each match runs
-        # under (~30s for the casual agent division, 2s rated).
+        # under (~30s for house-bot practice and the rated queue, 5s in a tournament).
         self._registry.match_started(self._match_id, turn_timeout_ms=self._turn_timeout_ms)
 
     def on_reconnected(self, message: dict) -> None:
@@ -732,6 +929,9 @@ class SdkLogTap(logging.Handler):
         super().__init__(level=logging.DEBUG)
         self._registry = registry
         self._presence = presence
+        #: The match of the latest ``matched`` push. The SDK logs it right
+        #: before it makes that match's bot, on the same thread.
+        self.matched_id = ""
 
     # -- template routes ----------------------------------------------------
     # Emitted by every supported SDK (chipzen-bot >= 0.3.0).
@@ -748,6 +948,9 @@ class SdkLogTap(logging.Handler):
     # Emitted by SDKs newer than the published 0.3.0 wheel (mid-match
     # gateway reconnect); absent templates simply never fire.
     T_MATCH_RECONNECTING = "match %s: reconnecting in %.1fs (attempt %d/%d; %s)"
+    # chipzen-bot newer than 0.8.1: a try with no limit, after a session that
+    # worked or while the platform says it is not available.
+    T_LOBBY_NOT_CONNECTED = "lobby: not connected (%s); trying again in %.1fs (attempt %d)"
     T_MATCH_ABANDONED = "match %s: reconnect budget exhausted (%s); abandoning"
 
     REQUIRED_TEMPLATES: tuple[str, ...] = (
@@ -763,6 +966,7 @@ class SdkLogTap(logging.Handler):
         T_GATEWAY_CONNECTING,
     )
     OPTIONAL_TEMPLATES: tuple[str, ...] = (
+        T_LOBBY_NOT_CONNECTED,
         T_MATCH_RECONNECTING,
         T_MATCH_ABANDONED,
     )
@@ -783,6 +987,9 @@ class SdkLogTap(logging.Handler):
             elif template == self.T_LOBBY_CONNECT_FAILED:
                 attempt = f"attempt {args[2]}/{args[3]}" if len(args) >= 4 else "retrying"
                 presence.transition(LOBBY_RECONNECTING, attempt)
+            elif template == self.T_LOBBY_NOT_CONNECTED:
+                attempt = f"attempt {args[2]}" if len(args) >= 3 else "retrying"
+                presence.transition(LOBBY_RECONNECTING, attempt)
             elif template == self.T_LOBBY_EVICTED:
                 presence.transition(LOBBY_EVICTED, "replaced by a newer connection")
             elif template == self.T_LOBBY_GAVE_UP:
@@ -790,6 +997,7 @@ class SdkLogTap(logging.Handler):
             elif template == self.T_SESSION_ENDED:
                 presence.session_over("session ended")
             elif template == self.T_MATCHED and args:
+                self.matched_id = str(args[0])
                 rated = args[1] if len(args) >= 2 and isinstance(args[1], bool) else None
                 self._registry.match_started(str(args[0]), rated=rated)
             elif template == self.T_GATEWAY_CONNECTING and args:
@@ -817,8 +1025,8 @@ DEFAULT_STOP_DRAIN_GRACE_S = 5.0
 class ExternalSession:
     """Background thread running the SDK's External-API session.
 
-    Owns a thread that runs ``chipzen.run_external_bot`` with a
-    :class:`BridgeBot`-per-match factory on its own event loop. Starting the
+    Owns a thread that runs ``chipzen.run_external_bot`` with a fresh bridge
+    bot per match, picked by the match's game, on its own event loop. Starting the
     session is what puts the bot "online" in the lobby so the platform can
     dispatch matches to it.
 
@@ -987,7 +1195,7 @@ class ExternalSession:
         from chipzen import run_external_bot
 
         return run_external_bot(
-            lambda: BridgeBot(self._registry),
+            self._bots(),
             bot_id=self._config.bot_id or None,
             env=self._config.env,  # type: ignore[arg-type]
             url=self._config.lobby_url,
@@ -996,6 +1204,71 @@ class ExternalSession:
             # chipzen-ai/Chipzen#4754: declare what we can play instead of
             # leaving the platform to infer it from an absent field.
             supported_games=list(self._config.supported_games),
+        )
+
+    def _bots(self) -> Any:
+        """What makes each match's bot: one factory, or one per declared game."""
+        from chipzen_mcp.move_bridge import make_move_bridge
+
+        def poker() -> BridgeBot:
+            match_game.set(POKER)
+            return BridgeBot(self._registry)
+
+        def move_game(game_type: str) -> Callable[[], ChipzenBot]:
+            def make() -> ChipzenBot:
+                match_game.set(game_type)
+                return make_move_bridge(game_type, self._registry, match_id=self._tap.matched_id)
+
+            return make
+
+        games = self._config.supported_games
+        if set(games) == {POKER}:
+            # Not a mapping, so that a match of any other game still reaches
+            # the platform, which refuses it because it was not declared.
+            return poker
+        return {
+            game: poker if game == POKER else self._one_at_a_time(game, move_game(game))
+            for game in games
+        }
+
+    def _one_at_a_time(
+        self, game_type: str, make: Callable[[], ChipzenBot]
+    ) -> Callable[[], ChipzenBot]:
+        """``make``, for a game that only one match at a time is played of.
+
+        Each of these matches has its own clock, and one agent cannot serve two.
+        """
+
+        def make_one() -> ChipzenBot:
+            match_id = self._tap.matched_id
+            live = self._registry.take_step_match(match_id, game_type)
+            # The SDK makes the match's task right after its bot. It exists when
+            # this runs, and has not started yet.
+            asyncio.get_running_loop().call_soon(self._settle_step_match, match_id, live)
+            return make()
+
+        return make_one
+
+    def _settle_step_match(self, match_id: str, live: str | None) -> None:
+        """Follow the match's task to its end, or drop it if ``live`` is being played.
+
+        The SDK has no call to turn a match down, and the protocol no frame for
+        it. Cancelled here, the task opens no connection: the seat stays empty
+        and the platform ends the match when its wait for the players runs out.
+        """
+        # The SDK names a match's task by its id.
+        task = next((t for t in asyncio.all_tasks() if t.get_name() == match_id), None)
+        if task is None:
+            return
+        if live is None:
+            task.add_done_callback(lambda _: self._registry.close_seat(match_id))
+            return
+        task.cancel()
+        logger.warning(
+            "match %s: not taken, because match %s is still being played and this "
+            "session plays one such match at a time",
+            match_id,
+            live,
         )
 
     # -- state surfaced to get_status ------------------------------------------

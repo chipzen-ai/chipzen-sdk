@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 authors = [
-    { name = "Chipzen, Inc.", email = "support@chipzen.ai" },
+    { name = "Chipzen Ltd", email = "support@chipzen.ai" },
 ]
 keywords = ["poker", "bot", "ai", "agent", "mcp", "model-context-protocol", "chipzen"]
 classifiers = [
@@ -36,7 +36,13 @@ dependencies = [
     # Raised again to 0.4.0 for chipzen-ai/Chipzen#4754: the bridge declares
     # ``supported_games`` in the match hello, a run_external_bot parameter
     # that only exists from chipzen-bot 0.4.0 (older SDKs raise TypeError).
-    "chipzen-bot>=0.4.0",
+    # Raised again to 0.8.1 for the move bridge (chipzen-ai/Chipzen#9097),
+    # which imports ``ChessBot``. That is enough for poker. Playing chess also
+    # needs what is under "Unreleased" in packages/python/CHANGELOG.md (a bot
+    # per game on one connection, and a step game carried across a lost
+    # connection): raise this floor to the first release that has it before
+    # releasing a chipzen-mcp that offers chess.
+    "chipzen-bot>=0.8.1",
     # Official MCP Python SDK (FastMCP server). Floor 1.14: every tool now
     # sets ``title`` + ``annotations`` (FastMCP.tool() takes both from 1.10),
     # and before 1.14 FastMCP crashes registering a tool whose parameters are
@@ -73,6 +79,7 @@ dev = [
 
 [project.urls]
 Homepage = "https://chipzen.ai"
+Documentation = "https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/mcp/QUICKSTART.md"
 Repository = "https://github.com/chipzen-ai/chipzen-sdk"
 Issues = "https://github.com/chipzen-ai/chipzen-sdk/issues"
 Changelog = "https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/mcp/CHANGELOG.md"

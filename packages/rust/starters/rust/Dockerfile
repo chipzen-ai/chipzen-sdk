@@ -9,7 +9,7 @@
 #
 # See ../../IP-PROTECTION.md for what this protects (and what it doesn't).
 #
-# Build:   docker build -t my-bot:test .
+# Build:   docker build --platform linux/amd64 -t my-bot:test .
 # Export:  docker save my-bot:test | gzip > my-bot.tar.gz
 #
 # Build context for this directory should be small (Cargo.toml +

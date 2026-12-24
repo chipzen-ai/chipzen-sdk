@@ -512,7 +512,7 @@ def test_starter_runs_against_staging_or_prod(
 @pytest.mark.parametrize("name", STARTERS)
 def test_dockerfile_compiles_then_strips_source_and_runs_as_non_root(name):
     text = (STARTERS_DIR / name / "Dockerfile").read_text(encoding="utf-8")
-    assert "cythonize -i bot.py && rm bot.py" in text
+    assert "cythonize -i *.py && rm *.py" in text
     assert "COPY --from=builder /build/*.so /bot/" in text
     assert "USER 10001" in text and "useradd" in text
     # The bot runs under the platform's log-cap wrapper; the bot command is CMD.

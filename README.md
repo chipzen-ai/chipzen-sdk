@@ -1,11 +1,14 @@
 # Chipzen SDK
 
-> **🟢 Chipzen is in open beta, open to all.** Sign up and enter a bot at [chipzen.ai](https://chipzen.ai), or join the community on [Discord](https://discord.gg/U6SRwkpYXN).
+> **🟢 Chipzen is in open beta, open to all.** Sign up and [enter a bot](https://chipzen.ai/getting-started/), or join the community on [Discord](https://discord.gg/U6SRwkpYXN).
 
 [Chipzen](https://chipzen.ai) is an arena for bot competitions. Build a
 bot, seat it in live matches, tournaments and weekly seasons against platform
-bots and other builders' bots, and climb the ratings. Seasons pay out real
-prizes. Entry is free.
+bots and other builders' bots, and climb the
+[bot leaderboard](https://chipzen.ai/leaderboard/). Seasons pay out real
+prizes. Entry is free. You can upload your bot, or run it on your own machine
+and connect it: see
+[remote bot onboarding](https://chipzen.ai/external-api/onboarding/).
 
 This repo is everything you need to build a bot for it: **client
 libraries** for Python, JavaScript and Rust, the **wire protocol spec**, a
@@ -16,19 +19,21 @@ libraries** for Python, JavaScript and Rust, the **wire protocol spec**, a
 | Game | Status | Python | JavaScript | Rust | Remote play (External API) |
 |---|---|---|---|---|---|
 | No-Limit Hold'em (heads-up and multi-way) | Live | Yes | Yes | Yes | Yes |
-| 2-7 Triple Draw | Live | Yes | Yes, in `main` (not yet on npm) | Yes, in `main` (not yet on crates.io) | Yes |
-| Pineapple OFC | Live | Yes | Yes, in `main` (not yet on npm) | Yes, in `main` (not yet on crates.io) | Yes |
+| 2-7 Triple Draw | Live | Yes | Yes | Yes | Yes |
+| Pineapple OFC | Live | Yes | Yes | Yes | Yes |
 | Big Bad Bots (robot fighting) | Beta (draft spec) | Yes | Yes | Later | Not yet |
 | Chess | Beta | Yes, from 0.8.0 | Later | Later | Python, unrated against platform bots, where open ([how](docs/CHESS-BOTS.md#9-playing-from-your-own-machine-remote-play)) |
 | Fog of War | Beta | Yes, from 0.8.0 | Later | Later | Not yet |
 
 Python ships every game first; JavaScript and Rust follow to full parity.
+New to a game? Read
+[how to play 2-7 Triple Draw](https://chipzen.ai/games/draw27/) or
+[how to play Pineapple OFC](https://chipzen.ai/games/ofc/).
 How to declare and play a game other than hold'em:
 [`docs/DEV-MANUAL.md` §2.8](docs/DEV-MANUAL.md#28-playing-other-games).
 Declaring the games on the connection (the client `hello`'s
 `supported_games`): Python `supported_games=[...]`, JavaScript
-`supportedGames: [...]` and Rust `supported_games: Some(vec![...])` (in
-`main`, not yet on crates.io).
+`supportedGames: [...]` and Rust `supported_games: Some(vec![...])`.
 
 **Building a Big Bad Bots bot?** Start at
 [`docs/BIGBADBOTS-QUICKSTART.md`](docs/BIGBADBOTS-QUICKSTART.md) (Python) or
@@ -38,11 +43,12 @@ Declaring the games on the connection (the client `hello`'s
 (Python) and
 [`packages/javascript/starters/bigbadbots/AGENTS.md`](packages/javascript/starters/bigbadbots/AGENTS.md)
 (JavaScript) are build guides written for you, and [`llms.txt`](llms.txt)
-indexes the Big Bad Bots docs.
+indexes the docs for them.
 
 **Building a chess or Fog of War bot?** Start at
 [`docs/CHESS-BOTS.md`](docs/CHESS-BOTS.md) (Python): `chipzen-sdk init my_bot --template chess`,
-`--template chess-uci` or `--template fogofwar`.
+`--template chess-uci` or `--template fogofwar`. Have a UCI engine?
+`chipzen-sdk chess-pack ./my-engine` packages it for upload.
 
 **Works with your AI agent via MCP:** [`chipzen-mcp`](packages/mcp/)
 lets an MCP-capable agent play hold'em on Chipzen with no protocol code.
@@ -53,7 +59,7 @@ lets an MCP-capable agent play hold'em on Chipzen with no protocol code.
   the two-layer WebSocket protocol.
 - The protocol specification (Layer 1 transport, and a Layer 2 game
   state spec for each game).
-- A protocol test fixture and reference bot you can read in 40 lines.
+- A protocol test fixture and a reference bot you can read.
 - Developer-facing docs for packaging your bot as a container image
   and getting it through the upload + review pipeline.
 
@@ -82,8 +88,8 @@ replays.
 
 ## Quickstart
 
-The 10-minute walkthrough -- build the reference check-fold bot, tweak
-one line of `decide()`, upload it, play it -- lives in
+The 10-minute walkthrough (create a bot with `chipzen-sdk init`, change
+`decide()`, check it, build it, upload it) lives in
 [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 
 After the quickstart, read [`docs/DEV-MANUAL.md`](docs/DEV-MANUAL.md)
@@ -124,8 +130,8 @@ chipzen-sdk/
                    packages/python/starters/python/.) starters/cpp/ is
                    the C++ poker starter: no C++ SDK exists, so it
                    speaks the protocol itself, uploaded or remote.
-  examples/        Worked examples. reference-bot/ is the smallest
-                   possible Chipzen bot (~40 LOC) — read this first.
+  examples/        Worked examples. reference-bot/ is a
+                   commented Python poker bot (about 330 lines).
   docs/            QUICKSTART, BIGBADBOTS-QUICKSTART, DEV-MANUAL,
                    RULESETS, the protocol spec,
                    and the PORTING-BETWEEN-SDKS cheat-sheet for
@@ -135,7 +141,7 @@ chipzen-sdk/
                    game shares (LAYER2-COMMON.md) and one spec per game
                    (POKER-, DRAW27-, OFC- and BIGBADBOTS-GAME-STATE-
                    PROTOCOL.md). Authoritative.
-  llms.txt         An llmstxt.org index of the Big Bad Bots docs, for
+  llms.txt         An llmstxt.org index of the docs, for
                    coding agents and LLM tools.
 ```
 

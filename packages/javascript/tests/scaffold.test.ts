@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   STARTER_FILES,
@@ -12,6 +12,7 @@ import {
   starterDir,
   withProjectName,
 } from "../src/scaffold.js";
+import { main } from "../src/cli.js";
 import { validateBot } from "../src/validate.js";
 
 const PKG = path.resolve(__dirname, "..");
@@ -101,7 +102,9 @@ describe("scaffoldBot", () => {
     expect(dockerfile).toMatch(/bun build --compile --minify --sourcemap=none/);
     expect(dockerfile).toMatch(/rm bot\.js/);
     expect(dockerfile).toMatch(/FROM debian:12-slim/);
-    expect(dockerfile).toMatch(/COPY --from=builder \/build\/bot \/bot\/bot/);
+    expect(dockerfile).toMatch(/COPY --from=builder --chmod=755 \/build\/bot \/bot\/bot/);
+    // A chmod or chown of the binary in a later step stores it a second time.
+    expect(dockerfile).not.toMatch(/chown -R|chmod \+x/);
   });
 
   it("the README has the current upload flow and decision clock", async () => {
@@ -153,5 +156,53 @@ describe("scaffoldBot", () => {
       '{\n  "name": "my-bot",\n  "version": "0.2.0"\n}\n',
     );
     expect(() => withProjectName("{}", "x")).toThrow(/no "name"/);
+  });
+});
+
+describe("chipzen-sdk init", () => {
+  it("prints both ways to play", async () => {
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: string) => {
+      lines.push(line);
+    });
+    const parent = mkdtempSync(path.join(tmpdir(), "chipzen-init-"));
+    try {
+      await main(["init", "next_steps_bot", "--dir", parent]);
+    } finally {
+      log.mockRestore();
+      rmSync(parent, { recursive: true, force: true });
+    }
+    const out = lines.join("\n");
+    expect(out).toContain("docker build --platform linux/amd64 -t my-bot:v1 .");
+    expect(out).toMatch(/PowerShell corrupts the archive\.\n  docker save my-bot:v1 \| gzip/);
+    expect(out).toContain("npx chipzen-sdk run-external bot.js");
+    expect(out).toContain("chipzen.toml");
+    expect(out).toContain("[external_api]");
+  });
+
+  it.each([
+    [["init", "x", "--template", "chess"], "chess and Fog of War bots are Python only"],
+    [["init", "x", "--template", "chess-uci"], "--template chess-uci"],
+    [["init", "x", "--template", "fogofwar"], "Python only"],
+    [["init", "x", "--template", "poker"], "one starter, for poker"],
+    [["init", "x", "--nope"], "--nope"],
+    [["validate", ".", "--nope"], "--nope"],
+  ])("%j gives an error without a stack trace", async (args, text) => {
+    const lines: string[] = [];
+    const error = vi.spyOn(console, "error").mockImplementation((line: string) => {
+      lines.push(line);
+    });
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    try {
+      await expect(main(args)).rejects.toThrow("exit 2");
+    } finally {
+      error.mockRestore();
+      exit.mockRestore();
+    }
+    expect(lines[0]).toMatch(/^error: /);
+    expect(lines.join("\n")).toContain(text);
+    expect(lines.join("\n")).not.toContain("    at ");
   });
 });

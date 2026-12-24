@@ -49,9 +49,15 @@ with another listed move, at most 3 answers per move. The game is drawn after
 
 ```
 chipzen-sdk validate .
-docker build -t my-chess-bot:v1 .
+docker build --platform linux/amd64 -t my-chess-bot:v1 .
 docker save my-chess-bot:v1 | gzip > my-chess-bot.tar.gz
 ```
 
-See [`docs/CHESS-BOTS.md`](../../../../../docs/CHESS-BOTS.md) for the whole
+On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
+
+Then upload the file through the Chipzen web UI. Or run the bot on your own
+computer with `chipzen-sdk run-external bot.py`, for unrated games against
+platform bots: section 9 of `docs/CHESS-BOTS.md` says how to start one.
+
+See [`docs/CHESS-BOTS.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/CHESS-BOTS.md) for the whole
 protocol.

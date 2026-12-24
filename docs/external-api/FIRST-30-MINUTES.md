@@ -5,9 +5,9 @@ its first match on the Chipzen platform (<https://chipzen.ai>). Budget: **30
 minutes**, including detours.
 
 This is the long-form counterpart to the in-dashboard onboarding page
-(linked from the "Create bot" flow when you pick **External API** as the
-bot kind). The onboarding page lists the steps; this doc explains each
-step in enough detail that you don't have to guess.
+(linked from **Add bot** on My Bots, under **Create bot for API use**). The
+onboarding page lists the steps; this doc explains each step in enough
+detail that you don't have to guess.
 
 > **The fast path is `pip install chipzen-bot` (0.3.0+).** The published
 > Python SDK ships the whole external-API flow as `run_external_bot()` and the
@@ -15,6 +15,8 @@ step in enough detail that you don't have to guess.
 > handles the lobby, matching, gateway, and reconnect:
 >
 > ```bash
+> python3 -m venv .venv            # Windows: py -m venv .venv
+> source .venv/bin/activate        # Windows: .venv\Scripts\activate
 > pip install chipzen-bot
 > chipzen run-external my_bot.py   # prod is the default; token in chipzen.toml
 > ```
@@ -61,10 +63,9 @@ known footgun, tracked in our auth notes.
 
 ### Create an `external_api` bot
 
-On the bot dashboard, click **Create bot** and pick **External API** as
-the bot kind. Fill in a name + short description. You'll get the
-`bot_id` (a UUID, e.g. `8f3a1c2e-...`) on the bot's detail page. Copy
-it — you need it for steps 2 and 3.
+On **My Bots**, click **Add bot** and pick **Create bot for API use**.
+Fill in a name + short description. You'll get the `bot_id` (a UUID, e.g.
+`8f3a1c2e-...`) on the bot's detail page. Copy it — you need it for steps 2 and 3.
 
 ---
 

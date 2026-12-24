@@ -39,6 +39,7 @@ from chipzen.bigbadbots_bot import BigBadBotsBot, fallback_action
 from chipzen.bot import ChipzenBot
 from chipzen.client import BotDecisionError, _run_session, _StepSeat
 from chipzen.models import Action, GameState
+from chipzen.replaced import REPLACED
 
 DOC = (
     Path(__file__).resolve().parents[3] / "docs" / "protocol" / "BIGBADBOTS-GAME-STATE-PROTOCOL.md"
@@ -497,13 +498,16 @@ async def test_pending_request_on_reconnect_takes_the_bigbadbots_path():
 
 
 @pytest.mark.asyncio
-async def test_raise_sends_the_default_not_a_fold(caplog):
+async def test_raise_sends_the_default_not_a_fold(caplog, capsys):
     bot = ScriptedFighter(_raise)
     with caplog.at_level(logging.WARNING, logger="chipzen"):
         ws, end = await _play(bot, _bbb_session(_fight()))
     assert end is not None
     assert _sent_actions(ws) == ["idle"]
-    assert "sending the protocol default" in caplog.text
+    assert "Traceback" in caplog.text
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.startswith(REPLACED + "decide() crashed: ")
+    assert line.endswith("Sent idle instead.")
 
 
 class _PokerBot(ChipzenBot):
@@ -581,11 +585,11 @@ async def test_raise_is_terminal_without_safe_mode():
     "bad", [None, Action.check(), Action.bid(5), "kick_low"], ids=["none", "poker", "gearup", "str"]
 )
 @pytest.mark.asyncio
-async def test_an_answer_that_is_not_a_valid_action_is_replaced(bad, caplog):
-    with caplog.at_level(logging.ERROR, logger="chipzen"):
-        ws, _ = await _play(ScriptedFighter(lambda s: bad), _bbb_session(_fight()))
+async def test_an_answer_that_is_not_a_valid_action_is_replaced(bad, capsys):
+    ws, _ = await _play(ScriptedFighter(lambda s: bad), _bbb_session(_fight()))
     assert _sent_actions(ws) == ["idle"]
-    assert "not one of" in caplog.text
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.startswith(REPLACED + "decide() returned ") and "not one of" in line
 
 
 @pytest.mark.asyncio

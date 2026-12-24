@@ -492,7 +492,7 @@ class TestBridgeBot:
         assert last is not None and last["match_end"] is not None
 
     def test_announced_clock_surfaces_on_the_match_record(self) -> None:
-        """The match_start clock (30s casual / 2s rated, chipzen-ai/Chipzen#3750
+        """The match_start clock (30s casual / 5s tournament, chipzen-ai/Chipzen#3750
         advertises it end-to-end) must be visible in match summaries."""
         registry = TurnRegistry()
         self._started_bot(registry, timeout_ms=30000, margin_ms=0)
@@ -595,6 +595,13 @@ class TestSdkLogTap:
         snap = presence.snapshot()
         assert snap["lobby_state"] == LOBBY_RECONNECTING
         assert snap["lobby_detail"] == "attempt 2/5"
+
+    def test_a_try_without_a_limit_reports_reconnecting(self) -> None:
+        tap, _, presence = self._tap()
+        _emit(tap, SdkLogTap.T_LOBBY_NOT_CONNECTED, "boom", 60.0, 12)
+        snap = presence.snapshot()
+        assert snap["lobby_state"] == LOBBY_RECONNECTING
+        assert snap["lobby_detail"] == "attempt 12"
 
     def test_lobby_evicted_is_terminal(self) -> None:
         tap, _, presence = self._tap()

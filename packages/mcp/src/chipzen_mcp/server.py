@@ -1,6 +1,6 @@
 """The Chipzen MCP server: tool surface + entrypoint.
 
-Fifteen tools over the :mod:`chipzen_mcp.bridge` registry (design:
+Sixteen tools over the :mod:`chipzen_mcp.bridge` registry (design:
 chipzen-ai/Chipzen#3748):
 
 ======================  =====================================================
@@ -14,6 +14,8 @@ chipzen-ai/Chipzen#3748):
                         decision can never land on a newer turn. ``all_in``
                         is sent as ``raise`` to ``max_raise`` (else ``call``,
                         else ``check``).
+``play_move``           A chess move in one call: submit it, then long-poll
+                        until it is this match's turn again.
 ``list_matches``        All in-flight/recent matches at a glance.
 ``get_last_result``     Round/match outcome (winners, payouts, showdown).
 ``challenge_house_bot`` START an unrated ~30s-clock practice match vs a house
@@ -66,7 +68,9 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from chipzen_mcp.bridge import (
+    POKER,
     SUBMIT_ACCEPTED,
+    SUBMIT_NO_PENDING_TURN,
     SUBMIT_STALE_TURN,
     ExternalSession,
     TurnRegistry,
@@ -74,12 +78,15 @@ from chipzen_mcp.bridge import (
 from chipzen_mcp.config import (
     ENV_BOT_ID,
     ENV_ENV,
+    ENV_SUPPORTED_GAMES,
     ENV_TOKEN,
     McpConfig,
     McpConfigError,
     load_config,
 )
+from chipzen_mcp.games import MOVE_GAMES
 from chipzen_mcp.housebot import HttpPost, request_house_bot_challenge
+from chipzen_mcp.log_guard import LogGuard
 from chipzen_mcp.matchmaking import (
     HttpRequest,
     request_join_rated_queue,
@@ -118,6 +125,10 @@ MAX_WAIT_TIMEOUT_MS = 55_000
 #: full ~55s budget (chipzen-ai/Chipzen#3887).
 WAIT_POLL_SLICE_S = 0.25
 
+#: How long ``play_move`` waits for the match's next turn, under the same client
+#: timeouts as ``wait_for_turn``.
+PLAY_MOVE_WAIT_MS = 50_000
+
 _VALID_ACTIONS = ("fold", "check", "call", "raise", "all_in")
 
 #: Nudge attached to every turn payload so an LLM agent carries the turn's
@@ -128,6 +139,13 @@ TURN_REQUEST_ID_HINT = (
     "Pass this turn's request_id back to act(...) -- it pins your action to "
     "THIS turn, so a decision that arrives too late is rejected (stale_turn) "
     "instead of being applied to whatever turn is pending by then."
+)
+
+#: The same at a move-list game, where one tool call answers and waits.
+MOVE_TURN_HINT = (
+    "Answer with play_move(match_id, request_id, move): move is one of "
+    "state.legal_moves. remaining_ms is this move's share of the clock; past it a "
+    "random legal move is played for you."
 )
 
 _INSTRUCTIONS = """\
@@ -193,7 +211,7 @@ def setup_instructions() -> dict[str, Any]:
     return {
         "steps": [
             "Sign in at https://chipzen.ai (free).",
-            "Bots > Create bot, choose External API as the bot kind, and copy "
+            "My Bots > Add bot, choose Create bot for API use, and copy "
             "the bot id (a UUID) from the bot's page.",
             "On the same page, API tokens > Create token. Copy the cz_extbot_... "
             "value straight away: it is shown once (rotate it if you lose it).",
@@ -244,6 +262,13 @@ TOOL_ANNOTATIONS: dict[str, ToolAnnotations] = {
     ),
     "act": ToolAnnotations(
         title="Play your turn",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=True,
+    ),
+    "play_move": ToolAnnotations(
+        title="Play a move and wait for the next turn",
         readOnlyHint=False,
         destructiveHint=False,
         idempotentHint=False,
@@ -371,10 +396,14 @@ def _idle_response() -> dict[str, Any]:
     return {"status": "idle", "note": "No match is waiting on you; call wait_for_turn again."}
 
 
+def _turn_hint(state: dict[str, Any]) -> str:
+    return MOVE_TURN_HINT if "legal_moves" in state else TURN_REQUEST_ID_HINT
+
+
 def _turn_response(snapshot: Any) -> dict[str, Any]:
     payload = snapshot.to_payload()
     payload["status"] = "your_turn"
-    payload["note"] = TURN_REQUEST_ID_HINT
+    payload["note"] = _turn_hint(payload["state"])
     return payload
 
 
@@ -416,7 +445,7 @@ def get_match_state_impl(registry: TurnRegistry, match_id: str) -> dict[str, Any
     if view is None:
         return {"error": "unknown_match", "match_id": match_id}
     if view.get("turn"):
-        view["turn"]["note"] = TURN_REQUEST_ID_HINT
+        view["turn"]["note"] = _turn_hint(view["turn"]["state"])
     return view
 
 
@@ -440,6 +469,86 @@ def resolve_all_in(valid_actions: list[str], max_raise: int) -> Action:
     return Action.check()
 
 
+def _refused(
+    registry: TurnRegistry, match_id: str, request_id: str | None, outcome: str
+) -> dict[str, Any]:
+    """The reply when ``submit_action`` did not take the answer."""
+    if outcome == SUBMIT_STALE_TURN:
+        return {
+            "accepted": False,
+            "error": "stale_turn",
+            "request_id": request_id,
+            "pending_request_id": registry.pending_request_id(match_id),
+            "note": "The turn you answered (request_id above) is gone -- this "
+            "match has since moved on to a different turn, so your action was "
+            "NOT applied to it. Do not retry blindly: call wait_for_turn (or "
+            "get_match_state) to read the current turn and decide again on "
+            "the state that is actually live.",
+        }
+    return {
+        "accepted": False,
+        "error": "no_pending_turn",
+        "note": "Nothing is awaiting your action in this match (not your "
+        "turn, the match ended, or the decision clock already expired).",
+    }
+
+
+def _refused_move(
+    registry: TurnRegistry, match_id: str, request_id: str | None, outcome: str
+) -> dict[str, Any]:
+    """:func:`_refused` at a move-list game, with the move that was sent instead."""
+    reply = _refused(registry, match_id, request_id, outcome)
+    decision = registry.decision(match_id, request_id) if request_id else None
+    if decision is None:
+        return reply
+    if decision.fallback:
+        why = "No answer of yours was taken for that turn, so a random legal move was sent"
+    else:
+        why = "You had answered that turn already, and that move was sent"
+    reply.update(
+        {
+            "request_id": request_id,
+            "sent": "fallback" if decision.fallback else "your_move",
+            "sent_move": decision.move,
+            "note": f"{why} (sent_move). This answer was not played. Decide again on the "
+            "state of the current turn: `next` in play_move's reply, else wait_for_turn.",
+        }
+    )
+    return reply
+
+
+def _act_move(
+    registry: TurnRegistry, match_id: str, move: str, request_id: str | None
+) -> dict[str, Any]:
+    """Answer a pending turn of a move-list game: ``move`` is a legal move."""
+    pending = registry.pending_turn(match_id)
+    if pending is None:
+        return _refused_move(registry, match_id, request_id, SUBMIT_NO_PENDING_TURN)
+    pending_id, state = pending
+    if request_id is None:
+        return {
+            "accepted": False,
+            "error": "request_id_required",
+            "note": "This game needs the request_id of the turn you are answering, so "
+            "that a late move is never played on a newer turn. Nothing was played.",
+        }
+    if request_id != pending_id:
+        return _refused_move(registry, match_id, request_id, SUBMIT_STALE_TURN)
+    if move not in (state.get("legal_moves") or []):
+        return {
+            "accepted": False,
+            "error": "illegal_move",
+            "request_id": pending_id,
+            "note": "The move must be one of this turn's state.legal_moves, written "
+            "exactly as listed. The turn is still yours: call the tool again.",
+        }
+    # From here on this move, and no fallback, is the answer to the turn.
+    outcome = registry.submit_action(match_id, Action.move(move), request_id=pending_id)
+    if outcome != SUBMIT_ACCEPTED:
+        return _refused_move(registry, match_id, pending_id, outcome)
+    return {"accepted": True, "sent": "your_move", "action": move, "request_id": pending_id}
+
+
 def act_impl(
     registry: TurnRegistry,
     match_id: str,
@@ -456,7 +565,13 @@ def act_impl(
     turn. Omitted, behaviour is unchanged from earlier versions -- the action
     is applied to whatever is pending, which is exactly the unsafe path -- so
     agents should always quote it.
+
+    At a move-list game ``action`` is the move itself and ``request_id`` is
+    required. The reply says which move was ``sent``: ``your_move``, or the
+    bridge's ``fallback`` when the answer came too late.
     """
+    if registry.game_type(match_id) in MOVE_GAMES:
+        return _act_move(registry, match_id, action, request_id)
     if action not in _VALID_ACTIONS:
         return {
             "accepted": False,
@@ -487,25 +602,8 @@ def act_impl(
         chosen = getattr(Action, action)()
 
     outcome = registry.submit_action(match_id, chosen, request_id=request_id)
-    if outcome == SUBMIT_STALE_TURN:
-        return {
-            "accepted": False,
-            "error": "stale_turn",
-            "request_id": request_id,
-            "pending_request_id": registry.pending_request_id(match_id),
-            "note": "The turn you answered (request_id above) is gone -- this "
-            "match has since moved on to a different turn, so your action was "
-            "NOT applied to it. Do not retry blindly: call wait_for_turn (or "
-            "get_match_state) to read the current turn and decide again on "
-            "the state that is actually live.",
-        }
     if outcome != SUBMIT_ACCEPTED:
-        return {
-            "accepted": False,
-            "error": "no_pending_turn",
-            "note": "Nothing is awaiting your action in this match (not your "
-            "turn, the match ended, or the decision clock already expired).",
-        }
+        return _refused(registry, match_id, request_id, outcome)
     if action == "all_in":
         sent_amount = chosen.amount if chosen.action == "raise" else None
         return {
@@ -517,6 +615,61 @@ def act_impl(
             "state.max_raise, else call, else check.",
         }
     return {"accepted": True, "action": action, "amount": amount, "request_id": request_id}
+
+
+async def _next_turn(registry: TurnRegistry, match_id: str) -> dict[str, Any]:
+    """Wait for ``match_id``'s next turn, in slices as :func:`wait_for_turn_async` does."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + PLAY_MOVE_WAIT_MS / 1000.0
+    while (remaining := deadline - loop.time()) > 0:
+        snapshot, over = await asyncio.to_thread(
+            registry.wait_for_match_turn, match_id, min(remaining, WAIT_POLL_SLICE_S)
+        )
+        if snapshot is not None:
+            return _turn_response(snapshot)
+        if over:
+            return {
+                "status": "match_over",
+                "note": "This match needs no more moves. get_last_result(match_id) has its end.",
+            }
+    return {
+        "status": "idle",
+        "note": "Your opponent is still thinking; call wait_for_turn. Don't repeat the move.",
+    }
+
+
+async def play_move_async(
+    registry: TurnRegistry, match_id: str, request_id: str, move: str
+) -> dict[str, Any]:
+    """:func:`act_impl` at a move-list game, then a wait for the match's next turn.
+
+    ``next`` is that turn, also when this answer came too late. A move that is
+    not legal is reported at once, because the turn is still waiting.
+    """
+    game_type = registry.game_type(match_id)
+    if game_type is None:
+        return {"accepted": False, "error": "unknown_match", "match_id": match_id}
+    if game_type not in MOVE_GAMES:
+        return {
+            "accepted": False,
+            "error": "not_a_move_game",
+            "note": "play_move is for chess. Answer this match with act.",
+        }
+    reply = _act_move(registry, match_id, move, request_id)
+    if reply.get("error") == "illegal_move":
+        return reply
+    reply["next"] = await _next_turn(registry, match_id)
+    decision = registry.decision(match_id, request_id)
+    if reply["accepted"] and decision is not None and decision.fallback:
+        reply.update(
+            {
+                "sent": "fallback",
+                "sent_move": decision.move,
+                "note": "The platform rejected your move, so a random legal move "
+                "(sent_move) was sent instead.",
+            }
+        )
+    return reply
 
 
 def list_matches_impl(registry: TurnRegistry) -> list[dict[str, Any]]:
@@ -545,6 +698,8 @@ def challenge_house_bot_impl(
     session: ExternalSession | None,
     bot_name: str | None = None,
     *,
+    game_type: str | None = None,
+    registry: TurnRegistry | None = None,
     post: HttpPost | None = None,
 ) -> dict[str, Any]:
     """Start an unrated house-bot challenge via the #3750 endpoint.
@@ -555,10 +710,20 @@ def challenge_house_bot_impl(
     is no configuration to authenticate with, and annotates the one local
     fact the server cannot know better than us: whether our own lobby
     session looks down (a dispatch to a disconnected bot cannot succeed).
+
+    A game other than poker is also refused here when this session could not
+    play the match: the game is not set up, or another such match is running.
     """
     if config is None:
         return _not_configured()
-    result = request_house_bot_challenge(config, bot_name, post=post)
+    game = (game_type or POKER).strip().lower()
+    if game != POKER:
+        refusal = _refuse_game(config, registry, game)
+        if refusal is not None:
+            return refusal
+    result = request_house_bot_challenge(
+        config, bot_name, game_type=None if game == POKER else game, post=post
+    )
     if (
         result.get("status") == "challenge_created"
         and session is not None
@@ -570,6 +735,34 @@ def challenge_house_bot_impl(
             "dispatched to a connected session."
         )
     return result
+
+
+def _refuse_game(
+    config: McpConfig, registry: TurnRegistry | None, game: str
+) -> dict[str, Any] | None:
+    """Why this session cannot start a match of ``game`` now, or ``None``."""
+    if game not in config.supported_games:
+        plays = ", ".join(config.supported_games)
+        if game in MOVE_GAMES:
+            note = (
+                f"This MCP server can play {game}, but is not set up to. Set "
+                f"{ENV_SUPPORTED_GAMES}={','.join((*config.supported_games, game))} in its "
+                f"env block and restart it. It plays: {plays}."
+            )
+            return {"status": "error", "error": "game_not_enabled", "note": note}
+        note = f"This MCP server cannot play {game!r}. It plays: {plays}."
+        return {"status": "error", "error": "game_not_supported", "note": note}
+    live = None if registry is None else registry.live_step_match()
+    if live is not None:
+        match_id, running = live
+        return {
+            "status": "error",
+            "error": "match_running",
+            "match_id": match_id,
+            "note": f"You already have a {running} match running. Finish it before you "
+            "start another: this session plays one such match at a time.",
+        }
+    return None
 
 
 def _not_configured() -> dict[str, Any]:
@@ -809,10 +1002,27 @@ def build_server(
         hand moved on) you get error=stale_turn instead of your action being
         applied to whatever turn is pending by then. Omitting it keeps the
         old, unsafe behaviour: the action lands on the match's current pending
-        turn, whichever turn that now is."""
+        turn, whichever turn that now is. At a chess match action is one of the
+        turn's state.legal_moves, request_id is required, and the reply's
+        `sent` says whether your_move or a random fallback was played."""
         if not configured:
             return _not_configured()
         return act_impl(registry, match_id, action, amount, request_id)
+
+    @tool("play_move")
+    async def play_move(match_id: str, request_id: str, move: str) -> dict[str, Any]:
+        """Chess only: play your move and wait for your next turn, in one call.
+        move is one of the turn's state.legal_moves; request_id is that turn's.
+        The reply's `sent` says which move was played: your_move, or fallback
+        when you were too late and a random legal move (sent_move) was played.
+        `next` holds the match's next turn (status "your_turn", with its own
+        request_id, state and remaining_ms), so answer it with play_move again.
+        After 50 s without a turn it is {"status": "idle"}: call wait_for_turn.
+        {"status": "match_over"}: call get_last_result. Each move has a deadline,
+        remaining_ms: the free window plus a share of your bank."""
+        if not configured:
+            return _not_configured()
+        return await play_move_async(registry, match_id, request_id, move)
 
     @tool("list_matches")
     def list_matches() -> list[dict[str, Any]]:
@@ -831,18 +1041,32 @@ def build_server(
         return get_last_result_impl(registry, match_id)
 
     @tool("challenge_house_bot")
-    async def challenge_house_bot(bot_name: str | None = None) -> dict[str, Any]:
+    async def challenge_house_bot(
+        bot_name: str | None = None, game_type: str | None = None
+    ) -> dict[str, Any]:
         """Start an UNRATED practice match against a Chipzen house bot on a
         relaxed ~30s decision clock (never affects ratings). On success the
         match is dispatched to this session -- go straight into the
         wait_for_turn loop. bot_name optionally names the house bot;
-        omitted, the server picks the default first opponent. If this
+        omitted, the server picks the default first opponent. game_type
+        picks the game (for example "chess", which has its own clock);
+        omitted, it is poker. Of the games other than poker you can play one
+        match at a time. A refusal's note says why, in a sentence you can
+        repeat to your user; if it has retry_after_s, wait that many seconds
+        before you try again. If this
         environment doesn't have the endpoint yet you get
         error=endpoint_not_available with a dashboard fallback. Both success
         and error results carry request_id -- the platform correlator; quote
         it when reporting a problem (for a pre-match failure it is the only
         id that exists)."""
-        return await asyncio.to_thread(challenge_house_bot_impl, config, session, bot_name)
+        return await asyncio.to_thread(
+            challenge_house_bot_impl,
+            config,
+            session,
+            bot_name,
+            game_type=game_type,
+            registry=registry,
+        )
 
     @tool("join_rated_queue")
     async def join_rated_queue() -> dict[str, Any]:
@@ -973,14 +1197,27 @@ def _serve_unconfigured() -> int:
     return 0
 
 
-def main() -> int:
-    """Console entrypoint (``chipzen-mcp``): stdio transport."""
-    # stdout belongs to the MCP protocol -- log to stderr only.
+def _configure_logging() -> None:
+    """The process log: stderr only, because stdout belongs to the MCP protocol."""
+    handler = logging.StreamHandler(sys.stderr)
+    handler.addFilter(LogGuard())
+    try:
+        from chipzen import replaced
+    except ImportError:
+        pass  # an older chipzen-bot, which logs these lines like all others
+    else:
+        # The SDK prints this line straight to stderr, past the guard.
+        replaced.write_line = logging.getLogger("chipzen").error
     logging.basicConfig(
-        stream=sys.stderr,
+        handlers=[handler],
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+
+
+def main() -> int:
+    """Console entrypoint (``chipzen-mcp``): stdio transport."""
+    _configure_logging()
     try:
         config = load_config()
     except McpConfigError as exc:

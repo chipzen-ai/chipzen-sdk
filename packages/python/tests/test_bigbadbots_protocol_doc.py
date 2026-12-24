@@ -427,7 +427,6 @@ def _session_script() -> list[dict]:
         ),
         requests["act"],
         _one(lambda b: b.get("type") == "turn_result"),
-        msg("action_timeout", request_id="req_00030", auto_action="block"),
         msg(
             "round_result",
             round_id="f47ac10b-58cc-4372-a567-0e02b2c3d479",

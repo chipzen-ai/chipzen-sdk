@@ -14,10 +14,19 @@ import pytest
 from fake_remote_platform import TOKEN, FakeRemotePlatform, ScriptedMatch
 
 from chipzen import Action, Bot
-from chipzen.conformance import _draw27_script, _multi_turn_script, _ofc_script
+from chipzen.conformance import _draw27_script, _multi_turn_script, _ofc_script, _turn_request
 from chipzen.external import run_external_bot
 
-SCRIPTS = {"poker": _multi_turn_script, "draw27": _draw27_script, "ofc": _ofc_script}
+
+def _poker_script() -> list[dict]:
+    """The script the poker frames were frozen from: its three requests are all preflop."""
+    return [
+        _turn_request(msg["seq"], msg["request_id"]) if msg["type"] == "turn_request" else msg
+        for msg in _multi_turn_script()
+    ]
+
+
+SCRIPTS = {"poker": _poker_script, "draw27": _draw27_script, "ofc": _ofc_script}
 
 AUTHENTICATE = '{"type": "authenticate", "match_id": "m1", "token": ""}'
 HELLO = (

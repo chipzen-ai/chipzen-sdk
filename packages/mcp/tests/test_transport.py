@@ -534,7 +534,7 @@ def test_starts_without_a_token_lists_tools_and_explains_setup() -> None:
         listed = client.wait_resp(2)
         assert listed is not None and "result" in listed, listed
         tools = {tool["name"]: tool for tool in listed["result"]["tools"]}
-        assert len(tools) == 15
+        assert len(tools) == 16
         assert all(tool.get("annotations", {}).get("title") for tool in tools.values())
         assert tools["join_rated_queue"]["annotations"]["readOnlyHint"] is False
         assert tools["get_status"]["annotations"]["readOnlyHint"] is True

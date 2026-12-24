@@ -361,6 +361,15 @@ describe("Action.discard / Action.standPat", () => {
 
   it("accepts 0-based hand positions", () => {
     expect(Action.discard([0, 3]).toWire()).toEqual({ action: "draw", params: { discard: [0, 3] } });
+    // The Card objects `state.holeCards` holds go out as their text.
+    const held = [
+      { rank: "A", suit: "h" },
+      { rank: "K", suit: "d" },
+    ] as const;
+    expect(Action.discard(held).toWire()).toEqual({
+      action: "draw",
+      params: { discard: ["Ah", "Kd"] },
+    });
   });
 
   it.each([

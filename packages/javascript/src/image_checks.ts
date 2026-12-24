@@ -1,5 +1,5 @@
 /**
- * `chipzen-sdk validate` on a poker bot: can the uploaded image start it?
+ * `chipzen-sdk validate`: can the uploaded image start the bot?
  *
  * The platform runs the Docker image a builder uploads, not the folder
  * `validate` reads. A folder can pass every check on `decide()` and still
@@ -23,7 +23,11 @@ import path from "node:path";
 import { dockerfileInstructions } from "./bigbadbots_dockerfile.js";
 import type { ValidationResult } from "./validate.js";
 
-const STARTER_HINT =
+const BIGBADBOTS_STARTER_HINT =
+  "Copy from the Big Bad Bots starter, packages/javascript/starters/bigbadbots/rusher in " +
+  "the SDK repo (https://github.com/chipzen-ai/chipzen-sdk).";
+
+const POKER_STARTER_HINT =
   "Run `npx -p @chipzen-ai/bot chipzen-sdk init <name>` for a fresh project to copy " +
   "from (it writes the JavaScript starter, packages/javascript/starters/javascript in " +
   "the SDK repo).";
@@ -91,12 +95,14 @@ async function readIfFile(p: string): Promise<string | null> {
   }
 }
 
-/** The `dockerfile` and `entry_main` results for a poker bot folder. */
-export async function checkPokerImage(
+/** The `dockerfile` and `entry_main` results for a bot folder, whichever its game. */
+export async function checkImageStart(
   dir: string,
   entry: string,
   source: string,
+  game: "nlhe" | "bigbadbots" = "nlhe",
 ): Promise<ValidationResult[]> {
+  const starterHint = game === "bigbadbots" ? BIGBADBOTS_STARTER_HINT : POKER_STARTER_HINT;
   const results: ValidationResult[] = [];
   const entryName = path.basename(entry);
 
@@ -108,7 +114,7 @@ export async function checkPokerImage(
       message:
         `No Dockerfile in ${dir}. The platform runs the Docker image you upload ` +
         "(docker build, then docker save | gzip), so this folder cannot be packaged. " +
-        `Copy Dockerfile and .dockerignore into it. ${STARTER_HINT}`,
+        `Copy Dockerfile and .dockerignore into it. ${starterHint}`,
     });
   } else {
     const command = startCommand(dockerfileText);
@@ -154,7 +160,7 @@ export async function checkPokerImage(
         "with `bun build --compile`), so it must connect when run: keep the starter's " +
         "`main()`, which reads CHIPZEN_WS_URL and calls runBot, and its " +
         "`if (import.meta.main || ...) { await main(); }` block. Without them the image " +
-        `builds but the bot never plays after upload. ${STARTER_HINT}`,
+        `builds but the bot never plays after upload. ${starterHint}`,
     });
   }
   return results;

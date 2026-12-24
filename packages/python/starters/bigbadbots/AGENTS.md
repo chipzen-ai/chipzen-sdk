@@ -32,6 +32,8 @@ fetch an engine, or measure win rate locally. Your local gate is
 ```bash
 # The SDK. Big Bad Bots support is in chipzen-bot 0.5.0 and later; the
 # Dockerfile check in `chipzen validate` needs 0.6.0.
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install "chipzen-bot~=0.6"
 
 # A starter to build on (pick rusher, zoner or turtle).
@@ -47,10 +49,10 @@ Each starter folder holds `bot.py`, `requirements.txt`, `Dockerfile`,
 
 | Step | Command | Pass condition |
 |---|---|---|
-| Check | `chipzen validate .` | Exit code 0. Every `bigbadbots_*` line PASS. The `imports: ... os` warning is expected. |
-| Build | `docker build -t my-bot:v1 .` | Image builds. |
+| Check | `chipzen validate .` | Exit code 0. Every `bigbadbots_*` line PASS. |
+| Build | `docker build --platform linux/amd64 -t my-bot:v1 .` | Image builds. |
 | Non-root | `docker run --rm --entrypoint id my-bot:v1` | Does not print `uid=0`. |
-| Export | `docker save my-bot:v1 \| gzip > my-bot.tar.gz` | Under 250 MB (the image under 200 MB). On Windows run this in Git Bash or WSL, not PowerShell. |
+| Export | `docker save my-bot:v1 \| gzip > my-bot.tar.gz` | Under 250 MB (1500 MB unpacked). On Windows run this in Git Bash or WSL, not PowerShell. |
 
 Run `chipzen validate .` after every change to `bot.py`. Treat any FAIL as a
 bug to fix, and any WARN on a `bigbadbots_*` check as a bug too (it means the
@@ -130,9 +132,9 @@ asked at the same moment and neither sees the other's answer first.
     the bot can log in one match; the platform's review rejects an image
     that does not start through it. Never edit `log_cap.py` or the
     ENTRYPOINT; the bot command is `CMD`. Add dependencies to
-    `requirements.txt` only if needed; `chipzen validate` checks them
-    against the platform's allow-list, and checks the Dockerfile's
-    ENTRYPOINT.
+    `requirements.txt` only if needed; `chipzen validate` checks that every
+    package and local file the bot imports reaches the image, and checks the
+    Dockerfile's ENTRYPOINT.
 11. **Keep `main()`** in `bot.py` as the starter has it. The platform runs
     the image and passes the match URL in `CHIPZEN_WS_URL`.
 

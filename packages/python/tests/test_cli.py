@@ -99,7 +99,7 @@ class TestValidateCli:
             zf.writestr("my_bot/main.py", code)
             zf.writestr(
                 "my_bot/Dockerfile",
-                "FROM python:3.12-slim\n"
+                "FROM python:3.12-slim\nRUN pip install chipzen-bot\nCOPY main.py .\n"
                 'ENTRYPOINT ["python", "-c", "from main import main; main()"]\n',
             )
         results = validate_bot(zip_path)

@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { scaffoldBot } from "../src/scaffold.js";
-import { validateBot } from "../src/validate.js";
+import { PLATFORM_TIMEOUT_MS, validateBot } from "../src/validate.js";
 
 let workDir: string;
 
@@ -232,4 +232,91 @@ export { MyBot };
     // No hard fails:
     expect(results.find((r) => r.severity === "fail")).toBeUndefined();
   });
+});
+
+// ---------------------------------------------------------------------------
+// Every street, with its own state and its own clock
+// ---------------------------------------------------------------------------
+
+describe("validateBot — every street", () => {
+  function botThat(statement: string): string {
+    return `
+import { Action, Bot } from "@chipzen-ai/bot";
+
+export class StreetBot extends Bot {
+  decide(state) {
+    ${statement}
+    return state.validActions.includes("check") ? Action.check() : Action.call();
+  }
+}
+`;
+  }
+
+  it("fails a crash with three players", async () => {
+    const dir = await writeBot(
+      "crash_three",
+      botThat(`if (state.opponentStacks.length > 1) throw new Error("one opponent only");`),
+    );
+    const failures = (await validateBot(dir)).filter((r) => r.severity === "fail");
+    expect(failures.map((r) => r.message)).toEqual([
+      "StreetBot.decide() threw: one opponent only (three players)",
+    ]);
+  });
+
+  it.each(["preflop", "flop", "turn", "river"])("fails a crash on the %s", async (street) => {
+    const dir = await writeBot(
+      `crash_${street}`,
+      botThat(`if (state.phase === "${street}") state.holeCards[7].rank;`),
+    );
+    for (const checkConnectivity of [false, true]) {
+      const failures = (await validateBot(dir, { checkConnectivity })).filter(
+        (r) => r.severity === "fail",
+      );
+      expect(failures).toHaveLength(1);
+      expect(failures[0]!.name).toBe("smoke_test");
+      expect(failures[0]!.message).toContain("StreetBot.decide() threw: ");
+      const where = street === "preflop" ? "preflop, three players" : street;
+      expect(failures[0]!.message).toMatch(new RegExp(`\\(${where}\\)$`));
+    }
+  });
+
+  it("shows a playable state on each street", async () => {
+    const dir = await writeBot(
+      "playable",
+      botThat(`
+    const cards = { preflop: 0, flop: 3, turn: 4, river: 5 }[state.phase];
+    if (state.board.length !== cards) throw new Error("board");
+    if (state.validActions.includes("check") !== (state.toCall === 0)) throw new Error("price");
+    if (!(state.minRaise <= state.maxRaise && state.maxRaise <= state.yourStack + 50)) {
+      throw new Error("raise");
+    }`),
+    );
+    const results = await validateBot(dir, { checkConnectivity: true });
+    expect(results.filter((r) => r.severity !== "pass")).toEqual([]);
+    expect(results.find((r) => r.name === "smoke_test")!.message).toBe(
+      "decide() returned call (preflop), check (flop), call (turn), check (river), " +
+        "call (three players)",
+    );
+  });
+
+  it("times each street against the platform's 5 seconds", async () => {
+    expect(PLATFORM_TIMEOUT_MS).toBe(5000);
+    const wait = (street: string, ms: number) =>
+      botThat(
+        `if (state.phase === "${street}") {
+      const end = performance.now() + ${ms};
+      while (performance.now() < end);
+    }`,
+      );
+    // Over the old 500 ms limit, inside the real one.
+    const slow = await validateBot(await writeBot("slow_turn", wait("turn", 700)));
+    const [warning] = slow.filter((r) => r.name === "timeout");
+    expect(warning).toMatchObject({ severity: "warn" });
+    expect(warning!.message).toContain("ms (turn); the platform limit is 5000 ms");
+
+    const late = await validateBot(await writeBot("late_flop", wait("flop", 5100)));
+    const [failure] = late.filter((r) => r.name === "timeout");
+    expect(failure).toMatchObject({ severity: "fail" });
+    expect(failure!.message).toContain("ms (flop), exceeds the platform limit");
+  }, 20_000);
 });

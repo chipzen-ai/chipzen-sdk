@@ -1069,10 +1069,11 @@ async fn the_conformance_grader_is_unchanged() {
             "multi_turn_request_id_echo",
             "action_rejected_recovery",
             "retry_storm_bounded",
+            "three_player_table",
         ]
     );
     let results = run_conformance_checks(LegacyBot, RunConformanceOptions::default()).await;
-    assert_eq!(results.len(), 4);
+    assert_eq!(results.len(), SCENARIO_NAMES.len());
 }
 
 #[test]

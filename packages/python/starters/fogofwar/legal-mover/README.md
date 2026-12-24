@@ -57,12 +57,18 @@ listed move, at most 3 answers per move. The game is drawn after 300 plies.
 
 ```
 chipzen-sdk validate .
-docker build -t my-fog-bot:v1 .
+docker build --platform linux/amd64 -t my-fog-bot:v1 .
 docker save my-fog-bot:v1 | gzip > my-fog-bot.tar.gz
 ```
+
+On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
+
+Then upload the file through the Chipzen web UI. **Remote play is not open for
+Fog of War yet:** a bot that runs on your own computer (`chipzen-sdk run-external`)
+gets no matches.
 
 Upload it declaring `fogofwar` as its game. A chess bot does not play Fog of
 War, and this bot does not play chess.
 
-See [`docs/CHESS-BOTS.md`](../../../../../docs/CHESS-BOTS.md) (the Fog of War
+See [`docs/CHESS-BOTS.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/CHESS-BOTS.md) (the Fog of War
 section) for the whole protocol.

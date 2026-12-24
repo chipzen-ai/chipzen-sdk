@@ -178,6 +178,24 @@ pub fn resolve_token(
     config.and_then(|c| c.token.clone())
 }
 
+/// The variable that holds a bot's id when neither a flag nor `chipzen.toml`
+/// does. The MCP server and the reference client read it too.
+pub const BOT_ID_ENV_VAR: &str = "CHIPZEN_BOT_ID";
+/// The same for its token.
+pub const TOKEN_ENV_VAR: &str = "CHIPZEN_EXTBOT_TOKEN";
+
+/// Pick a flag's value, then the config file's, then the variable's (`var` is
+/// its content; empty counts as not set).
+#[doc(hidden)]
+pub fn _flag_file_or_env(
+    flag: Option<String>,
+    file: Option<&String>,
+    var: Option<String>,
+) -> Option<String> {
+    flag.or_else(|| file.cloned())
+        .or_else(|| var.filter(|v| !v.is_empty()))
+}
+
 /// Return the URL override to use, honoring precedence:
 ///
 /// 1. An explicit `url`.
@@ -200,6 +218,17 @@ mod tests {
         let mut f = std::fs::File::create(&path).unwrap();
         f.write_all(body.as_bytes()).unwrap();
         path
+    }
+
+    #[test]
+    fn a_flag_wins_over_the_file_and_the_file_over_the_variable() {
+        let some = |s: &str| Some(s.to_string());
+        let file = "file".to_string();
+        let pick = _flag_file_or_env;
+        assert_eq!(pick(some("flag"), Some(&file), some("var")), some("flag"));
+        assert_eq!(pick(None, Some(&file), some("var")), some("file"));
+        assert_eq!(pick(None, None, some("var")), some("var"));
+        assert_eq!(pick(None, None, some("")), None);
     }
 
     #[test]

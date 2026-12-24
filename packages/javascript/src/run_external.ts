@@ -29,6 +29,7 @@
  *   explicit URL is configured.
  */
 
+import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -42,6 +43,11 @@ import {
 import { connectToChipzen, type EnvName, ENV_NAMES } from "./connect.js";
 import { DEFAULT_RETRY_POLICY, type RetryPolicy } from "./retry.js";
 import { runExternalBot, type BotFactory } from "./external.js";
+import { ownChallengeHook } from "./lobby_challenges.js";
+
+/** The variables the MCP server and the reference client read too. */
+const BOT_ID_ENV_VAR = "CHIPZEN_BOT_ID";
+const TOKEN_ENV_VAR = "CHIPZEN_EXTBOT_TOKEN";
 
 /** Parsed `run-external` arguments. */
 export interface RunExternalArgs {
@@ -153,22 +159,64 @@ export async function loadBotModule(botFile: string): Promise<Record<string, unk
 /** A Bot subclass constructor (zero-arg construction). */
 export type BotConstructor = new () => Bot;
 
+/** The parts of one loaded copy of this package that running a bot file needs. */
+export interface SdkCopy {
+  Bot: unknown;
+  BigBadBotsBot?: unknown;
+  runExternalBot: typeof runExternalBot;
+}
+
+/**
+ * The copies of this package a bot file may have its `Bot` from, this one first.
+ *
+ * A bot that imports the package this command belongs to shares its classes. Two
+ * kinds of bot do not: one that uses `require()` (the CommonJS build has its own
+ * classes), and one whose project has another installed copy (this command runs
+ * from a global install). For those, the copy the bot file resolves is loaded, and
+ * that copy then also plays the bot (chipzen-ai/chipzen-sdk#380).
+ */
+export async function* sdkCopies(botFile: string): AsyncGenerator<SdkCopy> {
+  yield { Bot, BigBadBotsBot, runExternalBot };
+  let require: NodeJS.Require;
+  let commonJs: string;
+  try {
+    require = createRequire(path.resolve(botFile));
+    commonJs = require.resolve("@chipzen-ai/bot");
+  } catch {
+    return; // the bot's folder has no installed copy
+  }
+  const esm = pathToFileURL(path.join(path.dirname(commonJs), "index.js")).href;
+  for (const load of [() => import(esm), () => require(commonJs)]) {
+    try {
+      yield (await load()) as SdkCopy;
+    } catch {
+      // Not a build this release knows: the "No Bot subclass" error says the rest.
+    }
+  }
+}
+
 /**
  * Return all `Bot` subclass constructors exported by `module`.
  *
  * Scans the module's exported values for classes whose prototype chain
  * includes {@link Bot} (and that aren't `Bot` itself). Both `export class`
- * and `export default class` are considered.
+ * and `export default class` are considered. `sdk` is the copy of this
+ * package whose `Bot` counts.
  */
-export function findBotSubclasses(module: Record<string, unknown>): BotConstructor[] {
+export function findBotSubclasses(
+  module: Record<string, unknown>,
+  sdk: Pick<SdkCopy, "Bot" | "BigBadBotsBot"> = { Bot, BigBadBotsBot },
+): BotConstructor[] {
+  const base = sdk.Bot;
+  if (typeof base !== "function") return [];
   const found: BotConstructor[] = [];
   const seen = new Set<unknown>();
   for (const value of Object.values(module)) {
     if (typeof value !== "function") continue;
-    if (value === Bot || value === BigBadBotsBot) continue;
+    if (value === base || value === sdk.BigBadBotsBot) continue;
     if (seen.has(value)) continue;
     // A subclass of Bot: Bot is in its prototype chain.
-    if (value.prototype instanceof Bot) {
+    if (value.prototype instanceof base) {
       seen.add(value);
       found.push(value as BotConstructor);
     }
@@ -222,9 +270,10 @@ export function selectBotClass(
  * Resolve `(url, token, retryPolicy, config)` for `runExternalBot`.
  *
  * 1. A verbatim `[external_api].url` in config wins outright; token comes
- *    from `--token` > config token.
+ *    from `--token` > config token > `$CHIPZEN_EXTBOT_TOKEN`.
  * 2. Otherwise the URL is env-derived: need a `bot_id` (`--bot-id` >
- *    config) and call `connectToChipzen` to build the lobby URL.
+ *    config > `$CHIPZEN_BOT_ID`) and call `connectToChipzen` to build the
+ *    lobby URL. The token is resolved as in 1.
  *
  * @throws Error if neither a config URL nor a bot_id is available.
  */
@@ -236,21 +285,23 @@ export function resolveConnection(opts: {
   retryPolicy?: RetryPolicy;
 }): { url: string; token: string | null; retryPolicy: RetryPolicy; config: ChipzenConfig | null } {
   const policy = opts.retryPolicy ?? DEFAULT_RETRY_POLICY;
+  // An empty variable counts as not set, as for $CHIPZEN_ENV.
+  const token = opts.token ?? opts.config?.token ?? (process.env[TOKEN_ENV_VAR] || null);
 
   // Branch 1: verbatim URL in config wins outright. No bot_id resolution
   // and no env mapping needed.
   const configUrl = opts.config ? opts.config.url : null;
   if (configUrl !== null) {
-    const token = opts.token !== null ? opts.token : opts.config ? opts.config.token : null;
     return { url: configUrl, token, retryPolicy: policy, config: opts.config };
   }
 
-  const botId = opts.botId ?? (opts.config ? opts.config.botId : null);
+  const botId = opts.botId ?? opts.config?.botId ?? process.env[BOT_ID_ENV_VAR];
   if (!botId) {
     throw new Error(
       "No lobby URL is configured. Either:\n" +
         "  - Pass --bot-id <id> on the command line, or\n" +
         "  - Set [external_api].bot_id in chipzen.toml, or\n" +
+        `  - Set the ${BOT_ID_ENV_VAR} environment variable, or\n` +
         "  - Set [external_api].url in chipzen.toml for a verbatim URL.",
     );
   }
@@ -259,7 +310,6 @@ export function resolveConnection(opts: {
     retryPolicy: policy,
     config: opts.config,
   });
-  const token = opts.token !== null ? opts.token : conn.token;
   return { url: conn.url, token, retryPolicy: conn.retryPolicy, config: conn.config };
 }
 
@@ -302,10 +352,12 @@ export function printRunExternalHelp(): void {
   console.log("");
   console.log("Options:");
   console.log("  --env <prod|staging|local>  Target environment. Defaults to $CHIPZEN_ENV, else prod.");
-  console.log("  --token <cz_extbot_...>      External-API token. Overrides [external_api].token.");
-  console.log("  --bot-id <uuid>              External-API bot UUID. Overrides [external_api].bot_id.");
+  console.log("  --token <cz_extbot_...>      External-API token. Overrides [external_api].token,");
+  console.log(`                               which overrides $${TOKEN_ENV_VAR}.`);
+  console.log("  --bot-id <uuid>              External-API bot UUID. Overrides [external_api].bot_id,");
+  console.log(`                               which overrides $${BOT_ID_ENV_VAR}.`);
   console.log("  --bot-class <name>           Bot subclass to run when the file exports more than one.");
-  console.log("  --max-matches <int>          Stop after this many matches. Default: run until lobby closes.");
+  console.log("  --max-matches <int>          Stop after this many matches. Default: keep running.");
   console.log("  --no-safe-mode               Let a decide() error crash the process (exit non-zero).");
   console.log("");
   console.log("Examples:");
@@ -371,9 +423,19 @@ export async function runExternalCli(args: string[]): Promise<void> {
     process.exit(2);
   }
 
+  let candidates: BotConstructor[] = [];
+  let play = runExternalBot;
+  for await (const sdk of sdkCopies(parsed.botFile)) {
+    candidates = findBotSubclasses(module, sdk);
+    if (candidates.length > 0) {
+      play = sdk.runExternalBot;
+      break;
+    }
+  }
+
   let BotClass: BotConstructor;
   try {
-    BotClass = selectBotClass(findBotSubclasses(module), parsed.botClass, parsed.botFile);
+    BotClass = selectBotClass(candidates, parsed.botClass, parsed.botFile);
   } catch (err) {
     console.error(`error: ${(err as Error).message}`);
     process.exit(2);
@@ -393,13 +455,15 @@ export async function runExternalCli(args: string[]): Promise<void> {
   console.error(`Connecting ${BotClass.name} -> ${resolved.url}`);
 
   try {
-    await runExternalBot(perMatchFactory(BotClass, botInstance), {
+    await play(perMatchFactory(BotClass, botInstance), {
       url: resolved.url,
       token: resolved.token,
       retryPolicy: resolved.retryPolicy,
       config: resolved.config,
       safeMode: parsed.safeMode,
       maxMatches: parsed.maxMatches,
+      // A factory hides the bot's own hook, so hand it over.
+      onChallenge: ownChallengeHook(botInstance),
     });
   } catch (err) {
     // Includes BotDecisionError from --no-safe-mode: a bot bug should exit

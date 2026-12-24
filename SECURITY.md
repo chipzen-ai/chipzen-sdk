@@ -116,12 +116,12 @@ pro / elite). CPU and memory are non-tiered platform-wide limits, sized
 by game (poker 0.25 vCPU / 512 MB; chess, Fog of War and Big Bad Bots
 1 vCPU / 2 GB), and decision timeout is resolved by
 match type, not tier. Upload-archive size (250 MB compressed) and
-built-image size (200 MB) are non-tiered platform-wide caps too. See
+unpacked image size (1500 MB) are non-tiered platform-wide caps too. See
 [`docs/DEV-MANUAL.md` §7.2](docs/DEV-MANUAL.md#72-resource-limits).
 
 If you exceed the decision timeout, the platform safe-defaults to
-`check` (or `fold` if check is illegal) and emits a `bot_error`
-event to the human's UI — your bot appears to fold every raise. This
+`check` (or `fold` if check is illegal) and records it in the
+match's `bot_errors` list — your bot appears to fold every raise. This
 is documented as a common failure mode in
 [`docs/DEV-MANUAL.md` §9.2](docs/DEV-MANUAL.md#92-my-bot-always-folds--server-shows-safe-default).
 

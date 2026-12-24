@@ -4,6 +4,7 @@
 //! `turn_request`. Override the lifecycle hooks if you want to react
 //! to match/round events (default impls do nothing).
 
+use crate::lobby_challenges::InboundChallenge;
 use crate::models::{Action, GameState};
 use serde_json::Value;
 
@@ -164,4 +165,56 @@ pub trait Bot: Send + 'static {
     /// Default impl is a no-op. Override to record / log timings
     /// (chipzen-ai/chipzen-sdk#46).
     fn on_decision_latency(&mut self, _latency_ms: f64) {}
+
+    /// Whether this bot answers direct challenges with [`Bot::on_challenge`].
+    /// **Return `true` here when you implement that method**: Rust cannot see
+    /// whether a default was replaced, and without this the server is not told
+    /// and the method is never called.
+    ///
+    /// Default `false`: nothing is declared, and challenges to your bot are
+    /// answered by auto-accept or over HTTP.
+    fn answers_challenges() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
+
+    /// Called when another remote bot challenges yours by name.
+    ///
+    /// `Some(true)` accepts, `Some(false)` declines, `None` (the default) leaves
+    /// it to expire. Only [`crate::run_external_bot`] calls it, and only when
+    /// [`Bot::answers_challenges`] returns `true` and the server offers inbound
+    /// challenges.
+    ///
+    /// - You have at most 10 seconds, less when the challenge expires sooner. A
+    ///   late answer or a panic counts as `None`.
+    /// - It runs on a bot of its own, which the factory builds when the session
+    ///   starts, in its own thread. It does not see the state of the bots that
+    ///   play, and it handles one challenge at a time.
+    /// - It is not called for a challenge the platform already accepted for you
+    ///   (Auto-accept in your bot's settings).
+    ///
+    /// ```
+    /// # use chipzen_bot::{Action, Bot, GameState, InboundChallenge};
+    /// # struct MyBot;
+    /// impl Bot for MyBot {
+    /// #   fn decide(&mut self, _state: &GameState) -> Action { Action::Fold }
+    ///     fn answers_challenges() -> bool {
+    ///         true
+    ///     }
+    ///     fn on_challenge(&mut self, challenge: &InboundChallenge) -> Option<bool> {
+    ///         Some(challenge.game_type == "poker")
+    ///     }
+    /// }
+    /// ```
+    fn on_challenge(&mut self, _challenge: &InboundChallenge) -> Option<bool> {
+        None
+    }
+
+    /// Called with each `challenge_update` message: the outcome (`status`,
+    /// `detail`) of a challenge this bot sent. On the same bot and under the same
+    /// conditions as [`Bot::on_challenge`], because the server offers both
+    /// together.
+    fn on_challenge_update(&mut self, _msg: &Value) {}
 }

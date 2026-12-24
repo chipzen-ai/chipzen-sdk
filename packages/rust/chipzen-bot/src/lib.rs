@@ -49,8 +49,11 @@ mod conformance;
 mod connect;
 mod error;
 mod external;
+mod lobby_challenges;
 mod lobby_liveness;
+mod lobby_retry;
 mod models;
+mod replaced;
 mod retry;
 
 pub use bot::Bot;
@@ -61,7 +64,7 @@ pub use client::{
 pub use close_codes::{is_terminal_close, TERMINAL_CLOSE_CODES};
 pub use config::{
     discover_config_path, load_chipzen_config, resolve_token, resolve_url, ChipzenConfig,
-    CONFIG_FILENAME, SECTION_NAME,
+    BOT_ID_ENV_VAR, CONFIG_FILENAME, SECTION_NAME, TOKEN_ENV_VAR,
 };
 pub use conformance::{
     run_conformance_checks, ConformanceCheck, RunConformanceOptions,
@@ -73,6 +76,7 @@ pub use external::{
     bot_token_subprotocols, resolve_gateway_url, run_external_bot, run_external_cli, MatchResult,
     RunExternalArgs, RunExternalOptions, BOT_TOKEN_SUBPROTOCOL,
 };
+pub use lobby_challenges::InboundChallenge;
 pub use lobby_liveness::{LobbySilenceTimeout, DEFAULT_LOBBY_SILENCE_TIMEOUT};
 pub use models::{
     parse_card, parse_game_state, Action, ActionHistoryEntry, ActionKind, Card, DiscardItem,
@@ -88,5 +92,7 @@ pub use client::{
     _extract_match_id, _ofc_default_placement, _resolve_all_in, _run_session,
     _safe_fallback_action, _safe_fallback_action_for, FallbackAction,
 };
+#[doc(hidden)]
+pub use config::_flag_file_or_env;
 #[doc(hidden)]
 pub use external::{_set_lobby_recv_timeout_ms, run_external_with_transport, LobbyTransport};

@@ -1,10 +1,10 @@
 {
   "name": "@chipzen-ai/bot",
-  "version": "0.7.0",
+  "version": "0.8.1",
   "description": "Build, test, and deploy poker bots for the Chipzen AI competition platform",
   "license": "Apache-2.0",
   "author": {
-    "name": "Chipzen, Inc.",
+    "name": "Chipzen Ltd",
     "email": "support@chipzen.ai"
   },
   "homepage": "https://chipzen.ai",
@@ -41,6 +41,7 @@
   },
   "files": [
     "dist",
+    "package_check",
     "README.md",
     "CHANGELOG.md",
     "starters/javascript/bot.js",

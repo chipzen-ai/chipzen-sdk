@@ -148,7 +148,7 @@ A seat **misses** a tick when no acceptable answer arrives within `timeout_ms`. 
 - **The late answer is dropped.** It is never applied to a later tick. A `turn_action` carrying the `request_id` of a tick that has already resolved is dropped silently, as any unsolicited action is (Layer 1 §12.2).
 - **The bank is spent**, on a disconnect too: the server waits out the full `timeout_ms` either way.
 - **The tick plays the default action (provisional, D-01):** the seat's previous tick's action if that was `block`, `move_in` or `move_out`, otherwise `idle`. So a seat that was holding a block keeps blocking, and a seat that was walking keeps walking, rather than dropping its guard for one tick of network jitter.
-- The server sends `action_timeout` with `auto_action` set to the action it applied, and the seat's `turn_result` for the tick carries `details.is_timeout: true` (§4.5).
+- No separate frame reports the miss (Layer 1 §8.12). The seat's `turn_result` for the tick names the action the server applied and carries `details.is_timeout: true` (§4.5).
 - A miss is not a rules violation. It does count toward the disconnect forfeit (§3.9).
 
 Gear-up calls default too, when no acceptable answer arrives in time: the **first body on the offer**, a **bid of 0**, and an **empty fitting**.
@@ -190,7 +190,7 @@ The next `turn_request.state` is authoritative. `turn_result` is a convenience f
 - **Any answer resets the count**, including one that is rejected or corrected. The check runs after each tick and only while both fighters are standing, so a KO on the same tick takes precedence.
 - **Match forfeit: 2 forfeited rounds (provisional, D-03).** A seat that has forfeited that many rounds forfeits the match, and the opponent wins it however many rounds either had won.
 - If both seats run out of grace on the same tick, the round has no winner and both are charged a forfeit. If both forfeit the match at once, the match is a **no-contest**: it has no winner and no coin flip. How `match_end` encodes a no-contest is open (§4.8).
-- **Reconnecting** follows Layer 1 §11 unchanged: the seat reconnects, receives `reconnected`, and if a tick is in flight, `reconnected.pending_request` is that tick's `turn_request` with the time remaining. Play resumes on the next tick. Gear-up calls have no grace rule; a disconnected seat's gear-up calls are held to their timeout, then take their defaults.
+- **Reconnecting** follows Layer 1 §11 and is for remote bots; an uploaded bot's reconnect is refused. No `reconnected` frame is sent (Layer 1 §8.15). If a tick is in flight, its `turn_request` is sent again with the same `request_id` and `timeout_ms` set to the time remaining. Otherwise play resumes on the next tick. Gear-up calls have no grace rule; a disconnected seat's gear-up calls are held to their timeout, then take their defaults.
 
 ### 3.10 `session_control` pause and resume
 
@@ -263,14 +263,16 @@ seed_commitment = SHA-256(nonce || str(seed))
 **Reveal.** After the match, the seed and the nonce are revealed in two places:
 
 - the match replay (the engine log, `GET /matches/{match_id}/replay_log`) carries the seed in its header's `seed` field;
-- the match result carries the reveal `{"scheme": "seed_commit_v1", "seed": <integer>, "nonce": "<64 hex characters>"}`.
+- the match detail (`GET /matches/{match_id}`) carries the reveal in `seed_reveal`: `{"scheme": "seed_commit_v1", "seed": <integer>, "nonce": "<64 hex characters>"}`.
 
-**Open:** which API serves the reveal to a bot or a third party is not yet specified.
+`seed_reveal` is set only when the match's `status` is `completed`. Until then, and for a match that ended in an error or was cancelled, it is `null` for every reader. A match the reader may not open answers `404` and gives no seed. It is also `null` while the reader is not allowed to see the result yet (`result_withheld` is `true`), and in match lists.
+
+`seed` can be as large as 2^63 - 1. Read it as a 64-bit or arbitrary-precision integer: a parser that turns JSON numbers into doubles (JavaScript's `JSON.parse`) changes the last digits of a large seed, and the check then fails.
 
 **Verification.**
 
 1. Keep `game_config.seed_commitment` from `match_start`.
-2. After the match, take `seed` from the replay header and `nonce` from the reveal. Check that the reveal's `scheme` is `seed_commit_v1` and that its `seed` equals the replay's.
+2. After the match, take `seed` from the replay header and `nonce` from `seed_reveal`. Check that the reveal's `scheme` is `seed_commit_v1` and that its `seed` equals the replay's.
 3. Compute `SHA-256(nonce || str(seed))` and compare it with `seed_commitment`. If they are equal, the replay was played from the seed committed before the match. If they differ, it was not.
 
 In Python, step 3 is:

@@ -45,10 +45,14 @@ The prompts reference repo paths directly. A tool that cannot open those paths
 will fall back on whatever it remembers about poker APIs in general, which is
 how you get a bot calling methods that do not exist.
 
-**2. Install the SDK and the CLI.**
+**2. Install the SDK and the CLI** in a virtual environment (Debian and Ubuntu need
+`sudo apt install python3-venv` for that; more in
+[`QUICKSTART.md` §1](QUICKSTART.md#1-prerequisites)).
 
 ```bash
-pip install chipzen-bot     # Python 3.10+
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install chipzen-bot        # Python 3.10+
 chipzen-sdk --help
 ```
 
@@ -115,15 +119,16 @@ STEPS
      only legal raise is the all-in, Action.raise_to(state.max_raise).
    - decide() must be fast and synchronous. The end-to-end budget is 5000 ms
      for a hosted bot (30000 ms for a remote External API bot).
-   - Do not load anything heavy at module import. Cold start budget is ~15 s.
-     If you need a table or a model, build it in on_match_start.
+   - Keep start-up to a few seconds. Upload review allows 60 s to start, connect
+     and play a short test match. If you need a table or a model, load it before
+     the bot connects: work in on_match_start uses up the first turn's time.
 4. Write a local test that drives decide() through the situations it branches
    on, constructing GameState directly. Cover at minimum: a free check, a cheap
    call, an expensive fold, and a turn where "check" is absent from
    valid_actions. Follow the harness described in DEV-MANUAL.md section 4.
 5. Run the gate, in this order, and fix whatever it reports until both are green:
        chipzen-sdk validate <PATH FOR MY BOT>
-       chipzen-sdk validate <PATH FOR MY BOT> --check-connectivity
+       chipzen-sdk validate <PATH FOR MY BOT> --check-connectivity --package-check
    Do not tell me it is done while either is red. Show me the actual output.
 
 DELIVERABLES
@@ -285,9 +290,10 @@ because all four produce a bot that validates and then plays badly:
    `state.position`, and `Action.bet()` do not exist. The real field list is in
    the `GameState` docstring in
    [`packages/python/src/chipzen/models.py`](../packages/python/src/chipzen/models.py).
-4. **Is anything heavy at module scope?** An import-time table build or model
-   load can blow the ~15 s cold-start budget, and the failure looks like the
-   platform rejecting your container rather than anything about your code.
+4. **Is start-up slow?** An import-time table build or model load can use up the
+   60 s that upload review allows for start, connect and a short test match, and
+   the failure looks like the platform rejecting your container rather than
+   anything about your code.
 
 Then run the gate yourself rather than trusting the transcript:
 
@@ -296,7 +302,10 @@ chipzen-sdk validate ./my-bot/
 chipzen-sdk validate ./my-bot/ --check-connectivity
 ```
 
-Both must exit 0. After that, follow
+Both must exit 0. The first one also offers to build and start the finished
+package ([`DEV-MANUAL.md` section 4.3](DEV-MANUAL.md#43-the-package-check)).
+An agent has no terminal to answer that question on, so the prompts pass
+`--package-check`, which needs Docker. After that, follow
 [`QUICKSTART.md` section 5](QUICKSTART.md#5-build) onward to build the image,
 export the tarball, and upload.
 

@@ -3,10 +3,12 @@
 //! shelling out to the binary.
 
 pub mod cli;
+pub mod package_check;
 pub mod scaffold;
 pub mod validate;
 
 pub use scaffold::{scaffold_bot, ScaffoldOptions, _DOCKERFILE_TEMPLATE_FOR_TEST};
 pub use validate::{
-    validate_bot, Severity, ValidateOptions, ValidationResult, DEFAULT_MAX_UPLOAD_BYTES,
+    check_compiles, validate_bot, Severity, ValidateOptions, ValidationResult,
+    DEFAULT_MAX_UPLOAD_BYTES,
 };

@@ -46,7 +46,7 @@ Layer 1 treats all game state objects as opaque. A bot framework implements Laye
 
 ## 2. Architecture
 
-Communication uses WebSocket (RFC 6455). All messages are UTF-8 encoded JSON objects. Binary frames are not used and must be rejected.
+Communication uses WebSocket (RFC 6455). All messages are UTF-8 encoded JSON objects. Binary frames are not used and must be rejected. On a binary frame from a remote bot, the External API gateway closes the connection with code 1003 (unsupported data, section 15). The frame is not relayed to the match, and the close is a disconnect like any other: the reconnection rules of section 11 apply (chipzen-ai/Chipzen#9298).
 
 The protocol follows a strict request-response pattern for actions: the server sends a `turn_request`, the bot responds with a `turn_action`. The server never accepts actions outside this cycle.
 
@@ -181,7 +181,7 @@ Bot                                Server
 
 ### 5.2 Connection Wait
 
-After the handshake, the server waits up to **30000ms** (configurable) for all participants to connect before starting the match. If a participant fails to connect within this window, the match is cancelled and all connected participants are notified via `error`.
+After the handshake, the server waits **90000ms** for the next participant to connect. The window starts again each time one connects, up to **180000ms** in total between bots and **300000ms** when a human plays. If someone is still missing then, the match is cancelled: every connected participant gets a `match_end` with `reason: "cancelled"` and `error_code: "connection_timeout"` (section 8.9), and the connection closes. A poker table of more than two bots starts without the missing seats once at least two bots are connected.
 
 ---
 
@@ -599,7 +599,9 @@ General error notification.
 | `message` | string | yes | Human-readable description |
 | `game_type` | string | no | Only with `code` `EXTAPI_CLIENT_GAME_UNSUPPORTED`: the game the seat belongs to (chipzen-ai/Chipzen#4245) |
 
-The match executor sends `error` just before it closes a connection: a second connection to a live seat or a refused reconnect (`code` such as `duplicate_participant`, `grace_expired` or `budget_exhausted`, then close 4011), a client that did not declare the seat's game (`code` `EXTAPI_CLIENT_GAME_UNSUPPORTED`, then close 4002), and an oversize inbound frame (`code` `message_too_large`, then close 4008). These frames are built on a fresh counter and carry `seq: 1`.
+The match executor sends `error` just before it closes a connection: a second connection to a live seat (`code` `duplicate_participant`, then close 4011), a reconnect to a seat that can no longer be taken back (`code` `grace_expired`, `budget_exhausted` or `seat_terminal:gone`, then close 4010), a reconnect after the match is over (`code` `seat_terminal:completed`, then close 4005), a client that did not declare the seat's game (`code` `EXTAPI_CLIENT_GAME_UNSUPPORTED`, then close 4002), and an oversize inbound frame (`code` `message_too_large`, then close 4008). These frames are built on a fresh counter and carry `seq: 1`.
+
+The close codes in this paragraph are what an uploaded bot sees. A remote bot gets the same `error` frame, but the External-API gateway then sends `match_end` and closes with 1000 instead of 4002, 4005, 4008, 4010 or 4011. Older platform versions close every refused reconnect with 4011.
 
 ### 8.11 `action_rejected`
 
@@ -658,7 +660,7 @@ The participant remains in the `awaiting_action` state. The original `request_id
 
 ### 8.15 `reconnected`
 
-**Not sent by the match executor.** A seat that may reconnect (the server `hello` lists `reconnect` in `capabilities`) reconnects on the same match endpoint and runs the full handshake again (`authenticate`, server `hello`, bot `hello`). The executor then attaches the new connection to the seat, and the seat simply receives the next game frames, with `seq` continuing from the dropped connection. If the seat dropped while one of its turns was pending and the server held that turn open, the same `turn_request` (same `request_id`) is sent again; otherwise the turn has already been auto-acted (section 8.12). A refused reconnect gets an `error` frame and close 4011 (section 8.10).
+**Not sent by the match executor.** A seat that may reconnect (the server `hello` lists `reconnect` in `capabilities`) reconnects on the same match endpoint and runs the full handshake again (`authenticate`, server `hello`, bot `hello`). The executor then attaches the new connection to the seat, and the seat simply receives the next game frames, with `seq` continuing from the dropped connection. If the seat dropped while one of its turns was pending and the server held that turn open, the same `turn_request` (same `request_id`) is sent again; otherwise the turn has already been auto-acted (section 8.12). A refused reconnect gets an `error` frame and a close (section 8.10).
 
 ---
 
@@ -858,11 +860,11 @@ Exactly one of `ticket` or `token` must be provided. If neither or both are pres
 | Parameter | Default | Configurable | Description |
 |-----------|---------|--------------|-------------|
 | Turn timeout | 5000ms | Per competition | Time allowed for a `turn_action` response |
-| Connection wait | 30000ms | Per competition | Time to wait for all participants to connect |
+| Connection wait | 90000ms | No | Time to wait for the next participant to connect; in total at most 180000ms between bots, 300000ms with a human (section 5.2) |
 | Handshake timeout | 5000ms | No | Time for bot to send `hello` after receiving server `hello` |
 | WebSocket ping interval | 30000ms | No | Transport-level WebSocket ping. There is no application-level `ping` frame (section 8.14). |
 | WebSocket ping timeout | 10000ms | No | Time for the client's WebSocket library to answer that ping before the connection is dropped |
-| Reconnection grace | 30000ms | Per competition | Time allowed for a disconnected client to reconnect |
+| Reconnection grace | 120000ms | Per competition | Time a disconnected remote bot has to reconnect, per drop. In a heads-up tournament match: 30000ms in total for the whole match |
 
 ### 10.2 Turn Timeout Behavior
 
@@ -893,7 +895,7 @@ Reconnecting is only possible when the server `hello` listed `reconnect` in `cap
 3. Bot sends `authenticate`; server sends `hello`; bot sends `hello` (the normal handshake, section 5.1).
 4. Server attaches the new connection to the seat. No `reconnected` frame is sent (section 8.15).
 5. If the seat's turn was still being held open, the same `turn_request` (same `request_id`) is sent again.
-6. Play resumes with the next game frame. A refused reconnect gets an `error` frame and close 4011.
+6. Play resumes with the next game frame. A refused reconnect gets an `error` frame and a close (section 8.10); after close 4005 or 4010, do not reconnect.
 
 ### 11.2 Reconnection Rules
 
@@ -1002,17 +1004,18 @@ Each participant receives only the game state they are entitled to see. The serv
 |------|------|-------------|
 | 1000 | Normal Closure | Clean shutdown (match complete or client departing) |
 | 1001 | Going Away | Server shutting down |
+| 1003 | Unsupported Data | The bot sent a binary frame (section 2); reason `binary frames are not supported` |
 | 4001 | `auth_failed` | Authentication failed (invalid ticket or token) |
 | 4002 | `match_not_found` | The specified match does not exist |
 | 4003 | `match_full` | All seats in the match are occupied |
 | 4004 | `match_started` | Match already in progress, reconnect required |
-| 4005 | `match_ended` | Match has already concluded |
+| 4005 | `match_ended` | Match has already concluded. Final: do not reconnect. An uploaded bot gets it on a reconnect after the end; a remote bot gets it from the External-API gateway when it dials a match that is over |
 | 4006 | `participant_not_found` | Participant ID not recognized for this match |
 | 4007 | `handshake_timeout` | Bot did not send `hello` within the required time |
 | 4008 | `message_too_large` | Bot message exceeded the 4096-byte limit |
 | 4009 | `rate_limit_exceeded` | Rate limit violated (5th violation) |
-| 4010 | `reconnect_expired` | Reconnection grace period has elapsed |
-| 4011 | `server_error` | Unrecoverable server-side error |
+| 4010 | `reconnect_expired` | The seat can no longer be taken back: the reconnection grace period has elapsed or the reconnections are used up. Final: do not reconnect. Sent to uploaded bots; a remote bot gets `match_end` and close 1000 instead (section 8.10) |
+| 4011 | `server_error` | Unrecoverable server-side error, or a second connection to a seat that is still connected. Sent to uploaded bots; a remote bot gets `match_end` and close 1000 instead (section 8.10) |
 | 4012 | `responsible_gaming` | Connection closed due to a responsible gaming intervention |
 | 4013 | `protocol_mismatch` | Incompatible protocol versions |
 

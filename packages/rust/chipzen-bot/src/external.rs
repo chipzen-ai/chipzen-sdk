@@ -12,6 +12,7 @@
 //!
 //! ```text
 //! lobby WS  /ws/external/bot/{bot_id}      (token in authenticate frame)
+//!     -> client "hello" after the server's (client_name, client_version, capabilities)
 //!     -> "matched" notify (carries match_id + gateway_ws_url)
 //!     -> per-match gateway WS  /ws/external/match/{mid}/{pid}
 //!                               (token in Sec-WebSocket-Protocol header)
@@ -44,12 +45,18 @@ use crate::client::{
     SessionContext,
 };
 use crate::close_codes::protocol_close_log;
-use crate::config::{load_chipzen_config, resolve_token, ChipzenConfig};
+use crate::config::{
+    _flag_file_or_env, load_chipzen_config, resolve_token, ChipzenConfig, BOT_ID_ENV_VAR,
+    TOKEN_ENV_VAR,
+};
 use crate::connect::{connect_to_chipzen, EnvName};
 use crate::error::Error;
+use crate::lobby_challenges::{ChallengeDesk, INBOUND_CHALLENGES};
 use crate::lobby_liveness::{lobby_silence_log, LobbyLiveness, LobbySilenceTimeout};
+use crate::lobby_retry::{cause_of_error, Cause, LobbyClose, LobbyRetry};
 use crate::retry::RetryPolicy;
 use async_trait::async_trait;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -160,6 +167,13 @@ fn loads(raw: &str) -> Value {
     }
 }
 
+/// Whether the server's lobby `hello` lists `capability`.
+fn offers(server_hello: &Value, capability: &str) -> bool {
+    server_hello["capabilities"]
+        .as_array()
+        .is_some_and(|list| list.iter().any(|item| item == capability))
+}
+
 /// One per-match result collected during a session.
 #[derive(Debug, Clone)]
 pub struct MatchResult {
@@ -190,19 +204,24 @@ pub struct RunExternalOptions {
     /// Pre-loaded config, to avoid a second filesystem stat.
     pub config: Option<ChipzenConfig>,
     /// Reconnect-pacing policy for both lobby drops and mid-match gateway
-    /// drops. `None` uses [`RetryPolicy::default`].
+    /// drops. `None` uses [`RetryPolicy::default`]. For the lobby,
+    /// `max_reconnect_attempts` is a limit only until the lobby has let this
+    /// process in once. After that it is the number of tries at the policy's
+    /// pace; then the waits grow from 20 to 60 seconds, without a limit. `0`
+    /// turns reconnecting off. Lobby waits are shortened at random by up to a
+    /// quarter.
     pub retry_policy: Option<RetryPolicy>,
-    /// Sent in the per-match `hello` handshake. Defaults to
+    /// Sent in the lobby and per-match `hello`. Defaults to
     /// `chipzen-sdk-rust`.
     pub client_name: Option<String>,
-    /// Sent in the per-match `hello` handshake. Defaults to the crate
+    /// Sent in the lobby and per-match `hello`. Defaults to the crate
     /// version.
     pub client_version: Option<String>,
     /// When `true` (default), a panic in `decide()` is folded; `false`
     /// propagates it as a terminal [`Error::BotDecision`].
     pub safe_mode: Option<bool>,
-    /// Stop after this many matches complete. `None` runs until the lobby
-    /// closes / the bot is evicted. `Some(1)` plays a single challenge.
+    /// Stop after this many matches complete. `None` runs until the
+    /// bot is evicted. `Some(1)` plays a single challenge.
     pub max_matches: Option<u64>,
     /// Override the WS `User-Agent`. Defaults to `chipzen-sdk-rust/<version>`.
     pub user_agent: Option<String>,
@@ -248,7 +267,7 @@ pub struct RunExternalArgs {
     /// `--bot-id`. Overrides `[external_api].bot_id`. Required when no
     /// `[external_api].url` is configured.
     pub bot_id: Option<String>,
-    /// `--max-matches`. `None` runs until the lobby closes (tournament
+    /// `--max-matches`. `None` keeps running (tournament
     /// check-in); `Some(1)` plays a single challenge.
     pub max_matches: Option<u64>,
     /// `--no-safe-mode` sets this to `false` (let a `decide()` panic crash
@@ -290,8 +309,9 @@ impl RunExternalArgs {
 }
 
 /// The Rust equivalent of the `chipzen run-external` CLI: resolve config +
-/// env URL + token from `args` (and a discovered `chipzen.toml`), then run
-/// `factory`'s bot via [`run_external_bot`].
+/// env URL + token from `args`, a discovered `chipzen.toml` or the
+/// `CHIPZEN_BOT_ID` and `CHIPZEN_EXTBOT_TOKEN` variables, in that order, then
+/// run `factory`'s bot via [`run_external_bot`].
 ///
 /// Wire this into your bot binary's `main` — the scaffolded starter ships a
 /// `run-external` subcommand that calls it. `factory` produces one bot per
@@ -310,7 +330,21 @@ where
     B: Bot,
     F: Fn() -> B + Send + Sync + 'static,
 {
-    run_external_bot(factory, args.into_options()).await
+    let config = load_chipzen_config(None)?;
+    let file = config.as_ref();
+    let mut options = args.into_options();
+    options.bot_id = _flag_file_or_env(
+        options.bot_id,
+        file.and_then(|c| c.bot_id.as_ref()),
+        std::env::var(BOT_ID_ENV_VAR).ok(),
+    );
+    options.token = _flag_file_or_env(
+        options.token,
+        file.and_then(|c| c.token.as_ref()),
+        std::env::var(TOKEN_ENV_VAR).ok(),
+    );
+    options.config = config;
+    run_external_bot(factory, options).await
 }
 
 // ---------------------------------------------------------------------------
@@ -377,8 +411,10 @@ impl LobbyTransport for WsTransport {
 /// Run a bot on the Chipzen external-API remote-play path.
 ///
 /// Connects to the lobby, then plays every match the platform dispatches to
-/// this bot (a single challenge, or every round of a tournament) until the
-/// lobby closes, the bot is evicted, or `max_matches` matches complete.
+/// this bot (a single challenge, or every round of a tournament) until the bot
+/// is evicted (a newer connection of the same bot took over) or `max_matches`
+/// matches complete. When the lobby connection is lost it keeps trying to get
+/// back, however long that takes; see [`RunExternalOptions::retry_policy`].
 ///
 /// `factory` produces one bot instance per match. Pass a closure that
 /// returns a fresh bot (`|| MyBot::default()`) for correct per-match state
@@ -392,6 +428,12 @@ impl LobbyTransport for WsTransport {
 /// * [`Error::Protocol`] if no token can be resolved, neither `url` nor a
 ///   `bot_id` is available to build the lobby URL, or `lobby_silence_timeout`
 ///   is `After(Duration::ZERO)`.
+/// * [`Error::RetriesExhausted`] if the lobby refused every try, for example
+///   because the token is not valid, until the retry budget ran out. A lobby
+///   that could not be reached at all gives the last connection error.
+/// * [`Error::LobbyClosed`] if the server ended the session with a final close,
+///   such as 4002 (token revoked), or the connection was lost and
+///   `max_reconnect_attempts` is 0.
 /// * [`Error::BotDecision`] if `decide()` panics under `safe_mode = false`.
 pub async fn run_external_bot<B, F>(
     factory: F,
@@ -497,13 +539,15 @@ where
     // the same reason as `match_tasks`: it must outlive a lobby reconnect.
     let live: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
     let mut match_tasks: JoinSet<()> = JoinSet::new();
+    // The bot that answers challenges, if it wants to. Also outlives a reconnect.
+    let challenges = B::answers_challenges().then(|| ChallengeDesk::new(factory()));
 
     // --- Lobby session loop with reconnect/backoff -------------------------
-    let mut consecutive_failures: u32 = 0;
-    let mut ever_connected = false;
+    let mut retry = LobbyRetry::new(session.policy);
     let mut giveup: Option<Error> = None;
 
     while !stop.load(Ordering::SeqCst) {
+        let mut close = LobbyClose::default();
         let run = run_lobby_once(
             &transport,
             &lobby_url,
@@ -516,42 +560,50 @@ where
             &replaced,
             &live,
             &mut match_tasks,
+            challenges.as_ref(),
+            &mut close,
+            retry.failures > 0,
         )
         .await;
 
-        match run {
-            Ok(status) => {
-                ever_connected = true;
-                consecutive_failures = 0;
-                if matches!(status, LobbyStatus::Stopped | LobbyStatus::Evicted)
-                    || fatal.lock().unwrap().is_some()
-                {
-                    break;
-                }
-                // status == Closed: the lobby dropped. In-flight matches keep
-                // playing on their own sockets; reconnect per the policy.
-                consecutive_failures += 1;
-                if consecutive_failures > session.policy.max_reconnect_attempts {
-                    break;
-                }
-                let delay = session.policy.backoff_ms(consecutive_failures);
-                tokio::time::sleep(Duration::from_millis(delay)).await;
+        let error = match run {
+            Ok(LobbyStatus::Stopped) => break,
+            Ok(LobbyStatus::Evicted) => {
+                eprintln!("chipzen-sdk: lobby: evicted (replaced by a newer connection)");
+                break;
             }
-            Err(exc) => {
-                // connect() itself failed — count it as a reconnect attempt.
-                consecutive_failures += 1;
-                if consecutive_failures > session.policy.max_reconnect_attempts {
-                    // Only a hard error if we NEVER reached the lobby. If we
-                    // connected and played, give up quietly and return results.
-                    if !ever_connected {
-                        giveup = Some(exc);
-                    }
-                    break;
-                }
-                let delay = session.policy.backoff_ms(consecutive_failures);
-                tokio::time::sleep(Duration::from_millis(delay)).await;
-            }
+            Ok(LobbyStatus::Closed) => None,
+            // connect() itself failed.
+            Err(exc) => Some(exc),
+        };
+        if stop.load(Ordering::SeqCst) || fatal.lock().unwrap().is_some() {
+            break;
         }
+
+        // The lobby is gone. In-flight matches keep playing on their own
+        // sockets; what happens next is up to LobbyRetry.
+        if let Some(since) = close.established {
+            retry.session_ended(since.elapsed());
+        }
+        if close.is_final() {
+            giveup = Some(Error::LobbyClosed(format!(
+                "the lobby ended the session: {}",
+                close.text()
+            )));
+            break;
+        }
+        let cause = error.as_ref().map_or_else(|| close.cause(), cause_of_error);
+        let Some(wait) = retry.next_wait(cause) else {
+            giveup = Some(lobby_giveup(&retry, &close, error));
+            break;
+        };
+        eprintln!(
+            "chipzen-sdk: lobby: not connected ({}); trying again in {:.1}s (attempt {})",
+            error.map_or_else(|| close.text(), |e| e.to_string()),
+            wait.as_secs_f64(),
+            retry.failures
+        );
+        wait_unless_stopped(wait, &stop).await;
     }
 
     // --- Teardown: never orphan an in-flight match task --------------------
@@ -566,6 +618,41 @@ where
 
     let out = std::mem::take(&mut *results.lock().unwrap());
     Ok(out)
+}
+
+/// Build the error for a lobby that is not tried again.
+fn lobby_giveup(retry: &LobbyRetry, close: &LobbyClose, error: Option<Error>) -> Error {
+    if let Some(error) = error {
+        return error;
+    }
+    if retry.connected {
+        // Only with max_reconnect_attempts = 0.
+        return Error::LobbyClosed(
+            "the lobby connection was lost, and max_reconnect_attempts = 0 turns reconnecting off"
+                .to_string(),
+        );
+    }
+    let why = match close.cause() {
+        Cause::Token => "is the token valid and not revoked?".to_string(),
+        _ => close.text(),
+    };
+    Error::RetriesExhausted {
+        attempts: retry.failures,
+        last_error: format!("the lobby refused the connection before its hello: {why}"),
+    }
+}
+
+/// Wait before the next lobby try, but wake up when the session is over (its
+/// last match just ended).
+async fn wait_unless_stopped(wait: Duration, stop: &AtomicBool) {
+    let until = tokio::time::Instant::now() + wait;
+    while !stop.load(Ordering::SeqCst) {
+        let left = until.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        tokio::time::sleep(left.min(Duration::from_secs(1))).await;
+    }
 }
 
 /// Immutable per-session parameters shared with every spawned match task.
@@ -605,6 +692,11 @@ enum LobbyStatus {
 /// A `matched` for a match in `replaced` (its seat was taken over by another
 /// connection of this bot) is ignored: playing it would take the seat back
 /// from the connection that holds it.
+///
+/// `challenges` is `None` when the bot does not answer challenges: the capability
+/// is then not declared.
+///
+/// `close` takes whether the lobby let us in and how the socket closed.
 #[allow(clippy::too_many_arguments)]
 async fn run_lobby_once<B, F, T>(
     transport: &Arc<T>,
@@ -618,6 +710,9 @@ async fn run_lobby_once<B, F, T>(
     replaced: &Arc<Mutex<HashSet<String>>>,
     live: &Arc<Mutex<HashSet<String>>>,
     match_tasks: &mut JoinSet<()>,
+    challenges: Option<&ChallengeDesk>,
+    close: &mut LobbyClose,
+    after_failure: bool,
 ) -> Result<LobbyStatus, Error>
 where
     B: Bot,
@@ -634,8 +729,28 @@ where
         .await?;
 
     let mut liveness = LobbyLiveness::new(session.silence_timeout);
+    // Set once this connection opted in to inbound challenges.
+    let mut desk: Option<&ChallengeDesk> = None;
+    // Challenges the bot is still thinking about. An answer goes out on the
+    // connection that delivered the challenge, so they end with it.
+    let mut answers = FuturesUnordered::new();
     while !stop.load(Ordering::SeqCst) {
-        let recv = tokio::time::timeout(lobby_recv_timeout(), reader.next()).await;
+        let recv = tokio::select! {
+            recv = tokio::time::timeout(lobby_recv_timeout(), reader.next()) => recv,
+            Some(answer) = answers.next() => {
+                if let Some(answer) = answer {
+                    let answer: Value = answer;
+                    if writer.send(answer.to_string()).await.is_err() {
+                        eprintln!(
+                            "chipzen-sdk: lobby: challenge {}: the connection closed before \
+                             the answer was sent",
+                            answer["challenge_id"]
+                        );
+                    }
+                }
+                continue;
+            }
+        };
         let raw = match recv {
             // Periodic wake to re-check the stop signal and the lobby's
             // liveness. The server pings every 15s; total silence for the
@@ -652,7 +767,16 @@ where
             }
             Ok(Ok(Some(raw))) => raw,
             // Clean close.
-            Ok(Ok(None)) => return Ok(LobbyStatus::Closed),
+            Ok(Ok(None)) => {
+                close.code = reader.close_code();
+                close.reason = reader.close_reason().unwrap_or_default();
+                if close.is_replaced() {
+                    // The `evict` frame got lost. Reconnecting would throw the
+                    // other connection out, which would then do the same to us.
+                    return Ok(LobbyStatus::Evicted);
+                }
+                return Ok(LobbyStatus::Closed);
+            }
             // Transport error → treat as a drop the caller may reconnect.
             Ok(Err(_)) => return Ok(LobbyStatus::Closed),
         };
@@ -661,10 +785,32 @@ where
         let msg = loads(&raw);
         match msg.get("type").and_then(|v| v.as_str()) {
             Some("ping") => {
-                writer.send(json!({ "type": "pong" }).to_string()).await?;
+                // A failed send means the socket is closed. Read on: an
+                // `evict` may have arrived before the close.
+                let _ = writer.send(json!({ "type": "pong" }).to_string()).await;
             }
             Some("hello") => {
-                // Lobby connected; no client hello on the lobby leg.
+                // The lobby let us in. Only the first hello is answered.
+                if close.established.is_none() {
+                    close.established = Some(tokio::time::Instant::now());
+                    if after_failure {
+                        eprintln!("chipzen-sdk: lobby: connected again");
+                    }
+                    desk = challenges.filter(|_| offers(&msg, INBOUND_CHALLENGES));
+                    let declared: &[&str] = match desk {
+                        Some(_) => &[INBOUND_CHALLENGES],
+                        None => &[],
+                    };
+                    // Declare only what this session handles. A failed send means
+                    // the socket is closed: read on, as for the pong.
+                    let hello = json!({
+                        "type": "hello",
+                        "client_name": session.client_name,
+                        "client_version": session.client_version,
+                        "capabilities": declared,
+                    });
+                    let _ = writer.send(hello.to_string()).await;
+                }
             }
             Some("matched") => {
                 let gateway_path = msg
@@ -729,7 +875,10 @@ where
             }
             Some("evict") => return Ok(LobbyStatus::Evicted),
             _ => {
-                // Ignore unknown lobby frame types.
+                // Challenge frames; unknown lobby frame types are ignored.
+                if let Some(answer) = desk.and_then(|desk| desk.handle(msg)) {
+                    answers.push(answer);
+                }
             }
         }
     }
