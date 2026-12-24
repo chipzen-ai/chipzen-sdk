@@ -32,6 +32,8 @@ fetch an engine, or measure win rate locally. Your local gate is
 ```bash
 # The SDK. Big Bad Bots support is in chipzen-bot 0.5.0 and later; the
 # Dockerfile check in `chipzen validate` needs 0.6.0.
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install "chipzen-bot~=0.6"
 
 # A starter to build on (pick rusher, zoner or turtle).

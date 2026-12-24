@@ -49,7 +49,8 @@ Prerequisites the human needs regardless of agent (from
 [`QUICKSTART.md` §1](QUICKSTART.md#1-prerequisites)):
 
 - **Docker** installed and running (Flow A only).
-- **Python 3.10+** on PATH (the `chipzen-sdk` CLI is `pip install chipzen-bot`).
+- **Python 3.10+** on PATH (the `chipzen-sdk` CLI is `pip install chipzen-bot`,
+  in a [virtual environment](QUICKSTART.md#1-prerequisites)).
 - **~5 GB free disk** for image layers (Flow A).
 - A **Chipzen account** — for Flow B you also need an `external_api` bot and a
   `cz_extbot_` token (the prompt walks the agent through issuing one).
@@ -166,7 +167,7 @@ STEPS
      DEV-MANUAL.md §7.2). If we're over, tell me and try the size levers the
      docs list (alpine base for pure-Python, strip pycache/tests, multi-stage).
 5. Run the conformance test if the starter ships one (rust: `cargo test` for
-   tests/conformance.rs).
+   tests/conformance.rs, or the test in src/main.rs that `init` writes).
 6. Validate BEFORE building, exactly as the docs say:
        chipzen-sdk validate <my new bot dir>
    Then the stricter protocol check:
@@ -254,7 +255,7 @@ If a doc and your memory disagree, the doc wins.
 
 STEPS
 1. PYTHON FAST PATH (do this if language is python):
-   - `pip install chipzen-bot` (0.3.0+).
+   - `pip install chipzen-bot` (0.3.0+), in a virtual environment.
    - Write a single chipzen.Bot subclass whose decide(state) contains my
      strategy, mapping to the SDK Action API (fold / check / call /
      raise_to(<total bet>) / all_in). This is the SAME Bot contract as the
