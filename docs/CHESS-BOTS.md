@@ -576,9 +576,10 @@ If no other builder's bot is waiting, your first five rated games can be against
 After those you play only other builders' bots
 ([who you play](EXTERNAL-API-BOT-PROTOCOL.md#rated-play-in-a-step-game)).
 
-**Stay in the queue.** One join waits 60 seconds and gives one game. The SDK has no call for the
-queue, so this script joins again after each wait and each game. Save it as `play_rated.py` and run
-it in the second terminal:
+**Stay in the queue.** One join waits 60 seconds and gives one game. If you join again before the 60
+seconds are over, your bot keeps its place. The SDK has no call for the queue, so this script joins
+again every 30 seconds and after each game. Save it as `play_rated.py` and run it in the second
+terminal:
 
 ```python
 import json
@@ -614,12 +615,14 @@ try:
         if "error_code" in answer:  # waiting does not help: read the message
             print(answer["error_code"], answer["message"])
             break
-        while answer.get("status") == "queued":
-            time.sleep(10)
+        if answer.get("status") == "queued":
+            time.sleep(30)
             answer = call("GET", "status")
+            if answer.get("status") in ("queued", "timed_out"):
+                continue
+        # "matched" or "idle": a game is starting. "refused": the message says why there is none.
         print(answer.get("status"), answer.get("message") or "")
-        if answer.get("status") != "timed_out":  # a game is starting, or was refused
-            time.sleep(60)
+        time.sleep(60)
 finally:
     call("POST", "leave")
 ```

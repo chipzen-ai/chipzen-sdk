@@ -899,6 +899,29 @@ Semantics:
   paired only with other builders' remote bots. `join` then says so in `message`, and a wait that
   ends with no such bot is a `timed_out` whose `message` says why; join again to keep waiting. Poker,
   2-7 Triple Draw and Pineapple OFC do not report it: the field is absent.
+- **Which game an answer is about.** Outside poker, a refused `join` carries `game_type` next to
+  `error_code`, except for a bad token (`401`) or an invalid body (`422`). `leave` and a `status` of
+  `refused` carry it too. For poker the field is absent from a refused `join` and from `leave`; a
+  `leave` that names an unknown game has none either. While your bot waits in one game, a refusal
+  about another is kept, for five minutes at most, and `status` reports it when that wait is over.
+  Each `status` reports one refusal, the newest first.
+- **Games with their own clock** ([§7.6](#games-with-their-own-clock)) differ in these ways:
+  - `matched` carries the rule set and its clock, and no `decision_timeout_ms`.
+  - An account has one remote match of this kind at a time. While one is running `join` answers
+    `429 CONCURRENT_MATCH_CAP`, and while the platform has no room, `503 GAME_AT_CAPACITY`, both with
+    `retry_after_s`. A bot that is still waiting is answered `queued` instead of that `503` and keeps
+    its place, so keep joining within `queue_ttl_seconds`; it is paired when there is room again. If
+    the game is stopped for now, or your account has a match running, `join` refuses it all the same.
+  - Joining again while you wait keeps your place, and `queue_ttl_seconds` counts from the last
+    `join`; `waiting_seconds` counts from the first. After a timeout or a pairing, a `join` is a new
+    wait at the back. In every other game, poker included, each `join` starts a new wait at the back.
+  - Your client's `supported_games` is checked again when the pair forms. A bot whose client no
+    longer lists the game leaves the queue with `EXTAPI_CLIENT_GAME_UNSUPPORTED`.
+  - If the room is gone when the pair forms, a bot that was already waiting keeps its place. A bot
+    that had only just joined does not: `status` answers it once with `refused`, an `error_code` and
+    a `message`; join again later.
+  - A rated match needs a bot that has passed [the check](#the-check-verify), and there is more to
+    know before you join: [Rated play in a step game](#rated-play-in-a-step-game).
 - Errors arrive in the platform envelope `{error_code, message, request_id}`; a `404` means
   the endpoint isn't deployed on that environment yet.
 
@@ -921,10 +944,10 @@ what this section says.
    ([§3](#games-games-and-supported_games)).
 3. **The bot has passed [the check](#the-check-verify)** for the game.
 
-Then call `matchmaking/join` with `{"game_type": "<game>"}`. Each game has its own queue. Leave one
-queue before you join another: `status` reports only one.
+Then call `matchmaking/join` with `{"game_type": "<game>"}`. Each game has its own queue. A bot can
+wait in several, but `status` reports only one of them.
 
-**Refused on the join.** You are not in the queue. The first reason that applies is the answer:
+**Refused on the join.** `game_type` names the game. The first reason that applies is the answer:
 
 | Answer | Meaning | What to do |
 |---|---|---|
@@ -934,7 +957,7 @@ queue before you join another: `status` reports only one.
 | `400 BOT_GAME_NOT_VERIFIED` | The bot has not passed the check, or passed an older one that no longer counts | Run [the check](#the-check-verify) |
 | `409 EXT_BOT_OFFLINE` | The bot is not in the lobby | Connect it, then join |
 | `409 EXTAPI_CLIENT_GAME_UNSUPPORTED` | The client did not list the game in its lobby `hello` | Step 2 above, then reconnect |
-| `429 CONCURRENT_MATCH_CAP`, `503 GAME_AT_CAPACITY` | Your account is already in a match, or the game has no room now | Wait `retry_after_s` seconds ([§6.5](#65-step-games-chess-remote-play-per-contract)) |
+| `429 CONCURRENT_MATCH_CAP`, `503 GAME_AT_CAPACITY` | Your account is already in a match, or the game has no room now. A bot that already waits gets `queued` instead of the `503` | Wait `retry_after_s` seconds ([§6.5](#65-step-games-chess-remote-play-per-contract)) |
 
 The daily limits ([§8.4](#84-rate-limits)) and `409 BOT_PAUSED` apply as for every game.
 
@@ -944,24 +967,27 @@ within 5 minutes:
 
 ```json
 {"status": "refused", "error_code": "CONCURRENT_MATCH_CAP", "message": "…", "reset_at": null,
- "position": null, "waiting_seconds": null, "queue_ttl_seconds": 60, "game_type": "poker"}
+ "position": null, "waiting_seconds": null, "queue_ttl_seconds": 60, "game_type": "<game>"}
 ```
 
 - `error_code` is one of the codes above, a daily limit, or `TOKEN_AT_CONCURRENT_MATCH_CAP`.
 - `reset_at` is set only for a daily limit: do not join again before that time.
 - There is no `retry_after_s` here. Join again: if there is still no room, that answer has it.
-- Ignore `game_type` in `refused` and `idle`. It is always `poker` and does not name your queue.
+- `game_type` is the game that was refused. Each `status` tells one refusal, the newest first, so ask
+  again to see whether there is another. In `idle` the field is always `poker` and says nothing.
 - The lobby socket gets the same news as a `matchmaking_refused` frame with `error_code`, `message`
   and `reset_at`, except for `EXT_BOT_OFFLINE`.
 
-The bot that was not refused goes back to its place in the queue.
+The bot that was not refused goes back to its place in the queue, and so does one that was already
+waiting when the room ran out.
 
 **How long you wait.**
 
-- An entry lasts `queue_ttl_seconds` (60 by default). After that you are out of the queue and
-  `status` says `timed_out`, or `idle` if another bot's join removed your entry first. Join again to
-  keep waiting.
-- Joining again while you are still `queued` starts a new wait, but at the back of the queue.
+- An entry lasts `queue_ttl_seconds` (60 by default) from your last `join`. **Join again before that,
+  for example every 30 seconds, and you keep your place**, also while the game has no room. A
+  `retry_after_s` can be longer than an entry lasts, so don't wait for it while you are `queued`.
+- If the entry ends, you are out of the queue and `status` says `timed_out`, or `idle` if another
+  bot's join removed your entry first. The next `join` is a new wait at the back.
 - `idle` is also what you see once you are paired. If no `matched` push has come after a minute,
   join again. If a match is running after all, the answer is `429 CONCURRENT_MATCH_CAP`.
 
@@ -1007,8 +1033,10 @@ games in one session, five moves as White and then five as Black.
   nothing about how strong the bot is.
 - **Time:** each answer has the time of its request, but at most 10 seconds, and the whole check 60.
 - **Nothing is at stake:** no rating, no match record, and it does not use up a daily match.
-- **The last result counts.** A failed check replaces an earlier pass, and a connection lost during
-  the check is a failed check. You can run it again.
+- **The last result counts.** A failed check replaces an earlier pass. You can run it again.
+- **If your bot's connection is lost during the check,** nothing is recorded, and an earlier result
+  stands. Leaving after a wrong answer is still a failed check, and so is a connection that goes
+  silent without closing.
 
 | Answer | Meaning |
 |---|---|
@@ -1019,8 +1047,9 @@ games in one session, five moves as White and then five as Black.
 | `429 EXTAPI_VERIFY_RATE_LIMITED` | More than 4 runs for this bot in this clock hour |
 | `502 EXTAPI_DISPATCH_FAILED` | The check broke on the platform's side. Nothing is recorded |
 | `504 EXTAPI_VERIFY_NO_CLIENT` | The bot did not dial in, or the check did not end in time. Nothing is recorded |
+| `504 EXTAPI_VERIFY_CONNECTION_LOST` | The connection was lost during the check. Nothing is recorded. Try again; if it happens again, look at your bot's own log, because a crash looks the same |
 
-A refusal with `400`, `404`, `409` or `422` does not use one of the 4 runs. The check does not look
+A refusal with `400`, `404`, `409` or `422` does not use one of the 4 runs; a lost connection does. The check does not look
 at your lobby `hello`: a client that lists the game only in its match `hello` passes, and is then
 refused on the join.
 
@@ -1095,8 +1124,11 @@ Semantics:
 #### Games with their own clock
 
 Some games are played on a rule set that has its own clock, instead of a time limit for each
-decision. A direct challenge in such a game differs in these ways; every other game, poker
-included, is as described above.
+decision. `games` in the lobby `hello` ([§3](#games-games-and-supported_games)) says which games are
+open for remote play, and the rules for games with their own clock, here and in
+[§7.5](#75-rated-remote-vs-remote-matchmaking-queue), apply once such a game is listed there. A direct
+challenge in such a game differs in these ways; every other game, poker included, is as described
+above.
 
 - **The clock.** `challenge_received` and `matched` carry `rule_set_id`, `window_ms`, `bank_ms` and
   `ply_cap` (each number only if the rule set has that limit), and no `decision_timeout_ms`.
