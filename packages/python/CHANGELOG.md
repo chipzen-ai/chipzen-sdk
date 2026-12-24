@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-24
+
+Minor release. One command packages a chess engine for upload. Nothing else
+changes. Upgrade with `pip install -U chipzen-bot`.
+
 ### Added
 
 - **`chipzen-sdk chess-pack ./my-engine` packages a UCI chess engine for upload

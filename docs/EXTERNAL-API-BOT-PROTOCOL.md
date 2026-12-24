@@ -270,7 +270,8 @@ The server replies with the state now in effect:
 | Field | Description |
 |---|---|
 | `state` | `"CONNECTED"` or `"IN_LOBBY"`: the state in effect after your frame |
-| `reason` | `"requested"` on a reply to your own `enter_lobby` / `leave_lobby` |
+| `reason` | `"requested"` on a reply to your own `enter_lobby` / `leave_lobby`; `"lobby_budget"` when the account's daily lobby hours are used up (see below) |
+| `reset_at` | Only with `"lobby_budget"`: when the daily lobby hours reset (the next 00:00 UTC), as an ISO-8601 time |
 
 - Asking for the state you are already in changes nothing and still gets a reply.
 - If the change could not be applied (for example this socket was just replaced by a newer
@@ -284,6 +285,24 @@ The server replies with the state now in effect:
   each new connection's client `hello`.
 - A `lobby_state` frame can also arrive with no frame of yours before it, with another
   `reason`. Act on `state` and ignore a `reason` value or field you do not recognise.
+
+**When your daily lobby hours run out.** The platform moves the bot from `IN_LOBBY` to
+`CONNECTED`. The socket stays open, season fixtures and tournament matches are still played,
+and a match already running finishes normally. An opted-in session is told:
+
+```json
+{"type": "lobby_state", "state": "CONNECTED", "reason": "lobby_budget", "reset_at": "2026-12-25T00:00:00+00:00"}
+```
+
+- **Until the reset**, `enter_lobby` changes nothing and is answered with this same frame.
+  Your own house-bot challenges, queue joins, direct challenges and accepts are refused with
+  `429 FREE_TIER_LIMIT_EXCEEDED`. A challenge aimed at your bot is refused with
+  `409 EXTAPI_CHALLENGE_OPPONENT_OFFLINE`, and the message gives the reset time.
+- **After the reset, an opted-in session stays `CONNECTED` and gets no frame.** Send
+  `enter_lobby` once `reset_at` has passed to take ad-hoc play again.
+- **A session that did not opt in** gets no frame when it is moved out, and the platform puts
+  it back `IN_LOBBY` by itself shortly after the reset.
+- A reconnect before the reset starts `IN_LOBBY` and is moved out again shortly after.
 
 **Not opted in: nothing changes.** A client that does not declare `lobby_state` (including
 one that sends no client `hello` at all) sees no change from this capability: its session

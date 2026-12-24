@@ -244,7 +244,7 @@ chipzen-sdk chess-pack ./my-engine --with net.nnue --option EvalFile=/bot/engine
 | `--no-build` | Stop when the bot folder is ready, to change `bot.py` first. Needs no Docker, and does not run the engine. |
 | `--force` | Replace the files an earlier `chess-pack` wrote, with any changes you made to them. Your other files stay. |
 
-`chess-pack` is in `chipzen-bot` releases after 0.9.0.
+`chess-pack` is in `chipzen-bot` from 0.10.0.
 
 Both starters are in [`packages/python/starters/chess/`](../packages/python/starters/chess/).
 
