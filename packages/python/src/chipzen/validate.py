@@ -15,7 +15,7 @@ import os
 import sys
 import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Callable, Literal
 
@@ -904,7 +904,9 @@ def validate_cli(args: list[str] | None = None) -> None:
             "                             free window)\n"
             "  chess_engine               UciBridgeBot subclass: the engine starts and\n"
             "                             plays (engine/engine in the bot folder, or\n"
-            "                             CHIPZEN_UCI_ENGINE)\n"
+            "                             CHIPZEN_UCI_ENGINE). Warns, and checks no\n"
+            "                             move, when it is a Linux engine and this\n"
+            "                             computer cannot run it\n"
             "\n"
             "A Fog of War bot (a FogOfWarBot subclass, or --game fogofwar) gets\n"
             "the same checks, named fogofwar_move,\n"
@@ -913,7 +915,8 @@ def validate_cli(args: list[str] | None = None) -> None:
             "\n"
             "Last step, the package check: validate offers to build your Docker\n"
             "image, start it the way the platform does and play one recorded hand\n"
-            "to it. It needs Docker. Without a terminal to ask on (CI, scripts) it\n"
+            "to it. If your chess engine was not run on this computer, it runs it\n"
+            "inside the image. It needs Docker. Without a terminal to ask on (CI, scripts) it\n"
             f"is skipped, unless {ON_FLAG} is given. A skip is not a failure;\n"
             "a package that fails the check is.\n"
             "\n"
@@ -981,6 +984,9 @@ def validate_cli(args: list[str] | None = None) -> None:
         help="Disable colored output",
     )
 
+    from chipzen.chess_uci import ENGINE_ENV
+    from chipzen.chess_validate import engine_not_tested
+
     parsed = parser.parse_args(args)
 
     game = None if parsed.game == "auto" else parsed.game
@@ -996,29 +1002,58 @@ def validate_cli(args: list[str] | None = None) -> None:
     _print_results(results, color=color)
     failed = sum(1 for severity, _, _ in results if severity == "fail")
 
+    untested = engine_not_tested(results)
     package = None
     if not failed:
         bot_dir = Path(parsed.path)
         if bot_dir.is_dir():
+            entry, class_name, own_game = _bot_of(bot_dir, parsed.entry_point)
+            # The image's engine did not run here, or another build of it did.
+            bridge = any(name == "chess_engine" for _, name, _ in results)
+            run_engine = bridge and (untested or bool(os.environ.get(ENGINE_ENV)))
             package = package_check(
                 bot_dir,
-                game or _game_of(bot_dir, parsed.entry_point),
+                game or own_game,
                 wanted=parsed.package_check,
                 ask=input if someone_there() else None,
+                engine_check=(
+                    functools.partial(_engine_in_image, entry.stem, class_name)
+                    if run_engine
+                    else None
+                ),
             )
         else:
             package = Outcome("skip", "it needs the bot's folder, not a .zip")
-    _print_last_line(failed, package, color=color)
+    _print_last_line(failed, package, engine_untested=untested, color=color)
     if failed or (package is not None and package.status == "fail"):
         sys.exit(1)
 
 
-def _game_of(bot_dir: Path, entry_point: str | None) -> str:
-    """The game of a bot folder that passed the checks."""
+def _engine_in_image(
+    module: str, class_name: str, docker: Sequence[str], image: str, arch: str
+) -> Outcome:
+    """``chess-pack``'s engine check, as a step of the package check."""
+    from chipzen.chess_pack import PackError, check_engine_in_image
+
+    try:
+        checks = check_engine_in_image(docker, image, arch, module=module, class_name=class_name)
+    except PackError as problem:
+        return Outcome("fail", str(problem))
+    failures = [message for severity, _, message in checks if severity == "fail"]
+    if failures:
+        return Outcome("fail", " ".join(failures))
+    # The engine's own line, and any warning about its moves.
+    notes = [msg for severity, name, msg in checks if severity == "warn" or name == "chess_engine"]
+    return Outcome("pass", "in the image: " + "; ".join(notes))
+
+
+def _bot_of(bot_dir: Path, entry_point: str | None) -> tuple[Path, str, str]:
+    """The entry point, bot class and game of a bot folder that passed the checks."""
     path = _find_entry_point(bot_dir, entry_point)
     assert path is not None
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    return _bot_game(tree, _find_bot_class(tree) or "") or "nlhe"
+    class_name = _find_bot_class(tree) or ""
+    return path, class_name, _bot_game(tree, class_name) or "nlhe"
 
 
 def _colors(color: bool) -> tuple[str, str, str, str, str]:
@@ -1046,7 +1081,9 @@ def _print_results(results: list[tuple[Severity, str, str]], *, color: bool = Tr
     print()
 
 
-def _print_last_line(failed: int, package: Outcome | None, *, color: bool = True) -> None:
+def _print_last_line(
+    failed: int, package: Outcome | None, *, engine_untested: bool = False, color: bool = True
+) -> None:
     """Say what was checked and what was not. Only a tested package is ready to upload."""
     green, yellow, red, _, reset = _colors(color)
     if package is None:
@@ -1055,6 +1092,12 @@ def _print_last_line(failed: int, package: Outcome | None, *, color: bool = True
             "before uploading. Not checked: the finished package."
         )
     elif package.status == "skip":
+        if engine_untested:
+            print(
+                f"{yellow}YOUR ENGINE WAS NOT TESTED, and neither was the finished package{reset} "
+                f"({package.message}). The other checks on your folder passed."
+            )
+            return
         print(
             f"{green}The checks on your folder passed.{reset} {yellow}Not checked: the finished "
             f"package{reset} ({package.message})."

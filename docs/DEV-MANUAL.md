@@ -802,7 +802,10 @@ server. The check fails, with the reason and the bot's last output, when:
 - the bot stops, for example on a file or a package that is not in the image;
 - it does not connect within 60 seconds;
 - an answer comes later than the recorded message allows (5 seconds in poker);
-- an answer is not one of the actions, moves or amounts that message offered.
+- an answer is not one of the actions, moves or amounts that message offered;
+- a chess engine that was not run on your computer (a Linux engine on Windows or
+  macOS, or `CHIPZEN_UCI_ENGINE` names another build) does not start or gives no
+  usable move inside the image. This part takes about 2 minutes more.
 
 It works for poker, chess, Fog of War and Big Bad Bots with the Python SDK, for
 poker and Big Bad Bots with the JavaScript SDK, and for poker with the Rust SDK. In

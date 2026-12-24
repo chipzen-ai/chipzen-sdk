@@ -79,13 +79,17 @@ two retries); a 3rd rejected answer is a miss, which loses on time.
 ## Check and package
 
 ```
-chipzen-sdk validate .        # runs engine/engine; fails if no engine starts
+chipzen-sdk validate . --package-check   # tests the folder, then the image
 docker build --platform linux/amd64 -t my-uci-bot:v1 .
 docker save my-uci-bot:v1 | gzip > my-uci-bot.tar.gz
 ```
 
+`validate` runs `engine/engine`. Windows and macOS cannot run that Linux file, so
+there it warns that your engine was not tested, and `--package-check` (it needs
+Docker) runs it inside the image instead.
+
 On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
 
 Check your engine's licence before you ship it in an image. See
-[`docs/CHESS-BOTS.md`](../../../../../docs/CHESS-BOTS.md) for the whole
+[`docs/CHESS-BOTS.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/CHESS-BOTS.md) for the whole
 protocol.

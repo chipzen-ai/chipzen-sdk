@@ -264,8 +264,9 @@ class FirstMove(ChessBot):
         return state.legal_moves[0]
 ```
 
-This is the class only. In your `bot.py`, keep the starter's `main()` below it:
-the image starts the bot by calling it.
+In `bot.py`, replace the `LegalMover` class with this one. Then change
+`LegalMover()` in `main()` to `FirstMove()`, because the image starts the bot through
+`main()`.
 
 ### 5.1 The UCI bridge
 
@@ -310,9 +311,17 @@ position. At the end it offers to test the finished package too
 
 For a `UciBridgeBot`, `validate` runs your engine: `engine/engine` in the bot
 folder (the image's `/bot/engine/engine`), or the one `CHIPZEN_UCI_ENGINE`
-names. If no engine starts, `chess_engine` fails and no move is checked. The
-engine for the image is a Linux x86-64 build, so on another computer set
-`CHIPZEN_UCI_ENGINE` to a build of the same engine that runs there.
+names. `chess_engine` fails, and no move is checked, when the file is missing, is
+not executable, is built for another system or processor than a seat's, or stops
+at the start.
+
+The engine for the image is a Linux x86-64 program, which Windows and macOS cannot
+run. There `chess_engine` is a warning, the exit code stays 0, and the last line
+says that your engine was not tested. To test it, start Docker and run
+`chipzen-sdk validate <folder> --package-check`: it runs the engine inside your
+image, as `chess-pack` does. You can also set `CHIPZEN_UCI_ENGINE` to a build of
+the same engine that runs on your computer; the package check then still runs the
+one in the image.
 
 ## 7. The machine
 
@@ -395,8 +404,9 @@ class TakeTheKing(FogOfWarBot):
         return state.legal_moves[0]
 ```
 
-This is the class only. In your `bot.py`, keep the starter's `main()` below it:
-the image starts the bot by calling it.
+In `bot.py`, replace the `FogLegalMover` class with this one. Then change
+`FogLegalMover()` in `main()` to `TakeTheKing()`, because the image starts the bot through
+`main()`.
 
 `FogOfWarBot` behaves like `ChessBot` (section 4): the send margin, the
 fallback move, and the retries after `action_rejected`.
