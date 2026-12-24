@@ -8,40 +8,40 @@ any other, so the SDK answered in the bot's place for the rest of the match.
 
 from __future__ import annotations
 
+import functools
+import io
 import sys
+from collections.abc import Callable
 from typing import Any
 
 
-class _Output:
-    """``stream``, except that text which can't be written is lost without an error."""
-
-    def __init__(self, stream: Any) -> None:
-        self._stream = stream
-
-    def write(self, text: str) -> int:
-        try:
-            self._stream.write(text)
-        except OSError:
-            pass
-        return len(text)
-
-    def flush(self) -> None:
-        try:
-            self._stream.flush()
-        except OSError:
-            pass
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._stream, name)
-
-
 def survive_closed_output() -> None:
-    """From now on a ``print`` whose text can't be written does nothing.
+    """From now on text that can't be written to stdout or stderr is lost, without an error.
 
-    Only for the process's own output. A stream that something else put in its
-    place, such as a notebook or a test runner, is left alone.
+    That includes a full disk behind ``> bot.log``. The methods change on the
+    stream itself, so a ``print`` through a reference the bot took earlier is
+    covered too; bytes written to ``sys.stdout.buffer`` are not. A stream that
+    isn't the process's own output, such as a notebook's or a test runner's, is
+    left alone.
     """
-    if sys.stdout is not None and sys.stdout is sys.__stdout__:
-        sys.stdout = _Output(sys.stdout)  # type: ignore[assignment]
-    if sys.stderr is not None and sys.stderr is sys.__stderr__:
-        sys.stderr = _Output(sys.stderr)  # type: ignore[assignment]
+    for stream in (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__):
+        if not isinstance(stream, io.TextIOWrapper) or "write" in vars(stream):
+            continue
+        try:
+            if stream.fileno() not in (1, 2):
+                continue
+        except (OSError, ValueError):  # closed, or not a file
+            continue
+        for name in ("write", "writelines", "flush"):
+            setattr(stream, name, _without_error(getattr(stream, name)))
+
+
+def _without_error(method: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(method)
+    def call(*args: Any) -> Any:
+        try:
+            return method(*args)
+        except OSError:
+            return len(args[0]) if method.__name__ == "write" else None
+
+    return call

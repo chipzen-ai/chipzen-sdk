@@ -21,7 +21,7 @@ LOG_CAP = Path(__file__).resolve().parents[2] / "common" / "log_cap.py"
 TURNS = 20
 
 BOT = """
-import asyncio, logging, os, sys
+import asyncio, io, logging, os, sys
 from chipzen import Action, Bot, run_external_bot
 from chipzen.client import run_bot
 
@@ -32,6 +32,11 @@ class Loud(Bot):
         if how == "print":
             print("thinking", flush=True)
             print("thinking", file=sys.stderr)
+            sys.stderr.writelines(["thinking\\n"])
+        elif how == "print to an earlier stderr":
+            say("thinking")
+        elif how == "print to a stdout of its own":
+            print("thinking", flush=True)
         elif how == "past the limit":
             # Not through sys.stdout: a closed or full pipe has to show here.
             for fd in (1, 2):
@@ -40,6 +45,11 @@ class Loud(Bot):
             logging.warning("thinking")
         return Action.call()
 
+def say(text, file=sys.stderr):
+    print(text, file=file)
+
+if how == "print to a stdout of its own":
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 logging.basicConfig(level=logging.INFO)
 if "/lobby" in url:
     asyncio.run(run_external_bot(Loud(), url=url, token="t", max_matches=1))
@@ -116,7 +126,9 @@ async def _play(path: str, how: str, log: Path | None = None) -> tuple[int | Non
     return code, answers
 
 
-@pytest.mark.parametrize("how", ["print", "logging"])
+@pytest.mark.parametrize(
+    "how", ["print", "print to an earlier stderr", "print to a stdout of its own", "logging"]
+)
 @pytest.mark.parametrize("path", ["/ws/match/m1/bot", "/ws/external/bot/b1/lobby"])
 async def test_a_bot_with_closed_output_plays_its_own_match(path, how):
     code, answers = await _play(path, how)
@@ -133,3 +145,19 @@ async def test_a_bot_past_the_platforms_log_limit_plays_its_own_match(tmp_path):
     assert lines[-1].startswith("[chipzen] log capped:")
     assert answers == ["call"] * TURNS
     assert code == 0
+
+
+def test_only_the_process_own_output_changes(monkeypatch):
+    import io
+
+    from chipzen.closed_output import survive_closed_output
+
+    other = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", other)
+    for own in (sys.__stdout__, sys.__stderr__):
+        for name in ("write", "writelines", "flush"):
+            monkeypatch.setattr(own, name, getattr(own, name))  # undone after the test
+    survive_closed_output()
+    assert sys.stdout is other
+    print("kept")
+    assert other.getvalue() == "kept\n"
