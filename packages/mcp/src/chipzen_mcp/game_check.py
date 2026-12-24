@@ -49,6 +49,10 @@ OUTCOME_KEPT_S = 120.0
 #: The platform can report a broken connection before this side has noticed it.
 LOST_CONNECTION_GRACE_S = 2.0
 
+#: The platform's answer when the bot's connection broke during the check. Nothing was
+#: recorded, and an earlier pass stands.
+CONNECTION_LOST_CODE = "EXTAPI_VERIFY_CONNECTION_LOST"
+
 #: Joined to a reply that followed a passed check. It speaks of the program only.
 PASSED_NOTE = (
     "This server had the platform check that your bot's program can play {game}, and "
@@ -245,15 +249,17 @@ class GameCheck:
         except Exception as exc:
             logger.exception("the check of the bot at %s broke off", game)
             failure = _no_answer(game, f"{type(exc).__name__}: {exc}.")
-        # The platform reports a connection that broke as a failed check.
-        broke = (
+        # A platform without a code of its own for it reports a connection that broke as a
+        # failed check.
+        lost = failure is not None and failure.get("server_error_code") == CONNECTION_LOST_CODE
+        broke = lost or (
             failure is not None
             and failure["error"] == "check_failed"
             and "handler exception" in str(failure.get("detail"))
             and run.lost.wait(LOST_CONNECTION_GRACE_S)
         )
         with self._lock:
-            verdict = failure is None or failure["error"] == "check_failed"
+            verdict = lost or failure is None or failure["error"] == "check_failed"
             if verdict:
                 self._running = None
             if broke:
