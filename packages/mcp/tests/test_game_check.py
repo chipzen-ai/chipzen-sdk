@@ -5,14 +5,19 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
+import urllib.request
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
+from mcp import types
+from mcp.shared.memory import create_connected_server_and_client_session
 from poker_session import Agent  # also puts the SDK's tests on the path
 
+from chipzen_mcp import game_check, server
 from chipzen_mcp.bridge import ExternalSession, TurnRegistry
 from chipzen_mcp.config import McpConfig
 from chipzen_mcp.game_check import CHECK_SEAT, CHECK_TIMEOUT_S, GameCheck, is_check_match
@@ -22,6 +27,7 @@ from chipzen_mcp.server import (
     build_server,
     challenge_remote_impl,
     join_rated_queue_impl,
+    leave_rated_queue_impl,
 )
 
 # isort: split
@@ -32,6 +38,7 @@ CONFIG = McpConfig(token=TOKEN, bot_id="b1", supported_games=("poker", "chess", 
 UNVERIFIED = HttpResult(
     409, {"error_code": "BOT_GAME_NOT_VERIFIED", "message": "b1 is not verified."}
 )
+QUEUED = HttpResult(200, {"status": "queued"})
 VERIFIED = HttpResult(200, {"status": "verified", "detail": None})
 FAILED = HttpResult(200, {"status": "failed", "detail": "It sent an illegal move."})
 
@@ -147,27 +154,21 @@ def _challenge(session: ExternalSession, http: _Http) -> dict[str, Any]:
     return challenge_remote_impl(CONFIG, session, "b2", game_type="chess", request=http)
 
 
-def test_a_challenge_checks_ours_at_most_once(session: ExternalSession) -> None:
-    http = _Http(remote=[UNVERIFIED], verify=[VERIFIED])
+def test_a_challenge_never_runs_a_check(session: ExternalSession) -> None:
+    http = _Http(remote=[UNVERIFIED], join=[UNVERIFIED, QUEUED], verify=[VERIFIED])
     reply = _challenge(session, http)
-    assert http.sent == ["remote", "verify", "remote"]
-    assert "other bot that has not passed" in reply["note"]
+    assert http.sent == ["remote"]
+    assert (reply["error"], reply["detail"]) == ("bot_not_verified", "b1 is not verified.")
+    assert "Call join_rated_queue for chess" in reply["note"]
+    join(session, http)
     http.sent.clear()
     assert "other bot that has not passed" in _challenge(session, http)["note"]
     assert http.sent == ["remote"]
 
 
-def test_a_challenge_keeps_its_refusal_when_our_check_fails(session: ExternalSession) -> None:
-    http = _Http(remote=[UNVERIFIED], verify=[FAILED])
-    reply = _challenge(session, http)
-    assert http.sent == ["remote", "verify"]
-    assert (reply["error"], reply["game_check"]) == ("bot_not_verified", "check_failed")
-    assert "b1 is not verified." in reply["detail"]
-
-
-@pytest.mark.parametrize("open_still", [True, False])
+@pytest.mark.parametrize("open_still", [True, False, None])
 def test_an_accept_checks_ours_only_while_the_challenge_is_open(
-    session: ExternalSession, open_still: bool
+    session: ExternalSession, open_still: bool | None
 ) -> None:
     accepted = HttpResult(200, {"status": "accepted", "match_id": "m1"})
     http = _Http(accept=[UNVERIFIED, accepted], verify=[VERIFIED])
@@ -176,7 +177,9 @@ def test_an_accept_checks_ours_only_while_the_challenge_is_open(
 
     def request(*args: Any) -> HttpResult:
         reply = http(*args)
-        if http.sent[-1] == "accept" and not open_still:
+        if http.sent[-1].startswith("GET") and "accept" in http.sent and open_still is None:
+            return HttpResult(503, {})  # nobody can say whose bot it is
+        if http.sent[-1] == "accept" and open_still is False:
             http.inbound = []
         return reply
 
@@ -213,14 +216,20 @@ def test_a_check_is_expected_only_for_its_game_and_time() -> None:
 
     def lost(*_args: Any) -> HttpResult:
         seen.extend((check.may_be_running("chess"), check.may_be_running("fogofwar")))
-        second = check.run(CONFIG, "chess", lost)
-        assert second is not None and second["error"] == "check_running"
+        for game in ("chess", "fogofwar"):
+            second = check.run(CONFIG, game, lost, wait_s=0)
+            assert second is not None and second["error"] == "check_running"
+            assert second["game_type"] == "chess"
         return HttpResult(504, {"error_code": "EXTAPI_VERIFY_NO_CLIENT"})
 
     check.run(CONFIG, "chess", lost)
     assert seen == [True, False]
+    assert check.may_be_running("chess")  # no verdict: its match can still come
     now[0] = CHECK_TIMEOUT_S
     assert not check.may_be_running("chess")
+    for verdict in (VERIFIED, FAILED):
+        check.run(CONFIG, "chess", lambda *_a, answer=verdict: answer, again=True)
+        assert not check.may_be_running("chess")  # it is over
 
 
 class _Fog(Match):
@@ -239,8 +248,12 @@ class _Fog(Match):
         self.matched_extra = {"game_type": "fogofwar", "game": game}
         self.hello_extra = {"game": game}
         self.answered = threading.Event()
+        #: Sent before anything else.
+        self.first: dict[str, Any] | None = None
 
     async def play(self, seat: Any) -> None:
+        if self.first is not None:
+            await seat.send(self.first)
         await seat.send(self.start)
         await seat.ask(self.request)
         self.answered.set()
@@ -292,6 +305,7 @@ async def test_the_check_is_answered_here_and_the_agent_never_sees_it() -> None:
         await asyncio.wait_for(match.over.wait(), 10)
         await asyncio.sleep(0.1)
         assert await agent.peek("list_matches") == []
+        assert session._registry._hidden == {}
         assert session.game_check.passed("fogofwar")
     assert platform.problems == []
     legal = match.request["state"]["legal_moves"]
@@ -322,6 +336,309 @@ async def test_a_real_match_during_a_check_is_the_agents(rated: bool) -> None:
         await checking
     assert platform.problems == []
     assert [a["params"]["move"] for a in match.answers] == [move]
+
+
+async def _agent_plays(agent: Agent, match_id: str) -> None:
+    [turn] = await agent.peek("wait_for_turn", timeout_ms=10_000)
+    assert turn["match_id"] == match_id
+    move = turn["state"]["legal_moves"][0]
+    await agent.peek("act", match_id=match_id, request_id=turn["request_id"], action=move)
+    await agent.finished(match_id)
+
+
+@pytest.mark.parametrize("odd", ["reconnected first", "rated"])
+async def test_only_an_unrated_match_that_begins_as_the_check_is_the_check(odd: str) -> None:
+    match = _Fog("m-real", check=odd == "rated")
+    if odd != "rated":
+        match.first = {"type": "reconnected", "match_id": "m-real", "seat": 0}
+    go = asyncio.Event()
+    push = match.matched(rated=odd == "rated")
+    async with _online([match], [go, push]) as (_platform, agent, session):
+        loop, done = asyncio.get_running_loop(), threading.Event()
+
+        def during() -> None:
+            loop.call_soon_threadsafe(go.set)
+            assert done.wait(20)
+
+        checking = asyncio.create_task(_run_check(session, during))
+        try:
+            await _agent_plays(agent, "m-real")
+        finally:
+            done.set()
+            await checking
+
+
+class _Dropped(_Fog):
+    """The check's connection breaks before the bot has answered."""
+
+    dropped = threading.Event()
+
+    async def play(self, seat: Any) -> None:
+        if self.connects == 1:
+            await seat.send(self.start)
+        self.dropped.set()
+        await seat.ws.close(1011)
+
+
+async def test_a_connection_that_breaks_is_not_the_programs_fault() -> None:
+    match = _Dropped("m-check", check=True)
+    go = asyncio.Event()
+    async with _online([match], [go, match.matched()]) as (_platform, agent, session):
+        loop = asyncio.get_running_loop()
+        shown: list[Any] = []
+        verifies: list[str] = []
+
+        def request(_method: str, url: str, *_args: Any) -> HttpResult:
+            verifies.append(url)
+            loop.call_soon_threadsafe(go.set)
+            assert match.dropped.wait(10)
+            time.sleep(0.2)  # the SDK is trying to reconnect
+            shown.extend(session._registry.list_matches())
+            shown.append(session._registry.status()["active_matches"])
+            detail = {"error": "step 3: handler exception: received 1011", "log_tail": "x"}
+            return HttpResult(200, {"status": "failed", "detail": detail})
+
+        def run() -> Any:
+            return session.game_check.run(CONFIG, "fogofwar", request)
+
+        first = await asyncio.to_thread(run)
+        assert first["error"] == "check_connection_lost"
+        assert "Your program is not at fault. Try once more." in first["note"]
+        assert "update" not in first["note"]
+        assert shown == [0]
+        assert await agent.peek("list_matches") == []
+        # One more try, and no third one.
+        match.dropped.clear()
+        go.clear()
+        session.game_check.connection_lost("m-check")
+        second = await asyncio.to_thread(_drop_again, session, request)
+        assert second["error"] == "check_connection_lost"
+        assert "second time in a row" in second["note"]
+        assert "second time in a row" in (await asyncio.to_thread(run))["note"]
+        assert len(verifies) == 2
+
+
+def _drop_again(session: ExternalSession, request: Any) -> Any:
+    def dropped(*args: Any) -> HttpResult:
+        session.game_check.expect("m-2")
+        session.game_check.connection_lost("m-2")
+        _Dropped.dropped.set()
+        return request(*args)
+
+    return session.game_check.run(CONFIG, "fogofwar", dropped)
+
+
+def test_a_broken_check_that_this_side_did_not_see_break_is_a_failure(
+    session: ExternalSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(game_check, "LOST_CONNECTION_GRACE_S", 0.01)
+    detail = {"error": "step 3: handler exception: bad json"}
+    failed = HttpResult(200, {"status": "failed", "detail": detail})
+    http = _Http(join=[UNVERIFIED], verify=[failed])
+    assert join(session, http)["error"] == "check_failed"
+
+
+# ---------------------------------------------------------------------------
+# Nothing happens behind the agent's back
+# ---------------------------------------------------------------------------
+
+
+class _Slow(_Http):
+    """The check has no answer until ``finish``."""
+
+    def __init__(self, **answers: list[HttpResult]) -> None:
+        super().__init__(**{"join": [UNVERIFIED, QUEUED], "verify": [VERIFIED], **answers})
+        self.checking = threading.Event()
+        self.finish = threading.Event()
+
+    def __call__(self, method: str, url: str, headers: Any, body: Any) -> HttpResult:
+        reply = super().__call__(method, url, headers, body)
+        if url.endswith("/verify"):
+            self.checking.set()
+            assert self.finish.wait(10)
+        return reply
+
+
+def _check_is_over(session: ExternalSession) -> None:
+    run = session.game_check._run
+    assert run is not None and run.done.wait(5)
+
+
+@pytest.mark.parametrize("why", ["leave", "leave all", "cancel", "stop"])
+@pytest.mark.parametrize("tool", ["join", "accept"])
+def test_a_call_that_was_given_up_does_nothing_after_the_check(
+    session: ExternalSession, why: str, tool: str
+) -> None:
+    http = _Slow(accept=[UNVERIFIED, HttpResult(200, {"status": "accepted"})])
+    http.answers["leave"] = [HttpResult(200, {"status": "not_queued"})]
+    http.inbound = [{"challenge_id": "c1", "status": "pending", "game_type": "chess"}]
+    call, replies = server.ToolCall(), []
+
+    def work() -> None:
+        if tool == "join":
+            more: dict[str, Any] = {"game_type": "chess", "call": call, "request": http}
+            replies.append(join_rated_queue_impl(CONFIG, session, **more))
+        else:
+            replies.append(
+                answer_remote_challenge_impl(
+                    CONFIG, session, "c1", action="accept", call=call, request=http
+                )
+            )
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    assert http.checking.wait(5)
+    if why.startswith("leave"):
+        game = "chess" if why == "leave" else None
+        left = leave_rated_queue_impl(CONFIG, session, game_type=game, request=http)
+        assert left["status"] == "not_queued"
+    elif why == "cancel":
+        call.cancel()
+    else:
+        session.stop()
+    thread.join(5)  # it does not wait for the check
+    assert not thread.is_alive()
+    http.finish.set()
+    _check_is_over(session)
+    assert http.sent.count(tool) == 1
+    assert replies[0]["error"] == "given_up"
+    assert "nothing will be" in replies[0]["note"]
+
+
+def test_a_leave_at_the_last_moment_still_counts(session: ExternalSession) -> None:
+    http = _Http(join=[UNVERIFIED, QUEUED], verify=[VERIFIED], leave=[QUEUED])
+    left = session.rated_waits.leaves("chess")
+    session.rated_waits.leave("chess", http)
+    http.sent.clear()
+    joined = session.rated_waits.join("chess", 5, http, unless_left_since=left)
+    assert joined is None and http.sent == []
+
+
+async def test_a_cancelled_tool_call_does_not_join_later(monkeypatch: pytest.MonkeyPatch) -> None:
+    http = _Slow()
+    monkeypatch.setattr(
+        "chipzen_mcp.matchmaking._urllib_request", lambda *args, timeout_s=0: http(*args)
+    )
+    session = ExternalSession(CONFIG, TurnRegistry())
+    mcp = build_server(TurnRegistry(), session, CONFIG)
+    async with create_connected_server_and_client_session(mcp._mcp_server) as client:
+        calling = asyncio.create_task(client.call_tool("join_rated_queue", {"game_type": "chess"}))
+        assert await asyncio.to_thread(http.checking.wait, 5)
+        params = types.CancelledNotificationParams(requestId=client._request_id - 1)
+        note = types.CancelledNotification(method="notifications/cancelled", params=params)
+        await client.send_notification(types.ClientNotification(note))
+        with pytest.raises(Exception, match="cancelled"):
+            await calling
+        http.finish.set()
+        await asyncio.to_thread(_check_is_over, session)
+        await asyncio.sleep(0.2)
+    assert http.sent == ["join", "verify"]
+
+
+def test_a_slow_check_goes_on_and_the_next_call_joins(
+    session: ExternalSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "CHECK_WAIT_S", 0.2)
+    http = _Slow()
+    reply = join(session, http)
+    assert reply["error"] == "check_running"
+    assert "will not do so when the check ends" in reply["note"]
+    assert "call again" in reply["note"]
+    http.finish.set()
+    _check_is_over(session)
+    time.sleep(0.1)
+    assert http.sent == ["join", "verify"]
+    assert join(session, http)["status"] == "queued"
+
+
+def test_a_failure_that_came_too_late_is_told_to_the_next_call(
+    session: ExternalSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "CHECK_WAIT_S", 0.0)
+    no_client = HttpResult(504, {"error_code": "EXTAPI_VERIFY_NO_CLIENT", "message": "None."})
+    http = _Slow(join=[UNVERIFIED], verify=[no_client])
+    assert join(session, http)["error"] == "check_running"
+    http.finish.set()
+    _check_is_over(session)
+    assert join(session, http)["error"] == "check_not_finished"
+    assert http.sent.count("verify") == 1
+    assert join(session, http)["error"] in ("check_running", "check_not_finished")
+    assert http.sent.count("verify") == 2
+
+
+@pytest.mark.parametrize("tool", ["join", "accept"])
+def test_every_call_answers_before_the_client_gives_up(
+    session: ExternalSession, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    """Every request takes as long as it may: the time is counted, not spent."""
+    now = [0.0]
+    monkeypatch.setattr(server.time, "monotonic", lambda: now[0])
+    http = _Http(join=[UNVERIFIED], accept=[UNVERIFIED], verify=[VERIFIED])
+    http.inbound = [{"challenge_id": "c1", "status": "pending", "game_type": "chess"}]
+    waits: list[float] = []
+
+    def slow(*args: Any, timeout_s: float = 0) -> HttpResult:
+        now[0] += timeout_s
+        return http(*args)
+
+    def check(*_args: Any, wait_s: float, **_more: Any) -> None:
+        waits.append(wait_s)
+        now[0] += wait_s
+
+    monkeypatch.setattr("chipzen_mcp.matchmaking._urllib_request", slow)
+    monkeypatch.setattr(session.game_check, "run", check)
+    if tool == "join":
+        join_rated_queue_impl(CONFIG, session, game_type="chess")
+    else:
+        answer_remote_challenge_impl(CONFIG, session, "c1", action="accept")
+    assert waits and http.sent.count(tool) == 2
+    assert now[0] <= server.TOOL_TIME_S < 60
+
+
+def test_the_check_gets_the_time_it_needs(
+    session: ExternalSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limits: list[float] = []
+
+    def urlopen(_request: Any, *, timeout: float) -> Any:
+        limits.append(timeout)
+        raise TimeoutError
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    failure = session.game_check.run(CONFIG, "chess")
+    assert failure is not None and failure["error"] == "network"
+    assert limits == [CHECK_TIMEOUT_S]
+
+
+def test_a_match_that_started_during_the_check_is_the_only_one(session: ExternalSession) -> None:
+    http, registry = _Http(join=[UNVERIFIED, QUEUED], verify=[VERIFIED]), TurnRegistry()
+
+    def request(*args: Any) -> HttpResult:
+        if args[1].endswith("/verify"):
+            registry.take_step_match("m1", "fogofwar")
+        return http(*args)
+
+    reply = join_rated_queue_impl(
+        CONFIG, session, game_type="chess", registry=registry, request=request
+    )
+    assert reply["error"] == "match_running"
+    assert http.sent == ["join", "verify"]
+
+
+def test_a_failed_check_is_kept_and_runs_again_only_when_asked(session: ExternalSession) -> None:
+    now = [0.0]
+    session.game_check = GameCheck(lambda: now[0])
+    http = _Http(join=[UNVERIFIED], verify=[FAILED])
+    assert join(session, http)["error"] == "check_failed"
+    kept = join(session, http)
+    assert kept["error"] == "check_failed" and "recheck=true" in kept["note"]
+    assert http.sent.count("verify") == 1
+    more: dict[str, Any] = {"game_type": "chess", "request": http}
+    join_rated_queue_impl(CONFIG, session, recheck=True, **more)
+    assert http.sent.count("verify") == 2
+    now[0] = game_check.VERDICT_KEPT_S
+    join(session, http)
+    assert http.sent.count("verify") == 3
 
 
 async def test_a_check_seat_that_nobody_asked_for_is_not_answered_here() -> None:

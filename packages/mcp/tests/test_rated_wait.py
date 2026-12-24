@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
+import io
 import threading
 import time
 from collections.abc import Callable, Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,11 +20,13 @@ from chipzen_mcp.config import McpConfig
 from chipzen_mcp.housebot import HttpResult
 from chipzen_mcp.rated_wait import RatedWaits, wait_minutes_for
 from chipzen_mcp.server import (
+    ToolCall,
     build_server,
     join_rated_queue_impl,
     leave_rated_queue_impl,
     rated_queue_status_impl,
 )
+from chipzen_mcp.stdio_guard import run_guarded_stdio
 
 # isort: split
 from fake_remote_platform import TOKEN, ChessMatch, FakeRemotePlatform
@@ -44,7 +49,9 @@ class _Queue:
     def count(self, what: str, game: str | None = None) -> int:
         return sum(w == what and game in (None, g) for w, g, _ in self.sent)
 
-    def __call__(self, _method: str, url: str, _headers: Any, body: Any) -> HttpResult:
+    def __call__(
+        self, _method: str, url: str, _headers: Any, body: Any, *, timeout_s: float = 0
+    ) -> HttpResult:
         what = url.rsplit("/", 1)[1]
         game = (body or {}).get("game_type", "poker")
         self.sent.append((what, game, self.now))
@@ -272,6 +279,137 @@ def test_a_paired_bot_is_not_joined_again_at_once(session: ExternalSession, queu
 # ---------------------------------------------------------------------------
 
 
+def test_failed_renewals_are_tried_again_soon(session: ExternalSession, queue: _Queue) -> None:
+    join(session, queue)
+    event = _pausing(session)
+    queue.instead["join"] = [HttpResult(500, {}), HttpResult(500, {})]
+    event.go()
+    event.go()
+    told = status(session, queue)
+    assert told["status"] == "idle"
+    assert "could not renew" in told["note"] and "found" not in told["note"]
+    event.go()
+    assert [at for what, _, at in queue.sent if what == "join"] == [0, 50, 65, 95]
+    assert status(session, queue)["status"] == "queued"
+    # That one worked, so the next failure is the first again.
+    queue.instead["join"] = [HttpResult(500, {}), HttpResult(500, {})]
+    for _ in range(3):
+        event.go()
+    assert not event.is_set() and "chess" in queue.entries
+
+
+def test_renewals_that_go_on_failing_end_after_three(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    join(session, queue)
+    event = _pausing(session)
+    queue.instead["join"] = [HttpResult(500, {}) for _ in range(9)]
+    event.go()
+    event.go()
+    _last_pause(event)
+    _over(session)
+    assert [at for what, _, at in queue.sent if what == "join"] == [0, 50, 65, 95]
+    assert "stopped waiting" in status(session, queue)["note"]
+
+
+def test_an_answer_that_breaks_off_is_a_failed_request(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    join(session, queue)
+    event = _pausing(session)
+    queue.instead["status"] = [http.client.IncompleteRead(b"{")]
+    event.go()
+    assert event.pauses[-1] == rated_wait.RETRY_S
+    event.go()
+    assert queue.count("join") == 2
+
+
+def test_a_wait_that_breaks_off_says_so(session: ExternalSession, queue: _Queue) -> None:
+    join(session, queue)
+    event = _pausing(session)
+    queue.instead["status"] = [RuntimeError("a bug")]
+    _last_pause(event)
+    _over(session)
+    assert queue.entries == {}
+    assert status(session, queue)["error"] == "wait_broke_off"
+
+
+def test_the_status_joins_no_earlier_than_the_platform_says(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    join(session, queue)
+    event = _pausing(session)
+    body = {"error_code": "GAME_AT_CAPACITY", "message": "Full.", "retry_after_s": 120}
+    queue.instead["join"] = [HttpResult(503, body)]
+    event.go()
+    queue.now = 100
+    told = [status(session, queue) for _ in range(2)]
+    assert queue.count("join") == 2
+    assert [(t["status"], t["retry_after_s"]) for t in told] == [("idle", 70), ("idle", 70)]
+    assert "don't join again" in told[1]["note"]
+
+
+def test_a_renewal_that_finds_an_opponent_waits_for_the_match(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    join(session, queue)
+    event = _pausing(session)
+    queue.instead["join"] = [HttpResult(200, {"status": "matched"})]
+    queue.entries.clear()
+    queue.entries["chess"] = 0
+    event.go()
+    queue.entries.clear()
+    assert event.pauses[-1] == rated_wait.PAIRED_POLL_S
+    while queue.now < 155:
+        event.go()
+    assert queue.count("join") == 2
+
+
+def test_another_games_entry_says_nothing_about_this_one(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    queue.now = 100
+    join(session, queue)
+    event = _pausing(session)
+    old = {"status": "queued", "waiting_seconds": 55, "game_type": "poker"}
+    out = {"status": "timed_out", "waiting_seconds": 60, "game_type": "poker"}
+    queue.instead["status"] = [HttpResult(200, old), HttpResult(200, out)]
+    queue.now += 20
+    event.awake.release()
+    assert event.asleep.acquire(timeout=5)
+    queue.now += 5
+    event.awake.release()
+    assert event.asleep.acquire(timeout=5)
+    assert queue.count("join") == 1
+
+
+def test_a_timeout_that_a_question_about_poker_used_up_is_not_lost(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    join(session, queue)
+    event = _pausing(session)
+    queue.now = 61
+    assert status(session, queue, "poker")["game_type"] == "chess"
+    event.awake.release()
+    assert event.asleep.acquire(timeout=5)
+    assert queue.count("join") == 2
+
+
+def test_a_refusal_that_names_its_game_ends_that_wait(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    join(session, queue)
+    chess = _pausing(session)
+    join(session, queue, game_type="poker", wait_minutes=5)
+    poker = _pausing(session, "poker")
+    body = {"status": "refused", "game_type": "chess", "error_code": "FREE_TIER_LIMIT_EXCEEDED"}
+    queue.instead["status"] = [HttpResult(200, body)]
+    poker.go()
+    assert chess.is_set() and not poker.is_set()
+    told = status(session, queue)
+    assert (told["error"], told["game_type"]) == ("free_tier_limit", "chess")
+
+
 def test_failed_requests_end_the_wait_and_never_storm(
     session: ExternalSession, queue: _Queue
 ) -> None:
@@ -373,6 +511,45 @@ def test_which_match_stops_which_wait(
         assert queue.entries == {}
 
 
+def test_the_status_says_that_a_match_ended_the_wait(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    join(session, queue)
+    _pausing(session)
+    session.rated_waits.match_started("chess", True)
+    _over(session)
+    told = status(session, queue)
+    assert (told["status"], told["wait_minutes"]) == ("idle", 10)
+    assert "ended because a match started" in told["note"]
+
+
+@pytest.mark.parametrize("what", ["status", "join"])
+def test_a_request_that_hangs_does_not_hold_up_the_last_leave(
+    session: ExternalSession, queue: _Queue, what: str
+) -> None:
+    join(session, queue)
+    event = _pausing(session)
+    hanging, go_on = threading.Event(), threading.Event()
+
+    def request(method: str, url: str, headers: Any, body: Any) -> HttpResult:
+        if url.endswith(what):
+            hanging.set()
+            assert go_on.wait(10)
+        return queue(method, url, headers, body)
+
+    wait = session.rated_waits._waits["chess"]
+    wait.request = wait.given_request = request
+    _last_pause(event)
+    assert hanging.wait(5)
+    began = time.monotonic()
+    session.stop(timeout=0.5)
+    assert time.monotonic() - began < 2
+    assert queue.entries == {} and queue.count("leave") == 1
+    go_on.set()
+    _over(session)
+    assert queue.entries == {}  # also after a join that came in too late
+
+
 def test_a_match_that_starts_during_a_renewal_ends_the_wait(
     session: ExternalSession, queue: _Queue
 ) -> None:
@@ -394,6 +571,60 @@ def test_a_match_that_starts_during_the_join_ends_the_wait(
     _over(session)
     assert "Call wait_for_turn now" in reply["note"]
     assert queue.entries == {} and session.rated_waits._waits == {}
+
+
+def test_leaving_during_the_join_takes_the_bot_out(session: ExternalSession, queue: _Queue) -> None:
+    replies: list[Any] = []
+    leaving: list[threading.Thread] = []
+
+    def leave_now() -> None:
+        thread = threading.Thread(target=lambda: replies.append(leave(session, queue)))
+        leaving.append(thread)
+        thread.start()
+        while "chess" in session.rated_waits._waits:
+            time.sleep(0.001)
+
+    queue.on_join = leave_now
+    joined = join(session, queue)
+    leaving[0].join(5)
+    assert replies[0]["status"] == "left"
+    assert "You left while you were joining" in joined["note"]
+    assert queue.entries == {} and session.rated_waits._threads == []
+
+
+def test_a_join_that_was_cancelled_on_its_way_is_undone(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    call = ToolCall()
+    queue.on_join = call.cancel
+    join(session, queue, call=call)
+    _over(session)
+    assert queue.entries == {} and session.rated_waits._waits == {}
+
+
+def test_the_queues_are_left_while_a_tool_call_still_hangs(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    """stdin closes, and the transport can't return because of that call."""
+    join(session, queue)
+    _pausing(session)
+    left = threading.Event()
+
+    def on_eof() -> None:
+        session.leave_queues(5)
+        left.set()
+
+    async def run(*_args: Any) -> None:
+        assert await asyncio.to_thread(left.wait, 5)
+
+    lowlevel = SimpleNamespace(create_initialization_options=dict, run=run)
+    run_guarded_stdio(
+        SimpleNamespace(_mcp_server=lowlevel),  # type: ignore[arg-type]
+        stdin=io.BytesIO(b""),
+        stdout=io.BytesIO(),
+        on_eof=on_eof,
+    )
+    assert left.is_set() and queue.entries == {}
 
 
 def test_stopping_the_session_leaves_every_queue(session: ExternalSession, queue: _Queue) -> None:

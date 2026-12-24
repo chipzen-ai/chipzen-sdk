@@ -252,6 +252,8 @@ class TurnRegistry:
         self._lock = threading.Lock()
         self._turn_available = threading.Condition(self._lock)
         self._matches: dict[str, _MatchRecord] = {}
+        #: Matches that no tool shows: those that are, or may be, the platform's check.
+        self._hidden: dict[str, _MatchRecord] = {}
         #: Monotonic counter stamped onto each result as it lands, so
         #: ``last_result()`` can pick the most-recently-produced result
         #: across matches instead of the first in insertion order.
@@ -265,6 +267,13 @@ class TurnRegistry:
         """Next monotonic result rank. Caller MUST hold ``self._lock``."""
         self._result_counter += 1
         return self._result_counter
+
+    def _record(self, match_id: str) -> _MatchRecord:
+        """The match's record, made if it is new. Caller MUST hold ``self._lock``."""
+        hidden = self._hidden.get(match_id)
+        if hidden is not None:
+            return hidden
+        return self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
 
     # -- written by the session thread (BridgeBot hooks) -------------------
 
@@ -287,7 +296,7 @@ class TurnRegistry:
         ``game_type`` is given by the bridges of every game but poker.
         """
         with self._lock:
-            record = self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
+            record = self._record(match_id)
             if rated is not None:
                 record.rated = rated
             if turn_timeout_ms is not None:
@@ -319,7 +328,9 @@ class TurnRegistry:
         Returns the id of that other match, and then forgets ``match_id``.
         """
         with self._lock:
-            offered = self._matches.pop(match_id, None) or _MatchRecord(match_id=match_id)
+            offered = self._record(match_id)
+            self._matches.pop(match_id, None)
+            self._hidden.pop(match_id, None)
             live = self._live_step_match()
             if live is not None:
                 return live.match_id
@@ -328,10 +339,18 @@ class TurnRegistry:
             self._matches[match_id] = offered
             return None
 
+    def hide(self, match_id: str) -> None:
+        """Show a match in no tool, whatever is reported about it, until it is taken on."""
+        with self._lock:
+            record = self._record(match_id)
+            self._matches.pop(match_id, None)
+            self._hidden[match_id] = record
+
     def forget(self, match_id: str) -> None:
-        """Drop a match that is not the agent's: no tool shows it any more."""
+        """Drop a match that is not the agent's."""
         with self._lock:
             self._matches.pop(match_id, None)
+            self._hidden.pop(match_id, None)
 
     def close_seat(self, match_id: str) -> None:
         """The SDK no longer plays this step game."""
@@ -346,7 +365,7 @@ class TurnRegistry:
     ) -> None:
         """Record the gateway-connection state of one match (see MATCH_CONN_*)."""
         with self._lock:
-            record = self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
+            record = self._record(match_id)
             record.connection = state
             record.reconnect_attempt = attempt
 
@@ -367,9 +386,7 @@ class TurnRegistry:
                 pending.cancelled = True
                 pending.event.set()
                 return pending
-            record = self._matches.setdefault(
-                snapshot.match_id, _MatchRecord(match_id=snapshot.match_id)
-            )
+            record = self._record(snapshot.match_id)
             decision = record.decisions.get(snapshot.request_id)
             if decision is not None:
                 pending.action = Action.move(decision.move)
@@ -501,13 +518,13 @@ class TurnRegistry:
 
     def record_round_result(self, match_id: str, result: dict[str, Any]) -> None:
         with self._lock:
-            record = self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
+            record = self._record(match_id)
             record.last_round_result = result
             record.result_seq = self._next_result_seq()
 
     def record_match_end(self, match_id: str, end: dict[str, Any]) -> None:
         with self._lock:
-            record = self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
+            record = self._record(match_id)
             record.match_end = end
             # Set by the SDK at the games whose lost connection it can tell
             # from a result (chipzen-bot newer than 0.8.1); absent otherwise.
@@ -1001,6 +1018,8 @@ class SdkLogTap(logging.Handler):
         self.matched_id = ""
         #: Whether that push called the match rated, if it said so.
         self.matched_rated: bool | None = None
+        #: Told the id of each match whose connection was lost.
+        self.connection_lost: Callable[[str], None] = lambda _match_id: None
 
     # -- template routes ----------------------------------------------------
     # Emitted by every supported SDK (chipzen-bot >= 0.3.0).
@@ -1073,11 +1092,13 @@ class SdkLogTap(logging.Handler):
             elif template == self.T_GATEWAY_CONNECTING and args:
                 self._registry.set_match_connection(str(args[0]), MATCH_CONN_CONNECTED)
             elif template == self.T_MATCH_RECONNECTING and args:
+                self.connection_lost(str(args[0]))
                 attempt_n = int(args[2]) if len(args) >= 3 else None
                 self._registry.set_match_connection(
                     str(args[0]), MATCH_CONN_RECONNECTING, attempt=attempt_n
                 )
             elif template == self.T_MATCH_ABANDONED and args:
+                self.connection_lost(str(args[0]))
                 self._registry.set_match_connection(str(args[0]), MATCH_CONN_ABANDONED)
         except Exception:  # noqa: BLE001 - a tap must never break SDK logging
             self.handleError(record)
@@ -1137,6 +1158,7 @@ class ExternalSession:
         self._tap = SdkLogTap(registry, self._presence)
         self.pending_challenges = PendingChallenges()
         self.game_check = GameCheck()
+        self._tap.connection_lost = self.game_check.connection_lost
         # It uses the HTTP client of the queue, which imports this module.
         from chipzen_mcp.rated_wait import RatedWaits
 
@@ -1193,7 +1215,8 @@ class ExternalSession:
             hostage.
         """
         self._stop_requested.set()
-        self.rated_waits.close(min(timeout, LEAVE_QUEUE_GRACE_S))
+        # Before the registry and the sockets: a wait that goes on could join again.
+        self.leave_queues(min(timeout, LEAVE_QUEUE_GRACE_S))
         thread = self._thread
         stopped = True
         if thread is not None and thread.is_alive():
@@ -1216,6 +1239,14 @@ class ExternalSession:
             self._presence.session_over("stopped")
         logging.getLogger(SDK_LOGGER_NAME).removeHandler(self._tap)
         return stopped
+
+    def leave_queues(self, timeout: float = 0.0) -> None:
+        """Let no tool call or wait join any more, and take the bot out of the queues.
+
+        Called as soon as the host is gone: a tool call that still hangs must not hold
+        it up. Safe to call again, to give the requests ``timeout`` seconds.
+        """
+        self.rated_waits.close(timeout)
 
     # -- session thread ------------------------------------------------------
 
@@ -1344,12 +1375,13 @@ class ExternalSession:
         from chipzen_mcp.move_bridge import make_move_bridge
 
         settled: list[bool] = []
+        self._registry.hide(match_id)
+        self.game_check.expect(match_id)
 
         def is_ours(is_check: bool) -> bool:
             """Called once: whether this server plays the match, and not the agent."""
             settled.append(is_check)
             if is_check:
-                self._registry.forget(match_id)
                 logger.info("match %s: the platform's check; answering it here", match_id)
                 return True
             return not self._take_step_match(match_id, game_type)

@@ -17,14 +17,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **A bot that has not passed the platform's check for a game is checked by itself.**
-  When the platform refuses `join_rated_queue`, `challenge_remote` or
-  `accept_remote_challenge` for that reason, the server has the platform run the check,
-  answers it without the agent, and tries once more. A failed check is told with the
-  platform's reason and is not repeated. A pass says that the program can play the
-  game, and nothing about how the agent plays. Needs `CHIPZEN_BOT_ID`.
+  When the platform refuses `join_rated_queue` or `accept_remote_challenge` for that
+  reason, the server has the platform run the check, answers it without the agent, and
+  tries once more. If the check takes longer than about half a minute, the reply is
+  `check_running`: the check goes on, and nothing is joined or accepted without a new
+  call. Nor is it after a cancel or `leave_rated_queue`. A failed check is told with the
+  platform's reason and kept for 15 minutes; `recheck=true` on `join_rated_queue` runs it
+  again. A pass says that the program can play the game, and nothing about how the agent
+  plays. Needs `CHIPZEN_BOT_ID`.
 - **`join_rated_queue` takes `wait_minutes`, the longest wait (at most 60).** The server
   renews the queue entry until then, and removes it at the end, on
-  `leave_rated_queue`, when a match starts that takes its place, and when it stops.
+  `leave_rated_queue`, when a match starts that takes its place, and, if the platform
+  can be reached, when it stops. When the platform has no room it goes on waiting; any
+  other refusal ends the wait, and so do three failed requests in a row.
   `rated_queue_status` shows `waited_seconds` and `wait_minutes`. The default is 10
   minutes at a game other than poker. At poker nothing changes without the argument.
 - **The rated queue and direct challenges in a game other than poker.**

@@ -60,6 +60,8 @@ import asyncio
 import logging
 import os
 import sys
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -91,6 +93,7 @@ from chipzen_mcp.housebot import HttpPost, request_house_bot_challenge
 from chipzen_mcp.log_guard import LogGuard
 from chipzen_mcp.matchmaking import (
     HttpRequest,
+    TimeLimit,
     request_join_rated_queue,
     request_leave_rated_queue,
     request_rated_queue_status,
@@ -804,50 +807,98 @@ def _not_configured() -> dict[str, Any]:
     }
 
 
+#: The requests of one join, challenge or accept end by then, counted from its start:
+#: many clients give a tool call up after 60 s. The check of the bot goes on after it.
+TOOL_TIME_S = 50.0
+#: Until when such a call waits for the check, so that its last request still has time.
+CHECK_WAIT_S = 30.0
+
+
+class ToolCall:
+    """One tool call that still waits for its answer, or has been given up."""
+
+    def __init__(self) -> None:
+        self.started = time.monotonic()
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancelled.is_set()
+
+
+async def _in_thread(impl: Callable[..., dict[str, Any]], *args: Any, **more: Any) -> Any:
+    """Run ``impl`` in a thread, and tell it if the client cancels the call.
+
+    A thread can't be stopped, so ``impl`` gets the ``call`` to look at.
+    """
+    call = ToolCall()
+    try:
+        return await asyncio.to_thread(impl, *args, call=call, **more)
+    except asyncio.CancelledError:
+        call.cancel()
+        raise
+
+
+def _not_done(game: str) -> dict[str, Any]:
+    return {
+        "status": "error",
+        "error": "given_up",
+        "game_type": game,
+        "note": (
+            "This call was cancelled, or you left the queue, or the session ended, before it "
+            "was over. So nothing was joined or accepted, and nothing will be. A check of "
+            f"your bot at {game} that has begun goes on, and the next call has its outcome."
+        ),
+    }
+
+
 def _check_and_retry(
     config: McpConfig,
     session: ExternalSession | None,
     game: str | None,
     refused: dict[str, Any],
-    again: Callable[[], dict[str, Any]],
+    again: Callable[[], dict[str, Any] | None],
     *,
-    ours: bool,
+    call: ToolCall,
+    given_up: Callable[[], bool],
+    recheck: bool = False,
     request: HttpRequest | None,
 ) -> dict[str, Any]:
     """Have the platform check our bot after an "unverified" refusal, and try once more.
 
-    Any other reply is returned as it is. ``ours``: the refusal is about our bot. If it
-    can be about the other one, a check of ours that passes settles that, so it is run
-    at most once a session.
+    Any other reply is returned as it is. Nothing is tried after ``given_up``, or once
+    this call has answered because the check takes too long.
     """
     if refused.get("server_error_code") != CODE_NOT_VERIFIED or game is None:
         return refused
     if session is None or not config.bot_id:
         return refused
-    other = (
-        f"It is the other bot that has not passed the platform's check of {game}: yours has. "
-        "Choose another opponent."
+    still = (
+        f"Your bot has passed the platform's check of {game}, and the platform still refuses "
+        "it. Don't repeat the call: tell your user."
     )
-    if not ours and session.game_check.passed(game):
-        return {**refused, "note": other}
-    failure = session.game_check.run(config, game, request)
+    if session.game_check.passed(game) and not recheck:
+        return {**refused, "game_check": "passed", "note": still}
+    failure = session.game_check.run(
+        config,
+        game,
+        request,
+        wait_s=max(0.0, CHECK_WAIT_S - (time.monotonic() - call.started)),
+        given_up=given_up,
+        again=recheck,
+    )
+    if given_up():
+        return _not_done(game)
     if failure is not None:
-        if ours:
-            return failure
-        return {
-            **refused,
-            "game_check": failure["error"],
-            "note": f"detail names the bot that has not passed the platform's check of {game}. "
-            "If it is the other bot, choose another opponent. This server also tried to have "
-            f"yours checked: {failure['note']}",
-        }
+        return failure
     result = again()
-    note = result["note"]
-    if result.get("server_error_code") == CODE_NOT_VERIFIED:
-        note = other
-        if ours:
-            note = "The platform still refuses the bot. Don't repeat the call: tell your user."
+    if result is None:
+        return _not_done(game)
     passed = PASSED_NOTE.format(game=game)
+    note = still if result.get("server_error_code") == CODE_NOT_VERIFIED else result["note"]
     return {**result, "game_check": "passed", "note": f"{passed} {note}"}
 
 
@@ -857,7 +908,9 @@ def join_rated_queue_impl(
     *,
     game_type: str | None = None,
     wait_minutes: int | None = None,
+    recheck: bool = False,
     registry: TurnRegistry | None = None,
+    call: ToolCall | None = None,
     request: HttpRequest | None = None,
 ) -> dict[str, Any]:
     """Opt into the rated matchmaking queue via the #3907 endpoint.
@@ -873,7 +926,7 @@ def join_rated_queue_impl(
     A game other than poker is also refused here as ``challenge_house_bot`` does.
 
     ``wait_minutes``: how long the session keeps the bot in the queue
-    (:mod:`chipzen_mcp.rated_wait`).
+    (:mod:`chipzen_mcp.rated_wait`). ``recheck``: run a failed check of the bot again.
     """
     if config is None:
         return _not_configured()
@@ -882,17 +935,43 @@ def join_rated_queue_impl(
     if refusal is not None:
         return refusal
 
-    def join() -> dict[str, Any]:
-        if session is None:
-            return request_join_rated_queue(config, game_type=game, request=request)
-        return session.rated_waits.join(game or POKER, wait_minutes, request)
+    call = call or ToolCall()
+    # Poker is one request, as it always was.
+    once = request if game is None else TimeLimit(request, TOOL_TIME_S)
+    if session is None:
+        return request_join_rated_queue(config, game_type=game, request=once)
+    waits = session.rated_waits
+    left = waits.leaves(game or POKER)
 
-    result = _check_and_retry(config, session, game, join(), join, ours=True, request=request)
-    if (
-        result.get("status") in ("queued", "matched")
-        and session is not None
-        and not session.lobby_connected
-    ):
+    def cancelled() -> bool:
+        return call.cancelled or session.stop_requested
+
+    def join() -> dict[str, Any] | None:
+        return waits.join(
+            game or POKER,
+            wait_minutes,
+            request,
+            once=once,
+            unless_left_since=left,
+            given_up=cancelled if game else lambda: False,
+        )
+
+    def join_after_check() -> dict[str, Any] | None:
+        # A match can have started meanwhile.
+        return _refuse_game(config, registry, str(game)) or join()
+
+    result = _check_and_retry(
+        config,
+        session,
+        game,
+        join() or _not_done(game or POKER),
+        join_after_check,
+        call=call,
+        given_up=lambda: cancelled() or waits.leaves(game or POKER) != left,
+        recheck=recheck,
+        request=request,
+    )
+    if result.get("status") in ("queued", "matched") and not session.lobby_connected:
         result["warning"] = (
             "Queued/matched, but this session's lobby connection does not "
             "look live -- check get_status; the match can only be dispatched "
@@ -917,7 +996,12 @@ def rated_queue_status_impl(
         return refusal
     asked = _asked_game(game_type)
     waiting = None if session is None else session.rated_waits.status(asked, request)
-    return waiting or request_rated_queue_status(config, game_type=game, request=request)
+    if waiting is not None:
+        return waiting
+    result = request_rated_queue_status(config, game_type=game, request=request)
+    if session is not None:
+        session.rated_waits.seen(result)
+    return result
 
 
 def leave_rated_queue_impl(
@@ -1007,12 +1091,19 @@ def challenge_remote_impl(
     if refusal is not None:
         return refusal
 
-    def challenge() -> dict[str, Any]:
-        return request_challenge_remote(config, opponent.strip(), game_type=game, request=request)
-
-    result = _check_and_retry(
-        config, session, game, challenge(), challenge, ours=False, request=request
-    )
+    result = request_challenge_remote(config, opponent.strip(), game_type=game, request=request)
+    # The refusal names a bot, and this server does not know whether it is ours. A check
+    # is not run then: it would replace a verdict that may be a good one.
+    if (
+        result.get("server_error_code") == CODE_NOT_VERIFIED
+        and game is not None
+        and session is not None
+        and session.game_check.passed(game)
+    ):
+        result["note"] = (
+            f"It is the other bot that has not passed the platform's check of {game}: yours "
+            "has. Choose another opponent."
+        )
     return _warn_if_lobby_down(result, session)
 
 
@@ -1065,10 +1156,12 @@ def _challenge_game(
     return None
 
 
-def _is_closed(config: McpConfig, challenge_id: str, request: HttpRequest | None) -> bool:
-    """Whether the platform says that an inbound challenge waits no more."""
+def _is_open(config: McpConfig, challenge_id: str, request: HttpRequest | None) -> bool | None:
+    """Whether an inbound challenge still waits; ``None`` if the platform doesn't say."""
     listed = request_remote_challenges(config, request=request)
-    return listed["status"] == "ok" and not any(
+    if listed["status"] != "ok":
+        return None
+    return any(
         isinstance(c, dict)
         and c.get("challenge_id") == challenge_id
         and c.get("status") == "pending"
@@ -1083,6 +1176,7 @@ def answer_remote_challenge_impl(
     *,
     action: str,
     registry: TurnRegistry | None = None,
+    call: ToolCall | None = None,
     request: HttpRequest | None = None,
 ) -> dict[str, Any]:
     """Accept or decline an inbound direct challenge via the #3908 endpoint.
@@ -1103,6 +1197,8 @@ def answer_remote_challenge_impl(
         }
     challenge_id = challenge_id.strip()
     accepts = action == "accept"
+    call = call or ToolCall()
+    request, given = TimeLimit(request, TOOL_TIME_S), request
     game = _challenge_game(config, session, challenge_id, request, look_up=accepts)
     if accepts and game not in (None, POKER):
         refusal = _refuse_game(config, registry, str(game))
@@ -1116,15 +1212,33 @@ def answer_remote_challenge_impl(
             config, challenge_id, action=action, game_type=game, request=request
         )
 
+    def answer_after_check() -> dict[str, Any]:
+        # A match can have started meanwhile.
+        return _refuse_game(config, registry, str(game)) or answer()
+
     result = answer()
     if (
         accepts
         and session is not None
         and result.get("server_error_code") == CODE_NOT_VERIFIED
         # The platform closes the challenge if it is the other bot, and only then.
-        and not _is_closed(config, challenge_id, request)
+        and _is_open(config, challenge_id, request)
     ):
-        result = _check_and_retry(config, session, game, result, answer, ours=True, request=request)
+        left = session.rated_waits.leaves(game or POKER)
+        result = _check_and_retry(
+            config,
+            session,
+            game,
+            result,
+            answer_after_check,
+            call=call,
+            given_up=lambda: (
+                call.cancelled
+                or session.stop_requested
+                or session.rated_waits.leaves(game or POKER) != left
+            ),
+            request=given,
+        )
     # Answered, or refused because nothing waits any more: get_status must not go
     # on offering it.
     if session is not None and session.pending_challenges.game_type(challenge_id) is not None:
@@ -1133,7 +1247,7 @@ def answer_remote_challenge_impl(
         )
         if over or (
             result.get("server_error_code") in _MAY_CLOSE
-            and _is_closed(config, challenge_id, request)
+            and _is_open(config, challenge_id, request) is False
         ):
             session.pending_challenges.discard(challenge_id)
     # Only an ACCEPT leads to a match, so only that one cares about our lobby.
@@ -1291,7 +1405,7 @@ def build_server(
 
     @tool("join_rated_queue")
     async def join_rated_queue(
-        game_type: str | None = None, wait_minutes: int | None = None
+        game_type: str | None = None, wait_minutes: int | None = None, recheck: bool = False
     ) -> dict[str, Any]:
         """Opt into the RATED matchmaking queue to play another remote agent
         heads-up for real Glicko rating. Returns status="matched" (an opponent
@@ -1316,15 +1430,20 @@ def build_server(
         at the end, or when a match starts. Omitted, it is 10 at a game other than
         poker, and at poker nothing is renewed (0 says the same for any game). A
         rated match at such a game needs a bot that has passed the platform's check
-        for it. If yours has not, this server runs that check and answers it by
-        itself, which can take a minute, and then joins; game_check says how it
-        went."""
-        return await asyncio.to_thread(
+        for it. If yours has not, this server has that check run, answers it by
+        itself, and then joins; game_check says "passed". If the check takes longer
+        than about half a minute you get error=check_running: nothing was joined and
+        nothing will be, so call this again. The outcome of a failed check is kept
+        for 15 minutes; recheck=true runs it again (only a few an hour are allowed).
+        If your client gave this call up without an answer, call
+        rated_queue_status to see whether you are in the queue."""
+        return await _in_thread(
             join_rated_queue_impl,
             config,
             session,
             game_type=game_type,
             wait_minutes=wait_minutes,
+            recheck=recheck,
             registry=registry,
         )
 
@@ -1436,7 +1555,7 @@ def build_server(
         played in the challenge's game_type, and is unrated if the challenge says
         rated: false. Of the games other than poker you can play one match at a
         time: while one is running, such a challenge is refused and stays open."""
-        return await asyncio.to_thread(
+        return await _in_thread(
             answer_remote_challenge_impl,
             config,
             session,
@@ -1524,7 +1643,7 @@ def main() -> int:
         # Windows-resilient stdio transport (chipzen-ai/Chipzen#3888): owns the
         # stdin reader so EOF always tears the server down, guards oversized
         # frames, and watchdogs stdin-close so the process never lingers.
-        run_guarded_stdio(server)
+        run_guarded_stdio(server, on_eof=session.leave_queues)
     except KeyboardInterrupt:
         logger.info("chipzen-mcp: interrupted")
     finally:

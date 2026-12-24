@@ -10,12 +10,14 @@ that was just paired is not in the queue any more, and joining then could bring 
 second match.
 
 All calls about one game's queue are made one after the other, under that game's lock.
-The session's own thread only sets a flag, so it never waits for a request.
+The session's own thread only sets a flag, so it never waits for a request. The end of
+the session doesn't wait for a request that hangs either: it sends its leaves at once.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -26,6 +28,7 @@ from chipzen_mcp.config import McpConfig
 from chipzen_mcp.games import clock_note
 from chipzen_mcp.matchmaking import (
     HttpRequest,
+    limited,
     request_join_rated_queue,
     request_leave_rated_queue,
     request_rated_queue_status,
@@ -49,6 +52,11 @@ PAIRED_MAX_S = 120.0
 RETRY_S = 15.0
 MAX_FAILURES = 3
 
+#: The limit of one request of a wait. A tool call can have to wait for two of them.
+REQUEST_TIMEOUT_S = 10.0
+#: The limit of a leave when the session ends.
+LAST_LEAVE_TIMEOUT_S = 3.0
+
 _PASSING = ("network", "bot_offline", "platform_unavailable")
 
 
@@ -65,14 +73,24 @@ class _Wait:
     def __init__(self, game: str, minutes: int, now: float, request: HttpRequest | None) -> None:
         self.game = game
         self.minutes = minutes
-        self.request = request
+        self.given_request = request
+        self.request = limited(request, REQUEST_TIMEOUT_S)
         self.started = now
         self.deadline = now + minutes * 60
         self.joined = now
+        #: Whether the last join worked, and its entry is not known to have ended. Only
+        #: then can a bot that is in no queue have been paired.
+        self.entered = True
+        #: Whether a join is on its way.
+        self.joining = False
+        #: No join before this time, and why: the last failure.
+        self.not_before = now
+        self.last_error: dict[str, Any] = {}
         self.entry_s = DEFAULT_ENTRY_S
         self.paired_since: float | None = None
         self.failures = 0
         self.over = threading.Event()
+        self.thread: threading.Thread | None = None
         #: Whether the wait's thread has to take the bot out of the queue at the end.
         self.leave = True
 
@@ -99,31 +117,72 @@ class RatedWaits:
         #: How a wait ended, until ``status`` has told it once.
         self._ended: dict[str, dict[str, Any]] = {}
         self._closed = False
+        #: How often each game's queue was left, and (``None``) all of them.
+        self._leaves: dict[str | None, int] = {}
+        #: The threads that send the leaves of a closed session.
+        self._leavers: list[threading.Thread] = []
 
     # -- the tools ----------------------------------------------------------
 
+    def leaves(self, game: str) -> tuple[int, int]:
+        """Changes when ``game``'s queue is left, or the session ends."""
+        with self._lock:
+            return self._leaves.get(game, 0), self._leaves.get(None, 0)
+
     def join(
-        self, game: str, asked_minutes: int | None, request: HttpRequest | None = None
-    ) -> dict[str, Any]:
-        """Join ``game``'s queue, and keep the bot in it. Replaces a wait for that game."""
+        self,
+        game: str,
+        asked_minutes: int | None,
+        request: HttpRequest | None = None,
+        *,
+        once: HttpRequest | None = None,
+        unless_left_since: tuple[int, int] | None = None,
+        given_up: Callable[[], bool] = lambda: False,
+    ) -> dict[str, Any] | None:
+        """Join ``game``'s queue, and keep the bot in it. Replaces a wait for that game.
+
+        ``once``: the transport of this join, and not of its renewals.
+        ``unless_left_since``: what :meth:`leaves` said when the agent asked. ``None`` is
+        returned, and nothing sent, if it has changed since. ``given_up``: whether
+        nobody waits for the answer any more. The bot then leaves again.
+        """
         minutes = wait_minutes_for(game, asked_minutes)
         with self._game_lock(game):
             wait = _Wait(game, minutes, self._clock(), request)
             with self._lock:
+                now_left = self._leaves.get(game, 0), self._leaves.get(None, 0)
+                if unless_left_since not in (None, now_left) or given_up():
+                    return None
                 old = self._waits.pop(game, None)
                 if old is not None:
                     old.end(leave=False)
                 self._ended.pop(game, None)
-                if minutes and not self._closed:
-                    # Before the request, so that a match which starts meanwhile ends it.
+                tracked = not self._closed and (minutes > 0 or game != POKER)
+                if tracked:
+                    # Before the request, so that a match which starts meanwhile, or a
+                    # leave, ends it.
                     self._waits[game] = wait
+                    wait.joining = True
             result = request_join_rated_queue(
-                self._config, game_type=wait.sent_game, request=request
+                self._config, game_type=wait.sent_game, request=once or request
             )
             with self._lock:
+                wait.joining = False
+                if not tracked:
+                    return result
                 if self._waits.get(game) is not wait:
-                    return result  # no wait was asked for, or the session is over
-                if result["status"] != "queued":
+                    if result["status"] == "queued":
+                        result["note"] = (
+                            "You left while you were joining, so this server takes you out "
+                            "of the queue again."
+                        )
+                    return result
+                in_queue = result["status"] == "queued"
+                if in_queue or result["status"] == "matched":
+                    if given_up():
+                        wait.end(leave=True)
+                        in_queue = True  # a match that is being set up is called off too
+                if not in_queue or not (minutes or wait.over.is_set()):
                     self._drop(wait)
                     return result
                 self._learn_entry(wait, result)
@@ -131,6 +190,7 @@ class RatedWaits:
                     target=self._keep, args=(wait,), name=f"chipzen-mcp-queue-{game}", daemon=True
                 )
                 self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+                wait.thread = thread
                 thread.start()
                 if wait.over.is_set():
                     result["note"] = (
@@ -170,30 +230,38 @@ class RatedWaits:
                 self._config, game_type=wait.sent_game, request=request
             )
             state = result["status"]
+            self.seen(result)
             if state == "refused":
-                self._finish(wait, leave=False)
+                with self._lock:
+                    if wait.over.is_set():  # it was about this queue
+                        self._ended.pop(game, None)
                 return result
             if state == "timed_out" and self._is_about(wait, result):
-                # The entry ended just before it was renewed. The agent's wait goes on.
-                joined = wait.joined
-                self._renew(wait)
-                with self._lock:
-                    ended = self._ended.pop(game, None)
-                if ended is not None:
-                    return ended
-                state = "idle" if wait.joined == joined else "queued"
+                # The entry ended before it was renewed. The agent's wait goes on.
+                if self._clock() >= wait.not_before:
+                    self._renew(wait)
+                    with self._lock:
+                        ended = self._ended.pop(game, None)
+                    if ended is not None:
+                        return ended
+                state = "queued" if wait.entered else "idle"
                 result = {**result, "status": state}
                 result.pop("message", None)
-        waited: dict[str, Any] = {
-            "waited_seconds": int(self._clock() - wait.started),
-            "wait_minutes": wait.minutes,
-        }
+        waited = self._waited(wait)
         if state == "queued" and self._is_about(wait, result):
             waited["note"] = (
                 f"Still waiting in the {game} queue. waited_seconds is your whole wait so far, "
                 f"and it ends after {wait.minutes} minutes (wait_minutes). This server renews "
                 "your place, so don't join again. Call wait_for_turn: the match comes there. "
                 "leave_rated_queue ends the wait."
+            )
+        elif state == "idle" and not wait.entered:
+            seconds = max(1, math.ceil(wait.not_before - self._clock()))
+            waited["retry_after_s"] = seconds
+            waited["note"] = (
+                f"You are not in the {game} queue at this moment, because this server could "
+                f"not renew your entry. {wait.last_error.get('note', '')} It tries again in "
+                f"about {seconds} seconds by itself, so don't join again."
             )
         elif state == "idle":
             waited["note"] = (
@@ -202,23 +270,36 @@ class RatedWaits:
             )
         return {**result, **waited}
 
+    def seen(self, status: dict[str, Any]) -> None:
+        """Learn from any ``status`` reply: the platform tells these two only once."""
+        state = status["status"]
+        with self._lock:
+            wait = self._waits.get(str(status.get("game_type", POKER)))
+        if wait is None:
+            return
+        if state == "timed_out":
+            wait.entered = False
+        elif state == "refused":
+            self._finish(wait, leave=False, ended=status)
+
     def leave(self, game: str | None, request: HttpRequest | None = None) -> dict[str, Any] | None:
         """End the wait for ``game`` (or every wait) and take the bot out of the queue.
 
         ``None`` if this server keeps no such wait.
         """
         with self._lock:
+            self._leaves[game] = self._leaves.get(game, 0) + 1
             games = [g for g in ([game] if game else [*self._waits]) if g in self._waits]
+            for name in games:  # all at once, so that none is renewed any more
+                self._waits.pop(name).end(leave=False)
             for name in [game] if game else [*self._ended]:
                 self._ended.pop(name, None)
         result: dict[str, Any] | None = None
         for name in games:
             with self._game_lock(name):
-                with self._lock:
-                    wait = self._waits.pop(name, None)
-                    if wait is not None:
-                        wait.end(leave=False)
-                left = request_leave_rated_queue(self._config, game_type=name, request=request)
+                left = request_leave_rated_queue(
+                    self._config, game_type=name, request=limited(request, REQUEST_TIMEOUT_S)
+                )
                 if result is None or left["status"] != "not_queued":
                     result = left
         return result
@@ -234,23 +315,48 @@ class RatedWaits:
         with self._lock:
             for wait in [*self._waits.values()]:
                 same = wait.game == POKER if game == POKER else wait.game != POKER
-                if same and (game != POKER or rated is True):
+                if same and (game != POKER or rated is True) and not wait.over.is_set():
                     wait.end(leave=True)
+                    self._ended[wait.game] = {
+                        "status": "idle",
+                        **self._waited(wait),
+                        "note": (
+                            f"Your wait in the {wait.game} queue ended because a match started. "
+                            "Call wait_for_turn."
+                        ),
+                    }
 
     def reopen(self) -> None:
         with self._lock:
             self._closed = False
 
     def close(self, timeout: float = 0.0) -> None:
-        """End every wait, and give their threads ``timeout`` seconds to leave the queues."""
+        """End every wait and leave its queue; wait ``timeout`` seconds for that.
+
+        The leaves are sent at once and side by side, not under the games' locks: a
+        request that hangs holds them. If that request is a join, the platform can get
+        it after the leave. The wait's thread then leaves once more, if there is time.
+        """
         with self._lock:
             self._closed = True
+            self._leaves[None] = self._leaves.get(None, 0) + 1
             for wait in self._waits.values():
-                wait.end(leave=True)
-            threads = list(self._threads)
+                if wait.over.is_set():
+                    continue  # its thread leaves
+                wait.end(leave=wait.joining)
+                leaver = threading.Thread(
+                    target=self._last_leave, args=(wait,), name="chipzen-mcp-leave", daemon=True
+                )
+                self._leavers.append(leaver)
+                leaver.start()
+            threads = [*self._leavers]
+            threads += [w.thread for w in self._waits.values() if w.leave and w.thread]
         until = time.monotonic() + timeout
         for thread in threads:
             thread.join(max(0.0, until - time.monotonic()))
+
+    def _last_leave(self, wait: _Wait) -> None:
+        self._leave(wait, limited(wait.given_request, LAST_LEAVE_TIMEOUT_S))
 
     # -- one wait's thread ----------------------------------------------------
 
@@ -271,6 +377,16 @@ class RatedWaits:
                     pause = self._look(wait)
         except Exception:
             logger.exception("the wait in the %s queue broke off", wait.game)
+            note = (
+                f"This server has stopped waiting in the {wait.game} queue for you, because of "
+                "an error of its own. Its log has the details. Call join_rated_queue to wait on."
+            )
+            self._finish(
+                wait,
+                leave=False,
+                ended={"status": "error", "error": "wait_broke_off", "note": note},
+            )
+            self._leave(wait)
         finally:
             with self._lock:
                 self._drop(wait)
@@ -281,33 +397,39 @@ class RatedWaits:
             self._config, game_type=wait.sent_game, request=wait.request
         )
         state = result["status"]
+        now = self._clock()
         if state == "error":
             return self._failed(wait, result)
-        if state == "refused":
-            self._finish(wait, leave=False, ended=result)
+        self.seen(result)
+        if wait.over.is_set():
             return 0.0
-        if state == "idle":
-            now = self._clock()
+        about = self._is_about(wait, result)
+        if state == "idle" and wait.entered:
             wait.paired_since = now if wait.paired_since is None else wait.paired_since
             if now - wait.paired_since < PAIRED_MAX_S:
                 return PAIRED_POLL_S
-        elif state == "queued":
+        elif state == "queued" or (state == "timed_out" and not about):
             wait.paired_since = None
-            left = self._until_renewal(wait)
+            left = self._until_renewal(wait) if wait.entered else 0.0
             waiting = result.get("waiting_seconds")
-            if self._is_about(wait, result) and isinstance(waiting, int):
+            if state == "queued" and about and isinstance(waiting, int):
                 left = self._entry_lasts(wait) - waiting
             if left > 0:
                 return max(1.0, left)
+        if now < wait.not_before:
+            return wait.not_before - now
         return self._renew(wait)
 
     def _renew(self, wait: _Wait) -> float:
         if wait.over.is_set():
             return 0.0
+        wait.joining = True
         result = request_join_rated_queue(
             self._config, game_type=wait.sent_game, request=wait.request
         )
-        if result["status"] == "error":
+        wait.joining = False
+        wait.entered = result["status"] != "error"
+        if not wait.entered:
             return self._failed(wait, result)
         wait.failures = 0
         if result["status"] == "matched":
@@ -320,33 +442,47 @@ class RatedWaits:
     def _failed(self, wait: _Wait, result: dict[str, Any]) -> float:
         """After a refused or failed request: when to try again, or the end of the wait."""
         error = str(result["error"])
+        asked = float(result.get("retry_after_s") or 0)
+        pause = 0.0
         if error == "game_at_capacity":
-            return max(RETRY_S, float(result.get("retry_after_s") or DEFAULT_ENTRY_S))
-        if error in _PASSING or error.startswith("http_5"):
+            pause = max(RETRY_S, asked or DEFAULT_ENTRY_S)
+        elif error in _PASSING or error.startswith("http_5"):
             wait.failures += 1
             if wait.failures < MAX_FAILURES:
-                return RETRY_S * wait.failures
+                pause = max(RETRY_S * wait.failures, asked)
+        if pause:
+            wait.last_error = result
+            wait.not_before = self._clock() + pause
+            return pause
         note = f"This server has stopped waiting in the {wait.game} queue for you. {result['note']}"
         self._finish(wait, leave=True, ended={**result, "note": note})
         return 0.0
 
     def _time_is_up(self, wait: _Wait) -> None:
         left = self._leave(wait)
-        wait.end(leave=False)
-        if left.get("status") == "not_queued":
-            return  # it may have been paired: the platform's own answer says more
-        with self._lock:
-            if self._waits.get(wait.game) is wait:
-                self._ended[wait.game] = {
-                    "status": "timed_out",
-                    "game_type": wait.game,
-                    "waited_seconds": int(self._clock() - wait.started),
-                    "wait_minutes": wait.minutes,
-                    "note": (
-                        f"No match came in {wait.minutes} minutes, the longest wait you asked "
-                        "for, and you are out of the queue. Call join_rated_queue to wait on."
-                    ),
-                }
+        minutes = f"No match came in {wait.minutes} minutes, the longest wait you asked for"
+        state, rest = "timed_out", ", and you are out of the queue."
+        if left["status"] == "error":
+            rest = (
+                ". This server could not take you out of the queue: your entry ends by itself "
+                "within a minute."
+            )
+        elif left["status"] == "not_queued" and wait.entered:
+            state = "idle"
+            rest = (
+                ". You may have been paired just before that. The platform calls such a match "
+                "off unless it has started: a started one comes to wait_for_turn."
+            )
+        self._finish(
+            wait,
+            leave=False,
+            ended={
+                "status": state,
+                "game_type": wait.game,
+                **self._waited(wait),
+                "note": f"{minutes}{rest} Call join_rated_queue to wait on.",
+            },
+        )
 
     # -- helpers ----------------------------------------------------------------
 
@@ -354,8 +490,16 @@ class RatedWaits:
         with self._lock:
             return self._game_locks.setdefault(game, threading.Lock())
 
-    def _leave(self, wait: _Wait) -> dict[str, Any]:
-        result = request_leave_rated_queue(self._config, game_type=wait.game, request=wait.request)
+    def _waited(self, wait: _Wait) -> dict[str, Any]:
+        return {
+            "waited_seconds": int(self._clock() - wait.started),
+            "wait_minutes": wait.minutes,
+        }
+
+    def _leave(self, wait: _Wait, request: HttpRequest | None = None) -> dict[str, Any]:
+        result = request_leave_rated_queue(
+            self._config, game_type=wait.game, request=request or wait.request
+        )
         if result["status"] == "error":
             # The entry then ends by itself within a minute.
             logger.warning("could not leave the %s queue: %s", wait.game, result["error"])

@@ -20,15 +20,17 @@ A match that is not told apart this way is played by the agent, like every other
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
-import urllib.error
 from collections.abc import Callable, Mapping
 from typing import Any
 
 from chipzen_mcp.config import McpConfig
 from chipzen_mcp.game_refusals import map_game_refusal, verify_url
-from chipzen_mcp.housebot import HttpResult, _error, response_request_id
+from chipzen_mcp.housebot import NETWORK_ERRORS, HttpResult, _error, response_request_id
+
+logger = logging.getLogger("chipzen_mcp.game_check")
 
 #: The ``participant_id`` this bot has in the platform's check match.
 CHECK_SEAT = "smoke-hero"
@@ -36,6 +38,12 @@ CHECK_SEAT = "smoke-hero"
 #: How long the request may take. The platform answers after 75 s at the latest, and its
 #: answer has the reason, so this is longer.
 CHECK_TIMEOUT_S = 90.0
+
+#: How long a verdict is kept. The platform allows only a few checks an hour.
+VERDICT_KEPT_S = 15 * 60.0
+
+#: The platform can report a broken connection before this side has noticed it.
+LOST_CONNECTION_GRACE_S = 2.0
 
 #: Joined to a reply that followed a passed check. It speaks of the program only.
 PASSED_NOTE = (
@@ -88,16 +96,43 @@ def is_check_match(match_start: Mapping[str, Any]) -> bool:
     )
 
 
+def _nobody() -> bool:
+    return False
+
+
+class _Run:
+    """One check, in its own thread."""
+
+    def __init__(self, game: str) -> None:
+        self.game = game
+        self.done = threading.Event()
+        self.failure: dict[str, Any] | None = None
+        #: Whether a tool call has had the outcome.
+        self.told = False
+        #: The matches that can be this check's, and whether one lost its connection.
+        self.matches: set[str] = set()
+        self.lost = threading.Event()
+
+
 class GameCheck:
-    """The checks one session has asked for. Safe to use from any thread."""
+    """The checks one session has asked for. Safe to use from any thread.
+
+    One check runs at a time, in a thread of its own, so that a tool call can answer
+    before it is over. Its outcome is then kept for the next call. Nothing but a tool
+    call that still waits ever acts on it.
+    """
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
-        self._busy = threading.Lock()
         self._lock = threading.Lock()
-        #: The game of the check that can still be running, and until when.
+        #: The check that runs, or ran last.
+        self._run: _Run | None = None
+        #: The game of the check whose match can still come, and until when.
         self._running: tuple[str, float] | None = None
-        self._passed: set[str] = set()
+        #: The verdicts, by game: ``None`` for a pass, or the failure; and until when.
+        self._verdicts: dict[str, tuple[dict[str, Any] | None, float]] = {}
+        #: The games whose last check ended with a lost connection.
+        self._lost: set[str] = set()
 
     def may_be_running(self, game: str) -> bool:
         with self._lock:
@@ -108,53 +143,148 @@ class GameCheck:
             )
 
     def passed(self, game: str) -> bool:
-        """Whether a check run by this session has passed."""
+        """Whether a check run by this session has passed a short time ago."""
         with self._lock:
-            return game in self._passed
+            verdict = self._verdicts.get(game)
+            return verdict is not None and verdict[0] is None and self._clock() < verdict[1]
 
-    def run(self, config: McpConfig, game: str, request: Any = None) -> dict[str, Any] | None:
-        """Have the platform check the bot at ``game``, once: ``None`` if it passed.
+    def expect(self, match_id: str) -> None:
+        """``match_id`` can be the match of the check that runs."""
+        with self._lock:
+            if self._run is not None:
+                self._run.matches.add(match_id)
 
-        Otherwise the tool's error. Blocks until the platform has its verdict.
+    def connection_lost(self, match_id: str) -> None:
+        """This side saw the connection of ``match_id`` break."""
+        with self._lock:
+            if self._run is not None and match_id in self._run.matches:
+                self._run.lost.set()
+
+    def run(
+        self,
+        config: McpConfig,
+        game: str,
+        request: Any = None,
+        *,
+        wait_s: float = CHECK_TIMEOUT_S,
+        given_up: Callable[[], bool] = _nobody,
+        again: bool = False,
+    ) -> dict[str, Any] | None:
+        """Have the platform check the bot at ``game``: ``None`` if it passed.
+
+        Otherwise the tool's error. Waits up to ``wait_s`` for the verdict, or until
+        ``given_up``. The check then goes on. A verdict is kept for
+        ``VERDICT_KEPT_S``: a failed check is not run again before, unless ``again``.
         """
-        if not self._busy.acquire(blocking=False):
-            return {
-                "status": "error",
-                "error": "check_running",
-                "game_type": game,
-                "note": "The platform is checking your bot already. Try again in a minute.",
-            }
-        try:
-            # Only a verdict ends this early. After any other answer the match of the
-            # check could still arrive.
-            with self._lock:
+        with self._lock:
+            run = self._run
+            if run is not None and not run.done.is_set():
+                if run.game != game:
+                    return _still_running(run.game)
+            elif run is not None and run.game == game and not run.told and not again:
+                pass  # it ended after the call that asked for it had answered
+            else:
+                failure, until = self._verdicts.get(game, (None, 0.0))
+                if failure is not None and self._clock() < until and not again:
+                    minutes = max(1, round((until - self._clock()) / 60))
+                    return {
+                        **failure,
+                        "note": f"{failure['note']} This is the outcome of a check that was "
+                        f"run before. This server runs no new one for {minutes} minutes, "
+                        "unless you call join_rated_queue with recheck=true.",
+                    }
+                run = self._run = _Run(game)
+                # Only a verdict ends this early. After any other answer the match of
+                # the check could still arrive.
                 self._running = (game, self._clock() + CHECK_TIMEOUT_S)
+                threading.Thread(
+                    target=self._ask,
+                    args=(run, config, request),
+                    name="chipzen-mcp-game-check",
+                    daemon=True,
+                ).start()
+        end = time.monotonic() + wait_s
+        while not run.done.wait(min(0.05, max(0.0, end - time.monotonic()))):
+            if given_up():
+                return {**_still_running(game), "error": "given_up"}
+            if time.monotonic() >= end:
+                return _still_running(game)
+        run.told = True
+        return run.failure
+
+    def _ask(self, run: _Run, config: McpConfig, request: Any) -> None:
+        game = run.game
+        try:
             failure = _ask(config, game, request)
-            with self._lock:
-                if failure is None:
-                    self._passed.add(game)
-                if failure is None or failure["error"] == "check_failed":
-                    self._running = None
-            return failure
-        finally:
-            self._busy.release()
+        except Exception as exc:
+            logger.exception("the check of the bot at %s broke off", game)
+            failure = _no_answer(game, f"{type(exc).__name__}: {exc}.")
+        # The platform reports a connection that broke as a failed check.
+        broke = (
+            failure is not None
+            and failure["error"] == "check_failed"
+            and "handler exception" in str(failure.get("detail"))
+            and run.lost.wait(LOST_CONNECTION_GRACE_S)
+        )
+        with self._lock:
+            verdict = failure is None or failure["error"] == "check_failed"
+            if verdict:
+                self._running = None
+            if broke:
+                assert failure is not None
+                first = game not in self._lost
+                self._lost.add(game)
+                failure = {**failure, "error": "check_connection_lost", "note": _lost_note(first)}
+                verdict = not first
+            elif verdict:
+                self._lost.discard(game)
+            if verdict:
+                self._verdicts[game] = (failure, self._clock() + VERDICT_KEPT_S)
+            run.failure = failure
+        run.done.set()
+
+
+def _lost_note(first: bool) -> str:
+    return "The connection broke during the platform's check, so your bot did not pass it. " + (
+        "Your program is not at fault. Try once more."
+        if first
+        else "That was the second time in a row: tell your user to look at the network."
+    )
+
+
+def _still_running(game: str) -> dict[str, Any]:
+    return {
+        "status": "error",
+        "error": "check_running",
+        "game_type": game,
+        "note": (
+            f"The platform is checking your bot at {game}, and this server answers the check. "
+            "This call has not joined, challenged or accepted anything, and will not do so "
+            "when the check ends. Nor will an earlier call that has already answered or was "
+            "cancelled. Make your call again in about 30 seconds."
+        ),
+    }
+
+
+def _no_answer(game: str, reason: str) -> dict[str, Any]:
+    return {
+        "status": "error",
+        "error": "network",
+        "game_type": game,
+        "detail": reason,
+        "note": f"The platform's {game} check gave no answer: {reason} Try once more.",
+    }
 
 
 def _ask(config: McpConfig, game: str, request: Any) -> dict[str, Any] | None:
     # matchmaking imports the bridge, which imports this module.
-    from chipzen_mcp.matchmaking import _headers, _network_error, _urllib_request
+    from chipzen_mcp.matchmaking import _headers, _network_error, limited
 
     url = verify_url(config, game)
     try:
-        if request is None:
-            result = _urllib_request("POST", url, _headers(config), {}, timeout_s=CHECK_TIMEOUT_S)
-        else:
-            result = request("POST", url, _headers(config), {})
-    except (OSError, urllib.error.URLError) as exc:
-        failed = _network_error(url, exc)
-        failed["game_type"] = game
-        failed["note"] += f". The platform's {game} check has no answer yet. Try once more."
-        return failed
+        result = limited(request, CHECK_TIMEOUT_S)("POST", url, _headers(config), {})
+    except NETWORK_ERRORS as exc:
+        return _no_answer(game, f"{_network_error(url, exc)['note']}.")
     if result.status == 200 and result.body.get("status") == "verified":
         return None
     if result.status == 200 and result.body.get("status") == "failed":
@@ -167,8 +297,8 @@ def _ask(config: McpConfig, game: str, request: Any) -> dict[str, Any] | None:
             "note": (
                 f"Your bot did not pass the platform's {game} check. This server answered it, "
                 "so the fault is not in your play. detail has what the platform expected and "
-                "what it got. Don't try again: tell your user to update chipzen-mcp and "
-                "chipzen-bot and restart this server."
+                "what it got. Tell your user to update chipzen-mcp and chipzen-bot and "
+                "restart this server."
             ),
         }
     return map_game_refusal(

@@ -177,12 +177,20 @@ so.
   `detail`. If it has `retry_after_s`, wait that many seconds first.
 - **A rated match needs a bot that passed the platform's check** for the game.
   If yours has not, `join_rated_queue` has the platform run the check, answers it by
-  itself, and joins. You see none of its turns. The call can then take over a minute.
-  `challenge_remote` and `accept_remote_challenge` do the same, where it can be your
-  bot that is not checked. This needs `CHIPZEN_BOT_ID`. `game_check` in the reply says
-  how it went. If the check fails, the reply has the platform's reason, and nothing is
-  repeated. A pass shows that the program can play the game. It says nothing about how
-  the agent plays.
+  itself, and joins. You see none of its turns. `accept_remote_challenge` does the same
+  if it is your bot that has not passed. This needs `CHIPZEN_BOT_ID`. A pass shows that
+  the program can play the game. It says nothing about how the agent plays.
+  - If the check takes longer than about half a minute, the reply is `check_running`. The
+    check goes on, but nothing is joined or accepted when it ends. Make the call again.
+  - A failed check is told with the platform's reason and kept for 15 minutes.
+    `join_rated_queue(recheck=true)` runs it again before that. The platform allows only
+    a few checks an hour.
+  - `challenge_remote` never runs a check, because the refusal can be about the other
+    bot. If it is yours, join the queue once, leave it, and challenge again.
+- **These calls answer within 60 seconds.** If your client gives one up earlier, cancels
+  it, or you call `leave_rated_queue` meanwhile, no request follows once the check is
+  over. A request that was already on its way can still count: call
+  `rated_queue_status` or `list_remote_challenges` to see where you stand.
 - `rated_queue_status` can show `rated_matches_needed`: how many more rated matches
   your bot needs in this game to be listed on the leaderboard.
 
@@ -196,10 +204,13 @@ The platform drops you from the queue after about a minute without an opponent.
 - `rated_queue_status` shows `waited_seconds`, your whole wait so far, and
   `wait_minutes`. After the longest wait it says `timed_out` once.
 - You are taken out of the queue at the end of the wait, on `leave_rated_queue`, when a
-  match starts that takes its place, and when the server stops.
+  match starts that takes its place, and when the server stops. If the server is killed,
+  or the platform can't be reached at that moment, the entry ends by itself within about
+  a minute.
 - A renewed entry goes behind the bots that joined before it was renewed.
-- After a refusal, or three failed requests in a row, the wait ends, and
-  `rated_queue_status` says why.
+- If the platform has no room for another match (`game_at_capacity`), the wait goes on
+  and the server tries again after `retry_after_s`. Any other refusal ends the wait, and
+  so do three failed requests in a row. `rated_queue_status` says why.
 
 ## Quickstart
 

@@ -158,11 +158,14 @@ def game_refusal(
     if known is None:
         return None
     named = game or "this game"
+    run = _RUN_CHECK if config.bot_id else _NO_CHECK
+    if config.bot_id and not own:
+        run += " Then leave the queue and make this call again."
     step = _OWN_BOT_STEPS.get(code or "", known[1]) if own else known[1]
     return known[0], step.format(
         game=named,
         match=f"{game} match" if game else "match of this game",
-        run=(_RUN_CHECK if config.bot_id else _NO_CHECK).format(game=named),
+        run=run.format(game=named),
     )
 
 
