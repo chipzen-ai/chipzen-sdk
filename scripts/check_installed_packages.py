@@ -431,7 +431,7 @@ async def mcp_client(work: Path, command: Path, **env: str) -> Any:
                 info = (await session.initialize()).serverInfo
                 assert info.version == version("chipzen-mcp"), info
                 yield call
-        except (AssertionError, TimeoutError) as exc:
+        except Exception as exc:
             failure = exc  # raised here, the task groups would wrap it
     with log:
         if failure is not None:
