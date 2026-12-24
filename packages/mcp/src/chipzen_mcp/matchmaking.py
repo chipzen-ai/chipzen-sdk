@@ -59,8 +59,9 @@ prefix). The whole contract stays isolated in this module:
   ``status`` takes none: the platform finds the queue the bot waits in and names it
   in the reply. The replies then also carry ``message`` and, for ``status``,
   ``rated_matches_needed``. ``status`` can be ``"refused"``: the bot was paired and
-  the match refused (``error_code``, ``message``, ``reset_at``; one-shot). The
-  refusals of these games are in :mod:`chipzen_mcp.game_refusals`.
+  the match refused (``error_code``, ``message``, and ``reset_at`` or
+  ``retry_after_s`` where waiting helps; one-shot). The refusals
+  of these games are in :mod:`chipzen_mcp.game_refusals`.
 * A plain ``404`` on any of these paths means "endpoint not deployed on this
   environment" (older server) -> the not-available message.
 
@@ -82,7 +83,7 @@ from typing import Any
 
 from chipzen_mcp.bridge import POKER
 from chipzen_mcp.config import McpConfig
-from chipzen_mcp.game_refusals import game_refusal, map_game_refusal
+from chipzen_mcp.game_refusals import add_wait, game_refusal, map_game_refusal
 from chipzen_mcp.games import clock_note, rated_word
 from chipzen_mcp.housebot import (
     CODE_BOT_OFFLINE,
@@ -544,6 +545,8 @@ def _map_game_status(result: HttpResult, config: McpConfig, asked: str | None) -
             "listed on the leaderboard."
         )
     payload["note"] = note
+    if queue_status == "refused":
+        add_wait(payload, body)
     return payload
 
 

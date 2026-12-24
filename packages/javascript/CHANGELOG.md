@@ -89,6 +89,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `verifySeed(commitment, seed, nonce)` checks the seed and nonce revealed after
   the match. Pass a large seed as a string or a `bigint`: `JSON.parse` changes
   its last digits.
+- **Big Bad Bots: the clock, and the time you have left** (#150).
+  `state.clock.windowMs` is the response window of a fight tick and
+  `state.clock.myBankMs` what is left of your time bank, from the platform's
+  response clock (`gameConfig.responseClock`). `state.timeLeftMs()` says how much of
+  `timeoutMs` is left now. The docs told you to work out the bank from
+  `rules.deadline.deadlineMs`, which is 100 ms in rule sets 1.0 to 1.2 while the
+  platform's window is 250 ms. DEV-MANUAL section 10.3 has an example.
+  TypeScript code that writes a whole state or config literal by hand, for example in
+  a test, needs the new members (`clock` and `timeLeftMs`, or `responseClock`);
+  reading them changes nothing.
 
 ## [0.8.1] — 2026-12-24
 

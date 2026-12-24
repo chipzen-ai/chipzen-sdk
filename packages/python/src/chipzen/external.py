@@ -793,6 +793,9 @@ async def _run_lobby_once(
                 game_type = _matched_game_type(msg)
                 if isinstance(factory, Mapping):
                     if game_type not in factory:
+                        # Now, not when the task's callback runs: a repeat read
+                        # before that would be refused, and counted, once more.
+                        refused.add(match_id)
                         task = asyncio.create_task(
                             _refuse_match(match_id, game_type, list(factory)), name=match_id
                         )
