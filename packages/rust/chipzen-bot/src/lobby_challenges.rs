@@ -83,13 +83,13 @@ impl InboundChallenge {
                 .as_f64()
                 .ok_or_else(|| format!("{key} must be a number"))
         };
+        let rule_set_id = text("rule_set_id").ok();
+        // Without a rule set the clock fields say nothing either.
+        let own_clock = rule_set_id.is_some();
         let limit = |key: &str| match frame[key] {
+            _ if !own_clock => Ok(None),
             Value::Null => Ok(None),
             _ => number(key).map(|value| Some(value as u64)),
-        };
-        let rule_set_id = match frame["rule_set_id"] {
-            Value::Null => None,
-            _ => Some(text("rule_set_id")?),
         };
         Ok(Self {
             challenge_id: text("challenge_id")?,
@@ -103,9 +103,10 @@ impl InboundChallenge {
             game_type: text("game_type").unwrap_or_else(|_| DEFAULT_GAME_TYPE.to_string()),
             rated: frame["rated"].as_bool().ok_or("rated must be a boolean")?,
             // Only a rule set, which brings its own clock, may stand in for it.
-            decision_timeout_ms: match rule_set_id {
-                None => Some(number("decision_timeout_ms")? as u64),
-                Some(_) => limit("decision_timeout_ms")?,
+            decision_timeout_ms: if own_clock {
+                limit("decision_timeout_ms")?
+            } else {
+                Some(number("decision_timeout_ms")? as u64)
             },
             expires_in_seconds: number("expires_in_seconds")?,
             auto_accepted: frame["auto_accepted"].as_bool().unwrap_or(false),

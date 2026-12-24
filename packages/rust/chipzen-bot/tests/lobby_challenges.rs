@@ -659,3 +659,23 @@ async fn a_challenge_without_a_usable_clock_is_refused() {
     assert!(played.called.is_empty());
     assert_eq!(played.kinds(), ["authenticate", "hello", "pong"]);
 }
+
+#[tokio::test]
+async fn junk_clock_fields_do_not_cost_a_poker_challenge() {
+    for (key, junk) in [
+        ("rule_set_id", json!("")),
+        ("rule_set_id", json!(1)),
+        ("window_ms", json!("soon")),
+    ] {
+        let script = vec![hello(), challenge_with(key, junk), Sent(3), evict()];
+        let played = play(script, |c| {
+            Some(
+                c.decision_timeout_ms == Some(30_000)
+                    && c.rule_set_id.is_none()
+                    && c.window_ms.is_none(),
+            )
+        })
+        .await;
+        assert_eq!(played.kinds()[2], "challenge_accept");
+    }
+}

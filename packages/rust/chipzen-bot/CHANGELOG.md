@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The lobby is told which client is connected** (#282): `run_external_bot` sends one
   `hello` with the client's name, version and the lobby capabilities it uses, after
   the server's.
+- **The lobby is told which games the bot plays**: `run_external_bot` sends
+  `supported_games` in that `hello` too, when you set it. Without it the platform
+  refuses a challenge to a game with its own clock.
 
 ### Changed
 
