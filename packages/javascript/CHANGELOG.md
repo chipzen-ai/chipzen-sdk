@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A first frame that arrives together with the WebSocket upgrade is no longer lost**
+  (#383). It needs a server that speaks first; the Chipzen platform waits for the
+  bot's `authenticate`.
 - **The package check fails a bot whose `decide()` crashes** (#367). The SDK
   answers in place of such a bot, and `validate` called it "ready to upload". The
   check now fails and gives the reason. For an image with an older SDK, which does
