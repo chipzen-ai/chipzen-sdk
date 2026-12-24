@@ -34,8 +34,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.10 is the supported floor and exercises the tomli config-parser
-        # fallback (no stdlib tomllib there); 3.12 is the current default.
+        # 3.10 is the supported floor and reads chipzen.toml with
+        # tomli (no stdlib tomllib there); 3.12 is the current default.
         # 3.11/3.13 are covered transitively.
         python-version: ["3.10", "3.12"]
     defaults:
@@ -161,6 +161,38 @@ jobs:
           /tmp/smoke/bin/chipzen-sdk init wheel-bbb --template bigbadbots
           diff -r -x __pycache__ "$GITHUB_WORKSPACE/packages/python/starters/bigbadbots/rusher" /tmp/wheel-bbb
           /tmp/smoke/bin/chipzen-sdk validate /tmp/wheel-bbb --no-color
+
+  installed-packages:
+    # Uses the Python, MCP and Rust packages as a user does: built, installed
+    # outside the repo, then a new bot plays a match against a local server.
+    # The jobs on the source tree cannot see a file missing from a package, or
+    # an installed command that does not find the bot. The JavaScript package
+    # has this in "JavaScript SDK (build + test)".
+    name: Installed packages play a match
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Build, install and use the packages
+        run: |
+          pip install build
+          python scripts/check_installed_packages.py
+      - uses: actions/setup-python@v5
+        id: oldest
+        with:
+          python-version: "3.10"
+          update-environment: false
+      - name: The Python package on the oldest supported Python
+        # The python-sdk job installs pytest there, which brings tomli itself and
+        # so hides a missing dependency.
+        run: >-
+          python scripts/check_installed_packages.py python
+          --python "${{ steps.oldest.outputs.python-path }}"
 
   javascript-sdk:
     # Renamed from `javascript-starter` (issue #17). The previous

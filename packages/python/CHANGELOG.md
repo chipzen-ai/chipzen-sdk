@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`run-external` finds the files beside your bot.** A bot that imports a helper file
+  or a package from its own folder stopped with "No module named ...", although
+  `validate` and `python bot.py` ran it. It also works from another directory. An installed or
+  standard module with the same name wins over the file.
+- **`chipzen.toml` works on Python 3.10 after a plain install.** `tomli`, which reads
+  it there, is now installed with the package.
+- **The package contains its licence**, the repo's `LICENSE` file.
 - **The package check fails a bot whose `decide()` crashes** (#367). The SDK
   answers in place of such a bot, and `validate` called it "ready to upload". The
   check now fails and gives the reason, also for an image with an older SDK.
@@ -48,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by themselves. A factory function is called once before connecting, to see which
   game its bots play; the first match gets that bot. A poker bot sends the same
   frames as before.
+- **`chipzen-sdk --version`** prints the installed version of the package.
 - **`init --template bigbadbots` starts a Big Bad Bots bot** (#328). It writes the
   Rusher starter, ready for `validate`, with the log-cap wrapper as the image's
   ENTRYPOINT. The links in that starter's README work in a new project.

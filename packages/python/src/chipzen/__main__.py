@@ -5,11 +5,14 @@ Usage:
     chipzen-sdk validate     ./my_bot/
     chipzen-sdk chess-pack   ./my-engine
     chipzen-sdk run-external ./my_bot.py    (also: chipzen run-external ...)
+    chipzen-sdk --version
 """
 
 from __future__ import annotations
 
 import sys
+
+from chipzen import __version__
 
 COMMANDS = {
     "init": "Scaffold a new bot project with starter files",
@@ -21,7 +24,7 @@ COMMANDS = {
 
 def _print_help() -> None:
     """Print top-level help with all available commands."""
-    print("Chipzen Poker Bot SDK")
+    print(f"Chipzen Poker Bot SDK (chipzen-bot {__version__})")
     print()
     print("Usage: chipzen-sdk <command> [options]")
     print()
@@ -30,12 +33,17 @@ def _print_help() -> None:
         print(f"  {cmd:<14} {desc}")
     print()
     print("Run 'chipzen-sdk <command> --help' for details on a specific command.")
+    print("Run 'chipzen-sdk --version' for the installed version.")
 
 
 def main() -> None:
     if len(sys.argv) < 2 or sys.argv[1] in ("--help", "-h"):
         _print_help()
         sys.exit(0 if len(sys.argv) >= 2 else 1)
+
+    if sys.argv[1] == "--version":
+        print(f"chipzen-bot {__version__}")
+        return
 
     command = sys.argv[1]
     remaining = sys.argv[2:]
