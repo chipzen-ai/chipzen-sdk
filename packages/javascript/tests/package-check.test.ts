@@ -133,6 +133,18 @@ describe("what it finds", () => {
     expect(outcome.message).toContain(reason);
   });
 
+  it("starts a poker bot again, at a table of three players", async () => {
+    const { message } = await check({ wanted: true });
+    expect(message).toContain("answered all 4 recorded questions in time");
+    expect(message).toContain("; at a table of three players, it connected after");
+    vi.stubEnv("FAKE_SAYS_THREE", `${REPLACED}decide() crashed: Error: x. Sent fold instead.`);
+    const outcome = await check({ wanted: true });
+    expect(outcome.status).toBe("fail");
+    expect(outcome.message).toMatch(
+      /^at a table of three players, the SDK had to answer in place of your bot: decide\(\) crashed/,
+    );
+  });
+
   it("fails a bot whose answers the SDK replaced", async () => {
     vi.stubEnv("FAKE_SAYS", `${REPLACED}decide() crashed: Error: no file. Sent check instead.`);
     const outcome = await check({ wanted: true });

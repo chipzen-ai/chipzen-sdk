@@ -770,7 +770,7 @@ def _smoke_test(
     class_name: str,
     timeout_warn_ms: int,
 ) -> list[tuple[Severity, str, str]]:
-    """Instantiate the bot, call decide() once per street and time each call."""
+    """Instantiate the bot, call decide() on every street and with three players."""
     from chipzen.conformance import NLHE_ACTIONS, STREETS, _turn_request
     from chipzen.models import Action, GameState
 
@@ -863,7 +863,8 @@ def validate_cli(args: list[str] | None = None) -> None:
             "  image_data             The Dockerfile copies every file the bot opened\n"
             "                         during the checks (shown only on a problem)\n"
             "  smoke_test             Bot can be instantiated and returns an Action\n"
-            "                         preflop and on the flop, turn and river\n"
+            "                         preflop, on the flop, turn and river, and at a\n"
+            "                         table of three players\n"
             "  timeout                Every decide() completes within the time limit\n"
             "  size                   Artifact size within upload limits\n"
             "  connectivity_full_match    (with --check-connectivity) Drive the bot\n"

@@ -15,6 +15,7 @@ Environment:
     FAKE_BOT         ``good``, ``crash``, ``late``, ``illegal``, ``silent``,
                      ``docker-error``, or a folder with a Python bot.py to run
     FAKE_SAYS        what the ``good`` bot prints before its first answer
+    FAKE_SAYS_THREE  the same, only when it is asked with more than one opponent
     FAKE_AGENT       the ``good`` bot's User-Agent header
 """
 
@@ -77,6 +78,8 @@ def play(mode, port):
             games = ["poker", "chess", "fogofwar", "bigbadbots"]
             send({"type": "hello", "supported_games": games})
         elif message["type"] == "turn_request":
+            if len(message["state"].get("opponent_stacks", [])) > 1:
+                says = says or os.environ.get("FAKE_SAYS_THREE", "")
             if says:
                 print(says, file=sys.stderr, flush=True)
                 says = ""

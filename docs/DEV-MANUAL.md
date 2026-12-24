@@ -824,7 +824,10 @@ exits non-zero on any failure. Categories:
   outside `websockets`, subprocess spawners, etc.). Failing here means
   the bot would `bot_container_failed_to_attach` in production.
 - **`decide()` on every street** (poker) — invokes `decide()` on a preflop,
-  flop, turn and river state. A crash fails. The slowest call warns above
+  flop, turn and river state against one opponent, and on a preflop state at a
+  table of three. The platform has tables of up to six, so `opponent_stacks` can
+  hold more than one stack. (In Rust, `cargo test` asks the three-player question:
+  the scenario `three_player_table`.) A crash fails. The slowest call warns above
   100 ms and fails above the platform's 5 seconds, on the test machine (the
   platform's processor is likely slower). Real production budget is resolved per match
   type, not per tier (§6.2).
@@ -869,7 +872,8 @@ minutes: the starter's Dockerfile compiles the dependencies again after each cha
 plays one recorded hand to it. The bot starts with its own `ENTRYPOINT`, the same
 environment variables, a read-only root with a writable `/tmp`, the memory and
 processor of a seat in its game (§7.2), and no network except the local message
-server. The check fails, with the reason and the bot's last output, when:
+server. A poker bot is then started once more, for one question at a table of
+three players. The check fails, with the reason and the bot's last output, when:
 
 - the image does not build, or runs as root;
 - the bot stops, for example on a file or a package that is not in the image;
@@ -890,8 +894,8 @@ in which slot.
 
 **What it does not do.** It plays back recorded messages, the same ones whatever
 your bot answers. There are no rules, no opponent and no score, so it says nothing
-about how well your bot plays. It asks a few questions of one hand, so a crash that
-needs another situation is not found.
+about how well your bot plays. It asks a few questions, so a crash that needs
+another situation is not found.
 
 **When the SDK answers in place of your bot.** A crash in `decide()` does not end
 the match. The SDK sends a safe answer: check or fold in poker, a listed move in
