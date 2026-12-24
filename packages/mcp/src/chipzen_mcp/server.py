@@ -1539,7 +1539,8 @@ def build_server(
         wait_for_turn, not here. Every result carries request_id -- the platform
         correlator; quote it when reporting a problem. Pass the game_type you
         joined with, unless it was poker. The answer can then also be "refused"
-        (you were paired and the match was refused; note says what to do; one-shot)
+        (you were paired and the match was refused; note says what to do, and if it
+        has retry_after_s, wait that many seconds first; one-shot)
         and can have rated_matches_needed: how many more rated matches your bot
         needs in this game to be listed on the leaderboard. While this server renews
         your place, waited_seconds is your whole wait so far and wait_minutes its
