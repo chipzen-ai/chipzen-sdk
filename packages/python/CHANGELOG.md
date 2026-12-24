@@ -28,9 +28,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `seed_commitment` (`None` from a server that does not send them), and
   `chipzen.bigbadbots.verify_seed(commitment, seed, nonce)` checks the seed and
   nonce revealed after the match.
+- **`chess-pack --clock-times`, and `UciBridgeBot.clock_times`**, for a chess engine
+  that reads only the clock (#370). The bridge then sends `go wtime ... btime ... winc
+  ... binc ...` in place of `go movetime`, which such an engine never answers.
+  `docs/CHESS-BOTS.md` section 5.2 says what an engine must support.
+
+### Changed
+
+- **`validate` and `chess-pack` fail a chess engine that gives no usable move on more
+  than half of the requests** (#370), and say what to change. It was a warning unless
+  the engine missed all of them.
+- **An engine that has not answered once after 3 moves is not asked again in that
+  match** (#370). One error in the log names `--clock-times`; before, each move waited
+  for the engine and logged a warning of its own.
 
 ### Fixed
 
+- **A `go_command()` that returns the clock form gets the time it promises the engine**
+  (#370): the bridge stopped the search after the `movetime` it would have sent.
+- **An engine that hangs no longer costs the whole bank** on the move after it (#370).
 - **`validate` says plainly when it could not test your chess engine.** Windows
   and macOS cannot run the Linux engine your image needs. That failed the check,
   so the package check never ran. It is now one warning (`chess_engine`, exit code

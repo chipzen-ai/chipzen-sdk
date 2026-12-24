@@ -373,10 +373,22 @@ def run_uci_engine_checks(
     so here the bot folder stands in for ``/bot``. ``CHIPZEN_UCI_ENGINE`` still wins.
     Adds a ``chess_engine`` result: a failure when no engine starts (the moves
     are then not checked: they would all be the SDK's fallback), or when the
-    engine gave no usable move. A Linux engine on a computer that cannot run one
-    is a warning, because nothing is wrong with it; see :func:`engine_not_tested`.
+    engine gave no usable move on more than half of the requests. A Linux engine on
+    a computer that cannot run one is a warning, because nothing is wrong with it;
+    see :func:`engine_not_tested`.
     """
     name = f"{game}_engine"
+    if getattr(bot, "clock_times", False) and not hasattr(UciBridgeBot, "clock_times"):
+        # Only inside an image, whose SDK can be older than this module.
+        return [
+            (
+                "fail",
+                name,
+                "bot.py sets clock_times, but the chipzen-bot in the image is too old to know "
+                "it, so the engine would get go movetime. Ask for a newer chipzen-bot in "
+                "requirements.txt. No move was tested.",
+            )
+        ]
     path = bot.engine_path or ""
     shown = ""
     if bot_dir is not None and path.startswith(_IMAGE_BOT_DIR) and not Path(path).exists():
@@ -431,11 +443,22 @@ def run_uci_engine_checks(
 
     asked = len(load_fixtures(game)["pairs"])
     if fallbacks:
-        severity = "fail" if fallbacks >= asked else "warn"
+        severity = "fail" if fallbacks * 2 > asked else "warn"
         message = (
             f"The engine started ({command[0]}) but gave no usable move on {fallbacks} of {asked} "
             "requests, so the SDK played its fallback move there. See the messages above."
         )
+        if severity == "fail" and not getattr(bot, "clock_times", False):
+            message += (
+                " If the engine gives no answer at all, it may read only the clock (wtime and "
+                "btime) and not go movetime: use chess-pack's --clock-times, or set clock_times = "
+                "True in bot.py."
+            )
+        elif severity == "fail":
+            message += (
+                " The engine must answer 'go wtime <ms> btime <ms> winc <ms> binc <ms>' with "
+                "'bestmove <move>'."
+            )
         return [(severity, name, message), *results]
     return [("pass", name, f"The engine answered every request ({command[0]})"), *results]
 
