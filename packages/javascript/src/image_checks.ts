@@ -41,8 +41,27 @@ const CALLS_MAIN = /(?:^|[\s;{(])(?:await\s+|void\s+)?main\s*\(\s*\)\s*(?:;|\.|$
 // indented inside a function body.
 const TOP_LEVEL_RUN_BOT = /^(?:await\s+|void\s+)?runBot\s*\(/m;
 
-export function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+/** A comment, a string, a template or a regular expression: what may hold the others' marks. */
+const LITERAL = new RegExp(
+  [
+    /\/\*[\s\S]*?\*\/|\/\/[^\n]*/,
+    /"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`/,
+    /(?<=(?:^|[(,=:[!&|?{;]|\breturn)\s*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\//,
+  ]
+    .map((part) => part.source)
+    .join("|"),
+  "gm",
+);
+
+/** `source` without its comments. `onString` can replace each string and template. */
+export function stripComments(
+  source: string,
+  onString: (literal: string) => string = (literal) => literal,
+): string {
+  return source.replace(LITERAL, (literal) => {
+    if (literal.startsWith("/*") || literal.startsWith("//")) return "";
+    return literal.startsWith("/") ? literal : onString(literal);
+  });
 }
 
 function commandWords(args: string): string[] {

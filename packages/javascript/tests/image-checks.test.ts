@@ -179,3 +179,9 @@ describe("entry_main", () => {
     expect(one(await check(source, null), "entry_main").severity).toBe("fail");
   });
 });
+
+it("a /* in a string or a line comment does not hide the code after it", async () => {
+  const head = 'const FILES = "ranges/*.json"; // or data/*.json\n';
+  const source = `${head}${BOT_CLASS}${MAIN}\nawait main();\n/* the end */\n`;
+  expect(one(await check(source, null), "entry_main").severity).toBe("pass");
+});

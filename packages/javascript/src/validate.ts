@@ -12,7 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { checkBigBadBotsDockerfile } from "./bigbadbots_dockerfile.js";
-import { checkImageStart } from "./image_checks.js";
+import { checkImageStart, stripComments } from "./image_checks.js";
 import { checkImageData, recordOpenedFiles } from "./image_data.js";
 import { checkImageFiles } from "./image_files.js";
 import { runBigBadBotsChecks, type BigBadBotsCheckable } from "./bigbadbots_validate.js";
@@ -629,13 +629,6 @@ async function smokeTest(
   }
 
   return results;
-}
-
-function stripComments(source: string): string {
-  // Strip /* ... */ block comments and // ... line comments. Doesn't try
-  // to be string-literal-aware — false positives there are harmless for
-  // the regex check that comes after.
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 }
 
 function describe(v: unknown): string {

@@ -863,9 +863,13 @@ exits non-zero on any failure. Categories:
 - **Complete image** (Python and JavaScript SDKs): every local file the bot
   imports, and every file it opens while the checks run, is one the
   `Dockerfile` puts in the image. The Python SDK checks this for every
-  installed package the bot imports too. Your computer has them all; the
-  image has only what the `Dockerfile` copies and installs. Any package may be
-  used: the platform runs your image as it is and installs nothing.
+  installed package the bot imports too. Your
+  computer has them all; the image has only what the `Dockerfile` copies and
+  installs. Any package may be used: the platform runs your image as it is and
+  installs nothing. The JavaScript SDK follows relative `import` lines and
+  `import("./x.js")` with a plain string, not `require()` or a path that is put
+  together at run time, and does not fail when it cannot tell what the
+  `Dockerfile` does.
 - **Imports** — your bot module imports cleanly under the same Python
   version the platform uses, with only the SDK + your stated deps on the
   path.

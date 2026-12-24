@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { copyOperands, dockerfileInstructions } from "./bigbadbots_dockerfile.js";
 import type { ValidationResult } from "./validate.js";
 
-interface Stage {
+export interface Stage {
   base: string;
   name: string;
   steps: { keyword: string; args: string }[];
@@ -39,7 +39,7 @@ export function stagesOf(dockerfile: string): Stage[] {
 }
 
 /** The last stage, and the earlier stages it is built FROM. */
-function finalChain(stages: Stage[]): Stage[] {
+export function finalChain(stages: Stage[]): Stage[] {
   const chain = [stages.at(-1)!];
   for (let i = stages.length - 2; i >= 0; i--) {
     if (stages[i]!.name && stages[i]!.name === chain.at(-1)!.base) chain.push(stages[i]!);
@@ -50,21 +50,32 @@ function finalChain(stages: Stage[]): Stage[] {
 /** One part of a path (`*.json`) as a regular expression source. */
 function globSource(pattern: string): string {
   const wild: Record<string, string> = { "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]" };
-  const tokens = pattern.match(/\*\*\/|\*\*|\*|\?|[^*?]+/g) ?? [];
-  return tokens.map((t) => wild[t] ?? t.replace(/[.+^${}()|[\]\\]/g, "\\$&")).join("");
+  const tokens = pattern.match(/\*\*\/|\*\*|\*|\?|\[[^\]]+\]|\[|[^*?[]+/g) ?? [];
+  const source = (t: string): string =>
+    wild[t] ?? (/^\[.+\]$/.test(t) ? t : t.replace(/[.+^${}()|[\]\\]/g, "\\$&"));
+  return tokens.map(source).join("");
 }
 
-const matches = (text: string, pattern: string): boolean =>
-  new RegExp(`^${globSource(pattern)}$`).test(text);
+/** Whether `text` matches. `[z-a]` is not a pattern: Docker stops on it. */
+export function matches(text: string, pattern: string, tail = ""): boolean {
+  try {
+    return new RegExp(`^${globSource(pattern)}${tail}$`).test(text);
+  } catch {
+    return false;
+  }
+}
 
-/** Whether a COPY source (a file, a folder or a pattern) takes in `rel`. */
-function sourceCovers(source: string, rel: string): boolean {
-  if (source.includes("$")) return true; // a build argument: the benefit of the doubt
+/**
+ * What a COPY source (a file, a folder or a pattern) leaves of `rel`: its path in
+ * the folder that is copied, "" for the file itself, null if it is not taken in.
+ */
+export function restOfPath(source: string, rel: string): string | null {
   const clean = path.posix.normalize(source.replace(/^\/+/, "") || ".").replace(/\/$/, "");
-  if (clean === ".") return true;
+  if (clean === ".") return rel;
   const patterns = clean.split("/");
   const parts = rel.split("/");
-  return patterns.length <= parts.length && patterns.every((p, i) => matches(parts[i]!, p));
+  if (patterns.length > parts.length || !patterns.every((p, i) => matches(parts[i]!, p))) return null;
+  return parts.slice(patterns.length).join("/");
 }
 
 /** Whether the stage copies `rel` from the bot folder. */
@@ -74,7 +85,8 @@ function copies(stage: Stage, rel: string): boolean {
     if (keyword !== "COPY" && keyword !== "ADD") return false;
     const { flags, operands } = copyOperands(args);
     if (flags.some((flag) => flag.startsWith("--from"))) return false;
-    return operands.slice(0, -1).some((source) => sourceCovers(source, rel));
+    // A build argument gets the benefit of the doubt.
+    return operands.slice(0, -1).some((s) => s.includes("$") || restOfPath(s, rel) !== null);
   });
 }
 
@@ -89,29 +101,19 @@ function takenFromBuilders(chain: Stage[]): string[] {
   );
 }
 
-function isIgnored(dockerignore: string, rel: string): boolean {
+export function isIgnored(dockerignore: string, rel: string): boolean {
   let ignored = false;
   for (const raw of dockerignore.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
     const pattern = line.replace(/^!/, "").trim().replace(/^\.?\//, "").replace(/\/$/, "");
-    if (pattern && new RegExp(`^${globSource(pattern)}(?:/.*)?$`).test(rel)) {
-      ignored = !line.startsWith("!");
-    }
+    if (pattern && matches(rel, pattern, "(?:/.*)?")) ignored = !line.startsWith("!");
   }
   return ignored;
 }
 
-/**
- * Why `rel` will not be in the image, or null if it will be. `imported`: the bot
- * imports it, so a build stage that runs a bundler may put it inside the program.
- */
-export function missingFromImage(
-  stages: Stage[],
-  dockerignore: string,
-  rel: string,
-  imported = false,
-): string | null {
+/** Why `rel` will not be in the image, or null if it will be. */
+function missingFromImage(stages: Stage[], dockerignore: string, rel: string): string | null {
   if (isIgnored(dockerignore, rel)) return "the .dockerignore leaves it out";
   const chain = finalChain(stages);
   if (chain.some((stage) => copies(stage, rel))) return null;
@@ -130,9 +132,7 @@ export function missingFromImage(
       ({ keyword, args }) =>
         keyword === "RUN" && args.split(/&&|;/).some((c) => /\bbuild\b/.test(c) && c.includes(name)),
     );
-    const bundled =
-      imported && taken.length > 0 && stage.steps.some(({ keyword }) => keyword === "RUN");
-    if (goesOn || compiledIn || bundled) return null;
+    if (goesOn || compiledIn) return null;
     reason = "the Dockerfile copies it into a build stage, not into the last one";
   }
   return reason;

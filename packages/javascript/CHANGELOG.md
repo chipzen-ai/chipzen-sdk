@@ -13,7 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The npm package contains the LICENSE file.**
 - **`validate` fails a bot that imports a file the Dockerfile does not copy**
   (`image_files`), as the Python one does. A bot split into `bot.js` and
-  `strategy.js` passed, and its image could not be built or did not start.
+  `strategy.js` passed, and its image could not be built or did not start. It checks
+  relative `import` lines and `import("./x.js")` with a plain string, not `require()`
+  or a path that is put together at run time, and does not fail when it cannot tell
+  what the Dockerfile does.
+- **`validate` reads more Dockerfiles**: quoted file names, `[...]` patterns and
+  heredocs. A `/*` in a string or a line comment no longer hides the code after it.
 - **The types work in a CommonJS TypeScript project.** With `"module": "node16"`,
   `tsc` stopped with TS1479 on the import of this package.
 - **`npm start` and `node bot.js` start the bot in any folder.** On Node 20 a
