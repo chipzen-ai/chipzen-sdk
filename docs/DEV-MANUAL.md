@@ -507,7 +507,7 @@ A bot that only waits for its fixtures or tournaments does not need to spend
 lobby time. Where the platform offers lobby states (its lobby `hello` lists
 `lobby_state`; protocol doc
 [§3](EXTERNAL-API-BOT-PROTOCOL.md#lobby-state-opt-in-lobby_state-capability)), it can
-leave the lobby and stay connected (releases after Python 0.9.0):
+leave the lobby and stay connected (releases after Python 0.10.0):
 
 ```python
 from chipzen import LobbyControl, run_external_bot
@@ -570,7 +570,7 @@ three ways to answer:
 - **Push.** A client that declares the `inbound_challenges` lobby capability is
   sent a `challenge_received` frame and can answer on the lobby socket (protocol
   doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
-  Python bots answer with the `on_challenge` hook below (releases after 0.9.0).
+  Python bots answer with the `on_challenge` hook below (releases after 0.10.0).
   The JavaScript and Rust SDKs do not declare it yet, so a bot on those answers
   by auto-accept or by polling for now.
 

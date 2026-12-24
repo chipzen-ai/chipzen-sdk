@@ -10,15 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`chipzen-sdk chess-pack ./my-engine` packages a UCI chess engine for upload
-  in one command.** It writes a bot folder from the `chess-uci` template with
-  your engine in it, builds the linux/amd64 image, runs the engine inside that
-  image on `validate`'s chess requests, runs the package check and writes
-  `my-engine.tar.gz`. `--with` adds a network or an opening book, `--option
-  Name=Value` sets a UCI option, `--name` and `--out` choose the name and the
-  folder, `--no-build` stops at the bot folder and `--force` replaces what an
-  earlier run wrote. It needs Docker, and works in any Windows terminal. No
-  engine is bundled. See `docs/CHESS-BOTS.md` section 5.
 - **`Bot.on_challenge`: answer direct challenges over the lobby connection**
   (#280). Return `True` to accept, `False` to decline or `None` to let the
   challenge expire. `run_external_bot` also takes `on_challenge=`, and
@@ -32,6 +23,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that left the lobby is still seated for its fixtures and tournaments, and
   spends no lobby time. Nothing changes for a bot that does not use it. See
   DEV-MANUAL section 2.7.
+
+## [0.10.0] — 2026-12-24
+
+Minor release. One command packages a chess engine for upload. Nothing else
+changes. Upgrade with `pip install -U chipzen-bot`.
+
+### Added
+
+- **`chipzen-sdk chess-pack ./my-engine` packages a UCI chess engine for upload
+  in one command.** It writes a bot folder from the `chess-uci` template with
+  your engine in it, builds the linux/amd64 image, runs the engine inside that
+  image on `validate`'s chess requests, runs the package check and writes
+  `my-engine.tar.gz`. `--with` adds a network or an opening book, `--option
+  Name=Value` sets a UCI option, `--name` and `--out` choose the name and the
+  folder, `--no-build` stops at the bot folder and `--force` replaces what an
+  earlier run wrote. It needs Docker, and works in any Windows terminal. No
+  engine is bundled. See `docs/CHESS-BOTS.md` section 5.
 
 ## [0.9.0] — 2026-12-24
 
