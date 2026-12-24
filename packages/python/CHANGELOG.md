@@ -15,12 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   check now fails and gives the reason, also for an image with an older SDK.
 - **A poker `decide()` that returns something that is not an `Action` is folded**,
   like a crash. It ended the connection, over and over, until the match was lost.
-
 - **The README's minimal bot has a `main()`** (#368), so it passes `validate` when
   pasted into the starter.
+- **`validate --package-check` ends with exit code 1 when the check cannot run**
+  (#372), for example without Docker, and says so. It ended with 0, which a script
+  reads as passed. Without the option it is still a skip.
 
 ### Changed
 
+- **`validate` also asks a poker bot a question at a table of three players** (#369),
+  in the folder checks and in the package check, which starts the bot a second time
+  for it. A bot that crashes with more than one opponent now fails.
 - **`init` and the guides say to use a virtual environment** (#368). `pip install`
   fails without one on Debian and Ubuntu. `init` also says that PowerShell corrupts
   the `docker save | gzip` archive.

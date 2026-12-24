@@ -29,8 +29,7 @@ impl Bot for ThrowingBot {
 #[tokio::test]
 async fn passes_when_bot_completes_canned_full_match() {
     let results = run_conformance_checks(CallBot, RunConformanceOptions::default()).await;
-    // 4 scenarios now: full_match, multi_turn, action_rejected, retry_storm.
-    assert_eq!(results.len(), 4);
+    assert_eq!(results.len(), SCENARIO_NAMES.len());
 
     let full_match = results
         .iter()
@@ -50,7 +49,7 @@ async fn passes_when_bot_completes_canned_full_match() {
         full_match.message
     );
 
-    // None of the four scenarios should fail for a well-behaved bot.
+    // None of the scenarios should fail for a well-behaved bot.
     let fails: Vec<_> = results
         .iter()
         .filter(|r| r.severity == ConformanceSeverity::Fail)
@@ -72,7 +71,7 @@ async fn passes_when_bot_returns_invalid_action_thanks_to_safe_fallback() {
     // still completes cleanly. Conformance verifies SDK plumbing, not
     // user-code happiness — this is expected to pass on every scenario.
     let results = run_conformance_checks(ThrowingBot, RunConformanceOptions::default()).await;
-    assert_eq!(results.len(), 4);
+    assert_eq!(results.len(), SCENARIO_NAMES.len());
     let fails: Vec<_> = results
         .iter()
         .filter(|r| r.severity == ConformanceSeverity::Fail)
@@ -89,7 +88,7 @@ async fn passes_when_bot_returns_invalid_action_thanks_to_safe_fallback() {
 }
 
 #[tokio::test]
-async fn registers_all_four_scenarios() {
+async fn registers_every_scenario() {
     assert_eq!(
         SCENARIO_NAMES,
         &[
@@ -97,6 +96,7 @@ async fn registers_all_four_scenarios() {
             "multi_turn_request_id_echo",
             "action_rejected_recovery",
             "retry_storm_bounded",
+            "three_player_table",
         ]
     );
 }
@@ -199,4 +199,29 @@ async fn the_multi_turn_scenario_shows_a_real_flop_and_turn() {
     let seen = log.lock().unwrap().clone();
     let shown = |phase: &str, cards: usize| seen.contains(&(phase.to_string(), cards));
     assert!(shown("preflop", 0) && shown("flop", 3) && shown("turn", 4));
+}
+
+struct OneOpponentBot;
+impl Bot for OneOpponentBot {
+    fn decide(&mut self, state: &GameState) -> Action {
+        assert_eq!(state.opponent_stacks.len(), 1, "one opponent only");
+        CallBot.decide(state)
+    }
+}
+
+/// The other scenarios have one opponent, so only the three-player one fails.
+#[tokio::test]
+async fn a_bot_that_panics_with_three_players_fails() {
+    let results = run_conformance_checks(OneOpponentBot, RunConformanceOptions::default()).await;
+    let fails: Vec<_> = results
+        .iter()
+        .filter(|r| r.severity == ConformanceSeverity::Fail)
+        .collect();
+    assert_eq!(fails.len(), 1, "{fails:?}");
+    assert_eq!(fails[0].name, "three_player_table");
+    assert!(
+        fails[0].message.contains("one opponent only"),
+        "{}",
+        fails[0].message
+    );
 }
