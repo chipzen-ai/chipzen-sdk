@@ -216,8 +216,9 @@ export async function recordOpenedFiles<T>(
     const wrapped = function (this: unknown, ...args: unknown[]): unknown {
       const [file] = args;
       // Node's own module loader uses these too; what it reads, the build bundles.
+      // And in Node 22 `readFileSync` calls `openSync`: the first call counts.
       const caller = new Error().stack?.split("\n")[2] ?? "";
-      if (!caller.includes("node:internal/modules") && onlyReads(flagsOf(args))) {
+      if (!/node:internal\/modules|\(node:fs:/.test(caller) && onlyReads(flagsOf(args))) {
         if (typeof file === "string") opened.add(path.resolve(file));
         else if (Buffer.isBuffer(file)) opened.add(path.resolve(file.toString()));
         else if (file instanceof URL && file.protocol === "file:") opened.add(fileURLToPath(file));

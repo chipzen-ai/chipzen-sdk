@@ -3,6 +3,7 @@
  * `image_data` check.
  */
 
+import { spawnSync } from "node:child_process";
 import { promises as fs, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -81,6 +82,17 @@ describe("validate", () => {
     const copied = `${STARTER_DOCKERFILE}\nCOPY ranges.json /bot/ranges.json\n`;
     expect(imageData(await validateBot(await folder(head, body, copied)))).toEqual([]);
     expect(imageData(await validateBot(await folder("", "")))).toEqual([]);
+  });
+
+  it("a JSON file the bot imports is not a read: the build bundles it", async () => {
+    const head = 'import ranges from "./ranges.json" with { type: "json" };';
+    const bundled = STARTER_DOCKERFILE.replace("bot.js ./", "bot.js ranges.json ./");
+    // The command, on its own: vitest puts its own loader in place of Node's.
+    const command = [path.join(ROOT, "dist", "bin.js"), "validate", "--no-package-check"];
+    const dir = await folder(head, "", bundled);
+    const { stdout } = spawnSync(process.execPath, [...command, dir], { encoding: "utf-8" });
+    expect(stdout).toContain("[PASS] image_files");
+    expect(stdout).not.toContain("image_data");
   });
 
   it("a file the bot writes, or one that is not there, is not a finding", async () => {
