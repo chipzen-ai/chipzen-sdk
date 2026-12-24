@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`get_status` shows waiting challenges** (#281). `pending_challenges` lists the
+  direct challenges pushed to this session that still wait for an answer:
+  `challenge_id`, `challenger_name`, `challenger_rating`, `game_type` and
+  `expires_in_seconds`. One leaves the list when you accept or decline it, or when it
+  expires. Additive: the accept, decline and list tools are unchanged, and
+  `list_remote_challenges` stays the complete list. It needs a `chipzen-bot` newer
+  than 0.10.0 and a platform that offers `inbound_challenges`; otherwise the list is
+  empty.
 - **A bridge for chess, beside the poker bridge.** With
   `CHIPZEN_SUPPORTED_GAMES=poker,chess` the server also plays chess matches,
   in the same session as poker ones; each match's `game_type` picks the bridge.
@@ -51,9 +59,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing. The log follows the same rule during such a match: it names no move,
   and a line that could quote the game says `(withheld)`. Poker's replies and
   log lines are unchanged.
+- **Fog of War, through the same bridge and tools as chess.** Add `fogofwar` to
+  `CHIPZEN_SUPPORTED_GAMES` to play it; the default is still poker only. A turn
+  shows your own view: `side`, `ply`, `visible`, `pieces`, `castling`,
+  `legal_moves` and `clock`; `get_match_state` adds `start_fen` and `my_moves`.
+  There is no `fen` and no `last_move`, because the position and the opponent's
+  moves are hidden at this game. The limit of one match at a time counts chess
+  and Fog of War matches together.
 
 ### Changed
 
+- **The lobby is told which games the server plays** (`CHIPZEN_SUPPORTED_GAMES`),
+  as each match already is. This needs a `chipzen-bot` newer than 0.8.1.
 - **`chipzen-bot` dependency floor raised to `>=0.8.1`.**
 - **`get_last_result` can say that the connection was lost.** When the SDK
   reports that a match's connection was lost for good, it answers `status:

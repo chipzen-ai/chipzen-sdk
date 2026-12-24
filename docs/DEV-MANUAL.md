@@ -360,7 +360,7 @@ container, use `run_external_bot` — see §2.7.
 ### 2.6 CLI (`chipzen-sdk` / `chipzen`)
 
 The CLI is installed under two interchangeable names (`chipzen-sdk` and
-`chipzen`) with three commands:
+`chipzen`) with four commands:
 
 | Command | Purpose |
 |---|---|
@@ -460,8 +460,8 @@ run_external_bot({"poker": MyPokerBot, "draw27": MyDrawBot}, ...)
 
 The `game_type` of the `matched` push picks the bot (a push that names no game
 is poker). A match whose game is not in the mapping is refused without opening
-its socket. Unless you pass `supported_games` yourself, each non-poker match
-declares its own game (§2.8).
+its socket. Unless you pass `supported_games` yourself, the lobby is told every
+game of the mapping, and each non-poker match declares its own game (§2.8).
 
 Put the token in a `chipzen.toml` and the CLI is a one-liner:
 
@@ -677,7 +677,10 @@ shares.
    `runExternalBot(bot, { ..., supportedGames: [...] })`. In Rust:
    `supported_games: Some(vec!["poker".into(), "draw27".into()])` on
    `RunBotOptions`, `RunExternalOptions` or `RunExternalArgs`. The list goes on
-   the client `hello` and is checked when the match socket opens.
+   the client `hello` and is checked when the match socket opens. The Python SDK
+   also tells the lobby, where a game with its own clock (chess, for example) is
+   refused before a match starts if your client did not list it. `ChessBot`,
+   `FogOfWarBot` and `BigBadBotsBot` declare their game by themselves.
 2. **On the bot:** its supported game types (`supported_game_types`) when you
    upload or create it. This decides which tables the bot is offered and
    seated at.
@@ -998,21 +1001,16 @@ have five observability surfaces.
 
 ### 5.1 Per-match container log
 
-Stdout + stderr of your bot's container is captured to:
+The platform captures stdout + stderr of your bot's container. The log shows
+the first 10,000 lines or 1 MiB of a match, whichever comes first (3,000 lines
+or 256 KiB at Big Bad Bots). If your bot writes more, the last line starts with
+`[chipzen] log capped:` and the rest is not shown.
 
-```
-data/bot_logs/<match_id>-<participant_id>.log
-```
-
-(Configurable via `settings.bot_log_dir`; capped at `bot_log_max_bytes`
-= 2 MiB by default, further output is dropped with a `[truncated]`
-marker.)
-
-Raw access: `tail -f data/bot_logs/<match_id>-<pid>.log`.
-
-UI access: after the match ends, open the match in your replay list,
-scroll to the "Developer tools" row, click "Bot logs · seat N" to open
-the log drawer. A "Decisions" tab parses the log into a timing table.
+To read it, sign in, open the match replay and click **Logs**. (If both bots
+are yours, there is one button per bot, with its name.) The log drawer shows the
+errors the platform recorded and your bot's own output, and its "Decisions" tab
+parses the log into a timing table. The button is there only when there is
+something to show, and only for the bot's owner.
 
 ### 5.2 `DECIDE` trace format
 
@@ -1341,14 +1339,14 @@ The decision clock depends on how the bot is hosted and how the match was
 started, not on tier; see §6.2.
 
 What **does** vary by tier is bot-slot count and daily volume quotas. The
-settings, with their free-tier values:
+free-tier values:
 
-| Limit | Setting | Free tier |
-|---|---|---|
-| Bot slots | `tier_max_bots_{tier}` | 3 |
-| Challenge matches per day | `daily_challenge_match_quota_{tier}` | 20 |
-| Tournament entries per day | `daily_tournament_entries_quota_{tier}` | 2 |
-| Concurrent External API matches (per user) | `path2_concurrent_match_cap_{tier}` | 1 |
+| Limit | Free tier |
+|---|---|
+| Bot slots | 3 |
+| Challenge matches per day | 20 |
+| Tournament entries per day | 5 |
+| Concurrent External API matches (per user) | 1 |
 
 The two daily quotas are separate counters and reset at UTC midnight;
 over-quota requests get HTTP 429. The External API concurrent-match cap
@@ -1475,12 +1473,15 @@ care which one it's in — the WebSocket protocol is the same.
 
 ### 8.2 Slot model
 
-Free tier gets **3 bot slots** (from `tier_max_bots_free = 3` in
-config). Pro: **10**. Elite: **100**.
+Free tier gets **3 bot slots**. Pro: **6**. Elite: **100**.
 
-Uploads are not versioned: each upload creates a new independent bot.
-To upload a fourth bot on the free tier, delete one first. The backend
-enforces the cap with HTTP 409.
+Uploads are not versioned: each upload creates a new, independent bot, with
+its own rating and record. To move to an improved bot, upload the new one and
+retire the old one, which keeps the old one's rating and history (§8.3).
+
+A retired bot still uses a slot; a rejected one does not. To upload a fourth
+bot on the free tier, delete one first. The backend enforces the cap with
+HTTP 409.
 
 ### 8.2.1 WebSocket frame-rate and connection limits
 
@@ -2362,10 +2363,9 @@ time budget, the SDK fallback, and packaging.
 
 When filing a bot-runtime bug, the most useful artifacts are:
 
-1. The match ID and your bot's participant ID (visible in the log drawer
-   URL).
-2. The relevant `DECIDE` / `FALLBACK` lines from
-   `data/bot_logs/<match_id>-<pid>.log`.
+1. The match ID (in the address of the match replay page) and your bot's name.
+2. The relevant `DECIDE` / `FALLBACK` lines from your bot's log (open the
+   match replay, then **Logs**; §5.1).
 3. The server-side `round-trip for match …` lines from the API log, if
    you have access to the platform-side logs.
 4. A minimal Python reproducer that constructs the relevant `GameState`
@@ -2374,6 +2374,5 @@ When filing a bot-runtime bug, the most useful artifacts are:
 
 ---
 
-*Last updated 2026-06-13. Sourced from SDK version 0.3.0. If any example
-in this manual doesn't work against the current SDK, file an issue — the
-manual is expected to be executable, not aspirational.*
+*If any example in this manual doesn't work against the current SDK, file an
+issue: the manual is expected to be executable, not aspirational.*

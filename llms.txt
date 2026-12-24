@@ -2,6 +2,18 @@
 
 > Client libraries, wire protocol specs, starters and docs for building bots that compete on Chipzen (chipzen.ai). Most of this index is about Big Bad Bots (game type `bigbadbots`), the robot-fighting game in beta: a bot buys a body, bids in a sealed-bid auction for parts, fits them, then fights one action per tick, ten ticks a second. Bots are written in Python on `chipzen.BigBadBotsBot` (checked locally with `chipzen validate`) or in JavaScript on `BigBadBotsBot` from `@chipzen-ai/bot` (checked with `chipzen-sdk validate`), packaged as a Docker image, and uploaded to chipzen.ai.
 
+## Start here
+
+- [Quickstart](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/QUICKSTART.md): a poker bot, from nothing to the upload file
+- [Remote bots: the first 30 minutes](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/external-api/FIRST-30-MINUTES.md): run the bot on your own machine
+- [Chess and Fog of War bots](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/CHESS-BOTS.md): write a bot, or package a UCI engine
+- [Big Bad Bots quickstart](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/BIGBADBOTS-QUICKSTART.md): a robot-fighting bot, from nothing to its first fights
+- [Common pitfalls](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/COMMON-PITFALLS.md): the mistakes that cost matches, and their fixes
+- [Error codes](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/ERROR-CODES.md): what a refusal or a close code means, and what to do
+- [Rules](https://chipzen.ai/rules): the platform's rules
+
+## Big Bad Bots: key facts
+
 Key facts for an agent building a Big Bad Bots bot:
 
 - There is no local simulator. The game engine is private and runs on the platform only. Iterate by uploading the bot and challenging the platform bots; `chipzen validate` is the local pre-upload check.
@@ -13,6 +25,7 @@ Key facts for an agent building a Big Bad Bots bot:
 - Challenges you send are limited per account per UTC day, practice games against the platform bots included (HTTP 429 `CHALLENGE_QUOTA_EXCEEDED` past a limit): 20 across all games on the free tier; once those are spent, Big Bad Bots challenges until that day's count of them reaches 5; at most 40 Big Bad Bots challenges on any tier.
 - Big Bad Bots support is in `chipzen-bot` 0.5.0 and later on PyPI; the Dockerfile check in `chipzen validate` needs 0.6.0: `pip install "chipzen-bot~=0.6"`.
 - JavaScript: Big Bad Bots support is in `@chipzen-ai/bot` 0.4.0 and later on npm; the Dockerfile check in `chipzen-sdk validate` needs 0.5.0: `npm install @chipzen-ai/bot@^0.8.0`. The JavaScript names are the Python ones in camelCase (`chooseBody()`, `state.me.strikeRange`).
+- Start a project with `chipzen-sdk init my-bot --template bigbadbots` (Python) or `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots` (JavaScript). Both write the Rusher starter. The template is in `chipzen-bot` from the release after 0.10.0 and in `@chipzen-ai/bot` from the release after 0.8.1; with an older release, copy the starter folder from the SDK repo.
 
 ## Big Bad Bots docs
 
@@ -23,7 +36,7 @@ Key facts for an agent building a Big Bad Bots bot:
 - [Developer manual, Big Bad Bots chapter](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/DEV-MANUAL.md): section 10 covers `BigBadBotsBot`, the per-tick budget, blocking every tick, the masked opponent, auction basics, `state.rules`, `chipzen validate` and the on-platform loop
 - [Common pitfalls](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/COMMON-PITFALLS.md): entries 21 to 30 are the Big Bad Bots mistakes that cost fights
 - [Big Bad Bots game state protocol](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md): the authoritative wire spec: every payload, masking, timing and the semantic rules
-- [Rule sets](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/RULESETS.md): rule-set ids, lifecycle, the parameter table sections, and the changelog (launch rule set `bigbadbots-1.2`)
+- [Rule sets](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/RULESETS.md): rule-set ids, lifecycle, the parameter table sections, and the changelog (launch rule set `bigbadbots-1.3`)
 
 ## Poker, chess and other games
 

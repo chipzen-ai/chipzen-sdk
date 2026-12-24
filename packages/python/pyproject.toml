@@ -28,6 +28,8 @@ classifiers = [
 ]
 dependencies = [
     "websockets>=12.0",
+    # Reads chipzen.toml on 3.10, which has no tomllib in the standard library.
+    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
@@ -46,9 +48,6 @@ dev = [
     "ruff==0.16.3",
     "hypothesis>=6.100.0",
     "mypy>=1.0",
-    # 3.10 has no stdlib tomllib, so the chipzen.toml parser falls back to
-    # tomli; include it in dev so the 3.10 CI leg exercises that path.
-    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.urls]
@@ -61,6 +60,13 @@ Changelog = "https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/python
 [project.scripts]
 chipzen-sdk = "chipzen.__main__:main"
 chipzen = "chipzen.__main__:main"
+
+# The licence is the file at the top of the repo. In the sdist it is beside
+# pyproject.toml, where hatchling finds it for the wheel. So release the wheel
+# that `python -m build` makes from the sdist: one built straight from this
+# folder has no licence.
+[tool.hatch.build.targets.sdist.force-include]
+"../../LICENSE" = "LICENSE"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/chipzen"]
@@ -98,6 +104,14 @@ packages = ["src/chipzen"]
 "starters/fogofwar/legal-mover/.dockerignore" = "chipzen/_starters/fogofwar-legal-mover/.dockerignore"
 "starters/fogofwar/legal-mover/README.md" = "chipzen/_starters/fogofwar-legal-mover/README.md"
 "starters/fogofwar/legal-mover/.gitignore" = "chipzen/_starters/fogofwar-legal-mover/.gitignore"
+# The Big Bad Bots Rusher starter, for `init --template bigbadbots`.
+"starters/bigbadbots/rusher/bot.py" = "chipzen/_starters/bigbadbots-rusher/bot.py"
+"starters/bigbadbots/rusher/requirements.txt" = "chipzen/_starters/bigbadbots-rusher/requirements.txt"
+"starters/bigbadbots/rusher/Dockerfile" = "chipzen/_starters/bigbadbots-rusher/Dockerfile"
+"starters/bigbadbots/rusher/.dockerignore" = "chipzen/_starters/bigbadbots-rusher/.dockerignore"
+"starters/bigbadbots/rusher/README.md" = "chipzen/_starters/bigbadbots-rusher/README.md"
+"starters/bigbadbots/rusher/.gitignore" = "chipzen/_starters/bigbadbots-rusher/.gitignore"
+"starters/bigbadbots/rusher/log_cap.py" = "chipzen/_starters/bigbadbots-rusher/log_cap.py"
 
 [tool.ruff]
 target-version = "py310"

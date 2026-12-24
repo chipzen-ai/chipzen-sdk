@@ -201,6 +201,39 @@ async fn the_multi_turn_scenario_shows_a_real_flop_and_turn() {
     assert!(shown("preflop", 0) && shown("flop", 3) && shown("turn", 4));
 }
 
+struct DrawBot;
+impl Bot for DrawBot {
+    fn decide(&mut self, _state: &GameState) -> Action {
+        Action::Draw(vec![])
+    }
+}
+
+/// `check` is on offer on the flop only.
+struct AlwaysCheckBot;
+impl Bot for AlwaysCheckBot {
+    fn decide(&mut self, _state: &GameState) -> Action {
+        Action::Check
+    }
+}
+
+#[tokio::test]
+async fn an_action_that_is_not_on_offer_fails_every_scenario() {
+    let mut results = run_conformance_checks(DrawBot, RunConformanceOptions::default()).await;
+    for check in &results {
+        assert_eq!(check.severity, ConformanceSeverity::Fail, "{check:?}");
+        assert!(
+            check
+                .message
+                .contains("decide() returned draw, not one of fold, call, raise"),
+            "{check:?}"
+        );
+    }
+    results = run_conformance_checks(AlwaysCheckBot, RunConformanceOptions::default()).await;
+    assert!(results
+        .iter()
+        .all(|r| r.message.contains("decide() returned check, not one of")));
+}
+
 struct OneOpponentBot;
 impl Bot for OneOpponentBot {
     fn decide(&mut self, state: &GameState) -> Action {

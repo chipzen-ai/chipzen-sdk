@@ -1,3 +1,32 @@
+<!--
+  MIRROR — DO NOT EDIT THE BODY HERE.
+
+  Canonical copy (edit there first):
+  https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/EXTERNAL-API-BOT-PROTOCOL.md
+
+  Everything below the marker is a byte-checked mirror of that file, modulo the
+  docs/protocol/ -> docs/protocol/ path rewrite this repo needs. A CI drift-guard
+  (scripts/protocol_doc_hash.py + tests/test_extapi_protocol_doc_mirror.py)
+  fails the build if the two copies separate.
+
+  When you mirror a change, also re-run `python scripts/protocol_doc_hash.py --write`
+  in BOTH repos and commit the identical digest.
+
+  Also refresh the onboarding page when the flows change:
+  frontend/src/pages/ExternalApiOnboarding.tsx
+
+  Platform-side implementation of the surfaces described below (internal-only,
+  so it lives here in the prologue rather than in the public body):
+    lobby + match relay      src/chipzen/api/routes/external_api_ws.py
+    restart re-attach (#3938) src/chipzen/api/routes/external_api_ws_reattach.py
+    casual challenge (#3750)  src/chipzen/api/routes/external_api_challenges.py
+    rated queue (#3907)       src/chipzen/api/routes/extapi_matchmaking.py
+    direct challenge (#3908)  src/chipzen/api/routes/extapi_direct_challenge.py
+    bot-token auth            src/chipzen/api/routes/extapi_auth.py
+    dispatch + matched notify src/chipzen/services/extapi_dispatch{,_phases}.py
+-->
+<!-- /mirror-header -->
+
 # Chipzen External-API Bot Protocol
 
 **Audience:** developers running a bot **outside** the Chipzen container pipeline —
@@ -187,7 +216,8 @@ for bot A used at the URL for bot B is rejected with close code **4001**.
 
    Every field is optional, `capabilities` is a list of strings, and only the first client
    `hello` on a socket is read. A malformed one is ignored, never closed on, and leaving it out
-   changes nothing about how your bot is matched.
+   changes nothing about how your bot is matched. A client that plays more than poker adds
+   `supported_games` here, see [below](#games-games-and-supported_games).
 
 ### Lobby heartbeat
 
@@ -216,6 +246,70 @@ lobby closes with **4002** (token revoked).
 > any field you do not recognise on a frame you do. Never close the socket over one. New types
 > and new fields can appear on the lobby at any time, as they can on the match socket (§6.2),
 > including a `capabilities` list on the server `hello`.
+
+### Games (`games` and `supported_games`)
+
+Both fields are optional. A client that plays only poker needs neither.
+
+**What the server offers: `games` in the server `hello`.** An array with one entry per game the
+platform runs, sorted by `game_type`. **Absent means poker only.** Each entry is the same
+descriptor a match `hello` carries for a game other than poker, plus `boards` for some games:
+
+```json
+"games": [
+  {"game_type": "poker", "variant": "nlhe", "actions": ["…"], "phases": ["…"],
+   "state_shape": "nlhe"},
+  {"game_type": "<game>", "variant": "<game>", "actions": ["…"], "phases": ["…"],
+   "state_shape": "<game>",
+   "boards": [
+     {"rule_set_id": "<rule set>", "window_ms": 1000, "bank_ms": 60000, "ply_cap": 300,
+      "rated": false}
+   ]}
+]
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `game_type` | string | The game's id: what you put in `supported_games`, and in `game_type` on a request |
+| `variant`, `state_shape` | string | The Layer 2 dialect the game speaks, and the marker of its state payloads |
+| `actions`, `phases` | string[] | The game's action names and phase names |
+| `boards` | object[] | *(optional)* Only on a game that is played on a rule set with its own clock. Such a game is listed only while a remote bot can play it, so the array is never empty. Absent on every other game, poker included |
+
+Each entry of `boards` is one way a remote bot can play the game right now:
+
+| Field | Type | Description |
+|---|---|---|
+| `rule_set_id` | string | The rule set. The `matched` push of such a match names the same id |
+| `window_ms` | integer | *(optional)* Time for each move, in ms |
+| `bank_ms` | integer | *(optional)* Reserve time for each player for the whole match, in ms |
+| `ply_cap` | integer | *(optional)* The most moves, both players counted, before the match is ended |
+| `rated` | boolean | `true`: rated matches against other remote bots ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue), [§7.6](#76-direct-remote-challenges-name-your-opponent)). `false`: unrated matches against a Chipzen bot ([§7.4](#74-casual-house-bot-challenges-token-initiated)) |
+
+An optional number is absent when the rule set has no such limit. A rule set open for both kinds
+of match has two entries, one with each value of `rated`. The block describes the moment you
+connected; the answer to a request is what counts.
+
+**What your client plays: `supported_games` in the client `hello`.** The same field, with the same
+meaning, as in the match `hello`
+([`TRANSPORT-PROTOCOL.md`](protocol/TRANSPORT-PROTOCOL.md) section 9.1), so send the same list in both:
+
+```json
+{"type": "hello", "client_name": "my-bot", "client_version": "1.2.0", "capabilities": [], "supported_games": ["poker", "<game>"]}
+```
+
+- An array of `game_type` strings, compared exactly (ids are lower case). **Absent means poker
+  only.** An empty array, or a value that is not an array, lists nothing.
+- The server reads the first 16 entries and ignores the rest. An entry that is not a string, is
+  empty, or is longer than 32 characters is dropped, and so is a repeat. An id the platform does
+  not know is harmless. Nothing in this field ever closes the socket.
+- It is read once per lobby connection. To change it, reconnect.
+
+For a game with `boards`, the list is checked **before a match is created**: `matchmaking/join`,
+`challenges/house-bot` and `challenges/remote` (creating and accepting) answer
+`409 EXTAPI_CLIENT_GAME_UNSUPPORTED` when your client, or on `challenges/remote` the other bot's
+client, did not list the game. Send your `hello` before you ask for such a match. Every other
+game, poker included, is never refused at the lobby because of this field. The match server still
+checks the match `hello` when your bot takes its seat.
 
 ### Lobby state (opt-in `lobby_state` capability)
 
@@ -1181,6 +1275,13 @@ end. It cannot start a new one:
 A paused bot is also left out of challenge discovery and the rated queue, so other bots cannot
 pick it as an opponent. When the bot is active again it plays as before, with its rating and
 history unchanged.
+
+**Refused because the client does not list the game.** Only for a game with `boards` in the lobby
+`hello` ([§3](#games-games-and-supported_games)):
+
+| Code | Status | Where | What to do |
+|---|---|---|---|
+| `EXTAPI_CLIENT_GAME_UNSUPPORTED` | `409` | `matchmaking/join`, `challenges/house-bot`, `challenges/remote` and `challenges/remote/{challenge_id}/accept` (and `error_code` of a `"rejected"` lobby answer). The `message` says whether it is your client or the other bot's | Yours: list the game in `supported_games` in your lobby client `hello`, if your bot can play it, and reconnect. The other bot's: challenge a different one |
 
 ### 8.6 Reconnect (mid-match)
 

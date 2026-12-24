@@ -12,8 +12,8 @@ so ``init`` and the starter cannot drift apart again (issue #260: the old
 inline templates wrote a ``main.py`` with no ``main()`` and no Dockerfile).
 
 ``--template`` picks another starter: ``chess`` (the legal-move chess starter),
-``chess-uci`` (the UCI bridge) or ``fogofwar`` (the legal-move Fog of War
-starter).
+``chess-uci`` (the UCI bridge), ``fogofwar`` (the legal-move Fog of War
+starter) or ``bigbadbots`` (the Big Bad Bots Rusher starter).
 """
 
 from __future__ import annotations
@@ -65,6 +65,10 @@ CHESS_UCI_STARTER_FILES = (*CHESS_STARTER_FILES, "engine/README.md")
 #: The Fog of War starter. Same files as the chess one.
 FOGOFWAR_STARTER_FILES = CHESS_STARTER_FILES
 
+#: The Big Bad Bots Rusher starter. ``log_cap.py`` is the platform's log-cap
+#: wrapper, which its Dockerfile makes the image's ENTRYPOINT.
+BIGBADBOTS_STARTER_FILES = (*CHESS_STARTER_FILES, "log_cap.py")
+
 
 @dataclass(frozen=True)
 class Template:
@@ -106,6 +110,13 @@ TEMPLATES: dict[str, Template] = {
         "Edit choose_move() in bot.py.",
         no_remote_play="Fog of War",
     ),
+    "bigbadbots": Template(
+        "bigbadbots/rusher",
+        "_starters/bigbadbots-rusher",
+        BIGBADBOTS_STARTER_FILES,
+        "Edit bot.py: the constants at the top, then act(). Leave log_cap.py as it is.",
+        no_remote_play="Big Bad Bots",
+    ),
 }
 
 #: The template ``init`` writes when none is named.
@@ -144,7 +155,7 @@ def scaffold_bot(
         name: Name of the bot project (used as directory name).
         parent_dir: Where to create the directory (default: cwd).
         template: Which starter: ``"python"`` (the default, a poker bot),
-            ``"chess"``, ``"chess-uci"`` or ``"fogofwar"``.
+            ``"chess"``, ``"chess-uci"``, ``"fogofwar"`` or ``"bigbadbots"``.
 
     Returns:
         Path to the created directory.
@@ -205,8 +216,8 @@ def init_cli(args: list[str] | None = None) -> None:
         default=DEFAULT_TEMPLATE,
         help=(
             "Which starter to write: python (a poker bot, the default), chess (picks a "
-            "legal move), chess-uci (a bridge to your UCI engine) or fogofwar (a Fog of War "
-            "bot that picks a legal move)."
+            "legal move), chess-uci (a bridge to your UCI engine), fogofwar (a Fog of War "
+            "bot that picks a legal move) or bigbadbots (Rusher, a Big Bad Bots bot)."
         ),
     )
 

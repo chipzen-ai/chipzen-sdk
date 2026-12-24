@@ -35,6 +35,7 @@ from chipzen.config import (
     load_chipzen_config,
     resolve_token,
     resolve_url,
+    tomllib,
 )
 
 # ---------------------------------------------------------------------------
@@ -356,6 +357,18 @@ def test_default_discovery_falls_through_to_home(tmp_path, monkeypatch):
     assert cfg is not None
     assert cfg.path == home_file
     assert cfg.token == "cz_extbot_home"
+
+
+# ---------------------------------------------------------------------------
+# The TOML parser on Python 3.10
+# ---------------------------------------------------------------------------
+
+
+def test_a_plain_install_brings_the_toml_parser_on_310():
+    """3.10 has no ``tomllib``, so ``tomli`` must not be in the dev extra only."""
+    pyproject = (Path(__file__).parent.parent / "pyproject.toml").read_text("utf-8")
+    dependencies = tomllib.loads(pyproject)["project"]["dependencies"]
+    assert "tomli>=2.0; python_version < '3.11'" in dependencies
 
 
 # ---------------------------------------------------------------------------

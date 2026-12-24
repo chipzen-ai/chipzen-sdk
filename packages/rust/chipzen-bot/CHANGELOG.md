@@ -33,6 +33,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `decide()` is no longer printed. For that the SDK wraps the panic hook at that
   moment. Panics elsewhere are still printed.
 
+### Fixed
+
+- **`run_external_bot` uses `[external_api].url` from `chipzen.toml` without a
+  `bot_id`.** It stopped with an error that asked for that same url.
+- **`run_conformance_checks` fails a bot that returns an action that is not on
+  offer**, and names the action and the offer. It passed, because the SDK sends a
+  safe action instead. `cargo test` can now fail for a bot that passed before.
+  The questions are poker hands, so a bot for another game must answer those too.
+- The published crate contains the LICENSE file.
+
 ## [0.7.0] — 2026-12-24
 
 Minor release (pre-1.0). A remote bot comes back after an outage of the platform,

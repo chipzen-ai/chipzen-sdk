@@ -52,6 +52,7 @@ from chipzen.run_external import (
     _select_bot_class,
     run_external_cli,
 )
+from chipzen.validate import validate_bot
 
 # ---------------------------------------------------------------------------
 # Helpers (copied from test_config + test_connect to keep this file
@@ -315,6 +316,60 @@ class TestLoadBotModule:
         # And it's registered in sys.modules so re-loading the same file
         # doesn't surprise importlib's cache.
         assert module.__name__ in sys.modules
+
+    def test_bot_imports_what_is_beside_it(self, tmp_path, monkeypatch):
+        """A helper file, a package in a subfolder and an import inside
+        ``decide()`` work when the bot is started from another directory."""
+        folder = tmp_path / "my-bot"
+        (folder / "rx_engine").mkdir(parents=True)
+        (folder / "rx_strategy.py").write_text("AMOUNT = 400\n")
+        (folder / "rx_engine" / "__init__.py").write_text("")
+        (folder / "rx_engine" / "evaluate.py").write_text("def double(n):\n    return 2 * n\n")
+        (folder / "rx_late.py").write_text("EXTRA = 1\n")
+        (folder / "helped_bot.py").write_text(
+            "from rx_engine.evaluate import double\n"
+            "from rx_strategy import AMOUNT\n"
+            "\n"
+            "from chipzen import Action, Bot\n"
+            "\n"
+            "\n"
+            "class MyBot(Bot):\n"
+            "    def decide(self, state):\n"
+            "        from rx_late import EXTRA\n"
+            "\n"
+            "        return Action.raise_to(double(AMOUNT) + EXTRA)\n"
+        )
+        monkeypatch.setattr(sys, "path", list(sys.path))
+        monkeypatch.chdir(tmp_path)
+
+        module = _load_bot_module(Path("my-bot/helped_bot.py"))
+        # An absolute path, so a later change of directory does not matter.
+        monkeypatch.chdir(folder / "rx_engine")
+        assert module.MyBot().decide(None).amount == 801
+
+    def test_installed_module_wins_over_a_file_beside_the_bot(self, tmp_path, monkeypatch):
+        """A bot named ``chess.py`` still gets python-chess, and the SDK its own imports."""
+        installed, folder = tmp_path / "installed", tmp_path / "my-bot"
+        for where in (installed, folder):
+            where.mkdir()
+        (installed / "rx_shared_name.py").write_text("WHERE = 'installed'\n")
+        (folder / "rx_shared_name.py").write_text("import rx_shared_name\n")
+        monkeypatch.setattr(sys, "path", [str(installed), *sys.path])
+
+        module = _load_bot_module(folder / "rx_shared_name.py")
+        assert module.rx_shared_name.WHERE == "installed"
+
+    def test_validate_reads_its_own_bot_after_others_were_loaded(self, tmp_path, monkeypatch):
+        """Both folders stay on the path, and ``validate`` still puts its own first."""
+        monkeypatch.setattr(sys, "path", list(sys.path))
+        for name in ("One", "Two"):
+            (tmp_path / name).mkdir()
+            code = _SINGLE_BOT_FILE.replace("MyBot", name)
+            (tmp_path / name / "bot.py").write_text(code)
+            _load_bot_module(tmp_path / name / "bot.py")
+
+        results = validate_bot((tmp_path / "One").resolve())
+        assert ("pass", "smoke_test") in [(severity, check) for severity, check, _ in results]
 
 
 # ---------------------------------------------------------------------------

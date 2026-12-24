@@ -38,6 +38,9 @@ Declaring the games on the connection (the client `hello`'s
 **Building a Big Bad Bots bot?** Start at
 [`docs/BIGBADBOTS-QUICKSTART.md`](docs/BIGBADBOTS-QUICKSTART.md) (Python) or
 [`docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md`](docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md)
+(JavaScript). One command creates the project, in the releases after `chipzen-bot`
+0.10.0 and `@chipzen-ai/bot` 0.8.1: `chipzen-sdk init my-bot --template bigbadbots`
+(Python) or `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots`
 (JavaScript). Coding agents:
 [`packages/python/starters/bigbadbots/AGENTS.md`](packages/python/starters/bigbadbots/AGENTS.md)
 (Python) and

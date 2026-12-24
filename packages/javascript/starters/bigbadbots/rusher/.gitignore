@@ -1,0 +1,11 @@
+node_modules/
+*.log
+.DS_Store
+.env
+.env.*
+# Never commit your external-API token.
+chipzen.toml
+coverage/
+dist/
+# The upload tarball (docker save | gzip).
+*.tar.gz
