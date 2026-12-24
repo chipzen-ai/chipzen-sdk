@@ -82,7 +82,7 @@ from typing import Any
 from chipzen_mcp.bridge import POKER
 from chipzen_mcp.config import McpConfig
 from chipzen_mcp.game_refusals import game_refusal, map_game_refusal
-from chipzen_mcp.games import OWN_CLOCK_NOTE, rated_word
+from chipzen_mcp.games import clock_note, rated_word
 from chipzen_mcp.housebot import (
     CODE_BOT_OFFLINE,
     CODE_QUOTA_EXCEEDED,
@@ -345,14 +345,14 @@ def _map_game_join(result: HttpResult, config: McpConfig, game: str) -> dict[str
     if queue_status == "matched":
         payload["note"] = (
             f"An opponent was found, and {rated_word(body.get('rated'))} {game} match is on "
-            f"its way to this session. Call wait_for_turn now. {OWN_CLOCK_NOTE} If no turn "
+            f"its way to this session. Call wait_for_turn now.{clock_note(game)} If no turn "
             f"comes, {ask} says whether the match was refused."
         )
     else:
         payload["position"] = body.get("position")
         payload["note"] = (
-            f"You are waiting in the {game} queue. The match comes to this session when "
-            f"another builder's bot joins: call wait_for_turn. {OWN_CLOCK_NOTE} If it stays "
+            f"You are waiting in the {game} queue. The match comes to this session when an "
+            f"opponent is found: call wait_for_turn.{clock_note(game)} If it stays "
             f"idle, call {ask}. If another {game} match starts first, call "
             f'leave_rated_queue(game_type="{game}"): an account can have one such match at '
             "a time."
@@ -448,11 +448,12 @@ def _map_status_response(result: HttpResult) -> dict[str, Any]:
     )
 
 
-def _map_game_status(result: HttpResult, config: McpConfig, asked: str) -> dict[str, Any]:
-    """:func:`_map_status_response` when a game other than poker is involved.
+def _map_game_status(result: HttpResult, config: McpConfig, asked: str | None) -> dict[str, Any]:
+    """:func:`_map_status_response` when a game other than poker, or a refusal, is involved.
 
     ``asked`` is the game the agent named, else the one the reply is about. The
-    platform reports one queue at a time, so the two can differ.
+    platform reports one queue at a time, so the two can differ. ``None``: a refusal,
+    which does not say for which game it is, and the agent named none.
     """
     if result.status != 200:
         return map_game_refusal(
@@ -471,7 +472,7 @@ def _map_game_status(result: HttpResult, config: McpConfig, asked: str) -> dict[
     payload = _with_message(
         {
             "status": queue_status,
-            "game_type": game,
+            **({} if game is None else {"game_type": game}),
             "position": body.get("position"),
             "waiting_seconds": body.get("waiting_seconds"),
             "queue_ttl_seconds": body.get("queue_ttl_seconds"),
@@ -484,7 +485,7 @@ def _map_game_status(result: HttpResult, config: McpConfig, asked: str) -> dict[
         payload["rated_matches_needed"] = needed
     if queue_status == "refused":
         code = body.get("error_code")
-        error, step = game_refusal(code, game) or _QUEUE_REFUSALS.get(
+        error, step = game_refusal(code, game, config, own=True) or _QUEUE_REFUSALS.get(
             str(code), ("match_refused", "detail says why. Put that right before you join again.")
         )
         payload.update(
@@ -557,6 +558,9 @@ def request_rated_queue_status(
         result = transport("GET", url, _headers(config), None)
     except (OSError, urllib.error.URLError) as exc:
         return _network_error(url, exc)
+    if result.status == 200 and result.body.get("status") == "refused":
+        # Told only once, and always with poker as its game.
+        return _map_game_status(result, config, game_type)
     waits_in = result.body.get("game_type") if result.status == 200 else None
     if game_type or waits_in not in (None, POKER):
         return _map_game_status(result, config, game_type or str(waits_in))

@@ -947,25 +947,50 @@ def list_remote_challenges_impl(
 #: Errors of accept and decline that say the challenge is closed.
 _CHALLENGE_OVER = ("challenge_not_found", "not_pending", "opponent_offline")
 
+#: Refusals of an accept that close the challenge if they are about the other bot, and
+#: leave it open if they are about ours. Only their text says which.
+_MAY_CLOSE = (
+    "BOT_PAUSED",
+    "BOT_LEAGUE_ONLY",
+    "BOT_GAME_NOT_SUPPORTED",
+    "BOT_GAME_NOT_VERIFIED",
+)
+
 
 def _challenge_game(
     config: McpConfig,
     session: ExternalSession | None,
     challenge_id: str,
     request: HttpRequest | None,
+    *,
+    look_up: bool,
 ) -> str | None:
     """The game of an inbound challenge, or ``None`` when it is not known here.
 
-    A challenge that was not pushed is looked up, unless this server plays only
-    poker: the platform refuses any other match to it.
+    ``look_up``: ask the platform about a challenge that was not pushed. A server that
+    plays only poker never asks: the platform refuses any other match to it.
     """
     pushed = None if session is None else session.pending_challenges.game_type(challenge_id)
-    if pushed is not None or set(config.supported_games) == {POKER}:
+    if pushed is not None:
         return pushed
-    for challenge in request_remote_challenges(config, request=request).get("inbound", []):
-        if isinstance(challenge, dict) and challenge.get("challenge_id") == challenge_id:
-            return str(challenge.get("game_type") or POKER)
+    if set(config.supported_games) == {POKER}:
+        return POKER
+    if look_up:
+        for challenge in request_remote_challenges(config, request=request).get("inbound", []):
+            if isinstance(challenge, dict) and challenge.get("challenge_id") == challenge_id:
+                return str(challenge.get("game_type") or POKER)
     return None
+
+
+def _is_closed(config: McpConfig, challenge_id: str, request: HttpRequest | None) -> bool:
+    """Whether the platform says that an inbound challenge waits no more."""
+    listed = request_remote_challenges(config, request=request)
+    return listed["status"] == "ok" and not any(
+        isinstance(c, dict)
+        and c.get("challenge_id") == challenge_id
+        and c.get("status") == "pending"
+        for c in listed["inbound"]
+    )
 
 
 def answer_remote_challenge_impl(
@@ -994,23 +1019,30 @@ def answer_remote_challenge_impl(
             ),
         }
     challenge_id = challenge_id.strip()
-    game = None
-    if action == "accept":
-        game = _named_game(_challenge_game(config, session, challenge_id, request))
-        refusal = None if game is None else _refuse_game(config, registry, game)
+    accepts = action == "accept"
+    game = _challenge_game(config, session, challenge_id, request, look_up=accepts)
+    if accepts and game not in (None, POKER):
+        refusal = _refuse_game(config, registry, str(game))
         if refusal is not None:
+            if refusal["error"] != "match_running":
+                refusal["note"] += " Or decline the challenge with decline_remote_challenge."
             return refusal
     result = request_answer_remote_challenge(
         config, challenge_id, action=action, game_type=game, request=request
     )
     # Answered, or refused because nothing waits any more: get_status must not go
     # on offering it.
-    if session is not None and (
-        result.get("status") in ("accepted", "declined") or result.get("error") in _CHALLENGE_OVER
-    ):
-        session.pending_challenges.discard(challenge_id)
+    if session is not None and session.pending_challenges.game_type(challenge_id) is not None:
+        over = result["status"] in ("accepted", "declined") or result.get("error") in (
+            _CHALLENGE_OVER
+        )
+        if over or (
+            result.get("server_error_code") in _MAY_CLOSE
+            and _is_closed(config, challenge_id, request)
+        ):
+            session.pending_challenges.discard(challenge_id)
     # Only an ACCEPT leads to a match, so only that one cares about our lobby.
-    return _warn_if_lobby_down(result, session) if action == "accept" else result
+    return _warn_if_lobby_down(result, session) if accepts else result
 
 
 # ---------------------------------------------------------------------------

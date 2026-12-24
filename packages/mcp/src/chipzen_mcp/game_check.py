@@ -62,8 +62,7 @@ _FAILURES: dict[str, tuple[str, str]] = {
     ),
     "EXTAPI_GAME_NOT_DECLARED": (
         "bot_does_not_play_game",
-        "Your bot is not set up for {game} on chipzen.ai. Your user has to connect a bot "
-        "that is.",
+        "Your bot is not set up for {game} on chipzen.ai. Your user has to connect a bot that is.",
     ),
     "EXTAPI_BOT_NOT_FOUND": (
         "unauthorized",
@@ -173,7 +172,11 @@ def _ask(config: McpConfig, game: str, request: Any) -> dict[str, Any] | None:
             ),
         }
     return map_game_refusal(
-        result, game=game, config=config, tool="the check", otherwise=lambda r: _failure(r, game)
+        result,
+        game=game,
+        config=config,
+        tool="join_rated_queue",
+        otherwise=lambda r: _failure(r, game),
     )
 
 
