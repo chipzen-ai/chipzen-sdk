@@ -37,7 +37,8 @@ smaller (48 s against White's 60 s). A match plays it only when its
 
 **No chess rules in the SDK.** Chipzen's chess engine runs on the platform
 only. The SDK never works out which moves are legal: every request lists them.
-Test your bot on Chipzen once chess is live; the SDK has no local simulator.
+To see your bot play, test it on Chipzen, where chess is in beta; the SDK has no
+local simulator.
 
 ### Colour-reversed pairs
 
@@ -345,7 +346,9 @@ fixtures: real `move` requests recorded from Chipzen's chess engine, for White
 and Black, from the start, middle and end of games, with castling, promotion
 and en passant on offer. It judges each answer as the platform does (section
 4), and reports a crash, a change to the state it was handed, and an answer
-slower than the free window (warning) or than `timeout_ms` (failure). The
+slower than `timeout_ms` (failure). Using the bank is normal. `chess_timing` warns
+only when the bank would run out in a long game (80 moves) and the bot does not
+slow down when little of it is left. The
 fixtures are data only: they cannot tell you the legal moves of any other
 position. At the end it offers to test the finished package too
 ([`DEV-MANUAL.md` section 4.3](DEV-MANUAL.md#43-the-package-check)).
@@ -361,7 +364,8 @@ The engine for the image is a Linux x86-64 program, which Windows and macOS cann
 run. There `chess_engine` is a warning, the exit code stays 0, and the last line
 says that your engine was not tested. To test it, start Docker and run
 `chipzen-sdk validate <folder> --package-check`: it runs the engine inside your
-image, as `chess-pack` does. You can also set `CHIPZEN_UCI_ENGINE` to a build of
+image, as `chess-pack` does. After a new SDK release, run `docker build --no-cache`
+once in the bot folder first: Docker may otherwise keep the older SDK in the image. You can also set `CHIPZEN_UCI_ENGINE` to a build of
 the same engine that runs on your computer; the package check then still runs the
 one in the image.
 

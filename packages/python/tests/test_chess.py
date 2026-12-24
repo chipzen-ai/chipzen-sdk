@@ -592,13 +592,46 @@ def test_validate_reports_a_slow_bot(tmp_path):
     fixtures = copy.deepcopy(FIXTURES)
     fixtures["pairs"] = [copy.deepcopy(PAIRS[0])]
     req = fixtures["pairs"][0]["request"]
-    req["state"]["clock"]["window_ms"] = 1
+    req["state"]["clock"].update(window_ms=1, my_bank_ms=1000)
     slow = Scripted(lambda s: time.sleep(0.02) or s.legal_moves[0])
     results = _by_name(run_chess_checks(slow, fixtures=fixtures))
-    assert results["chess_timing"][0][0] == "warn"
+    ((severity, message),) = results["chess_timing"]
+    assert severity == "warn" and "run out in a long game" in message
     req["timeout_ms"] = 100
     results = _by_name(run_chess_checks(slow, fixtures=fixtures))
     assert results["chess_timing"][0][0] == "fail"
+
+
+@pytest.mark.parametrize(
+    ("bank_ms", "sleep_s"),
+    [
+        (60_000, lambda state: 0.02),  # a fixed time that the bank is enough for
+        (1000, lambda state: state.clock.my_bank_ms / 30_000),  # a share of what is left
+    ],
+)
+def test_validate_does_not_warn_when_the_bank_lasts(bank_ms, sleep_s):
+    fixtures = copy.deepcopy(FIXTURES)
+    fixtures["pairs"] = [copy.deepcopy(PAIRS[0])]
+    fixtures["pairs"][0]["request"]["state"]["clock"].update(window_ms=1, my_bank_ms=bank_ms)
+    bot = Scripted(lambda s: time.sleep(sleep_s(s)) or s.legal_moves[0])
+    ((severity, message),) = _by_name(run_chess_checks(bot, fixtures=fixtures))["chess_timing"]
+    assert severity == "pass" and "1 answers used some of it" in message
+
+
+def test_validate_reports_a_bot_that_raises_when_its_bank_is_low():
+    fixtures = copy.deepcopy(FIXTURES)
+    fixtures["pairs"] = [copy.deepcopy(PAIRS[0])]
+    fixtures["pairs"][0]["request"]["state"]["clock"].update(window_ms=1, my_bank_ms=1000)
+
+    def choose(state):
+        assert state.clock.my_bank_ms > 100, "panic"
+        time.sleep(0.02)
+        return state.legal_moves[0]
+
+    ((severity, message),) = _by_name(run_chess_checks(Scripted(choose), fixtures=fixtures))[
+        "chess_timing"
+    ]
+    assert severity == "warn" and "raised panic" in message
 
 
 def test_validate_judges_a_plain_bot_through_decide():
