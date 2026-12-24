@@ -292,6 +292,35 @@ fn a_rule_set_is_typed_and_keeps_its_whole_table() {
 }
 
 #[test]
+fn a_part_is_looked_up_by_id() {
+    let mut table = published_rule_set("bigbadbots-1.3")
+        .unwrap()
+        .sections
+        .clone();
+    let without = RuleSet::from_rule_set("x", &table).unwrap();
+    assert_eq!(without.part("spring"), None);
+
+    table["parts"] = json!({
+        "spring": {"slot": "legs", "bonus": {"speed": 20, "stamina": -5}, "effects": {}},
+        "stabilizer": {"slot": "head", "effects": {"recovery": -1}},
+        "broken": {"slot": 7},
+    });
+    let rules = RuleSet::from_rule_set("x", &table).unwrap();
+    let spring = rules.part("spring").unwrap();
+    assert_eq!(
+        (spring.id.as_str(), spring.slot.as_str()),
+        ("spring", "legs")
+    );
+    assert_eq!(
+        (spring.bonus["speed"], spring.bonus["stamina"]),
+        (20.0, -5.0)
+    );
+    let stabilizer = rules.part("stabilizer").unwrap();
+    assert!(stabilizer.bonus.is_empty() && stabilizer.effects["recovery"] == -1.0);
+    assert_eq!((rules.part("broken"), rules.part("unknown")), (None, None));
+}
+
+#[test]
 fn every_published_rule_set_reads_and_matches_itself() {
     for id in chipzen_bot::bigbadbots::published_rule_set_ids() {
         let published = published_rule_set(id).unwrap();

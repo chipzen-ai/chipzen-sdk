@@ -143,6 +143,21 @@ impl Part {
             effects: data.number_map("effects")?,
         })
     }
+
+    /// From its entry in a rule set's table, which may leave an empty map out.
+    pub(crate) fn from_table(id: &str, entry: &Value) -> Option<Self> {
+        let entry = Object::new(entry, "part").ok()?;
+        let map = |key: &str| match entry.has(key) {
+            true => entry.number_map(key),
+            false => Ok(BTreeMap::new()),
+        };
+        Some(Self {
+            id: id.to_string(),
+            slot: entry.string("slot").ok()?,
+            bonus: map("bonus").ok()?,
+            effects: map("effects").ok()?,
+        })
+    }
 }
 
 /// One seat's gear-up state: `me` in full, or `opp` masked (section 5).

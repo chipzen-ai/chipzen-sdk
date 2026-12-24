@@ -11,7 +11,9 @@ use std::time::Duration;
 struct Plain;
 impl BigBadBotsBot for Plain {
     fn act(&mut self, state: &FightState) -> Action {
-        assert_eq!(state.clock.unwrap().window_ms, 250);
+        // The recorded requests' own clock: 3100 ms, 100 of them free.
+        let clock = state.clock.unwrap();
+        assert_eq!((clock.window_ms, clock.my_bank_ms), (100, 3000));
         assert_eq!(state.rules.as_ref().unwrap().id, "bigbadbots-1.0");
         Action::act(FightAction::Block)
     }
@@ -143,7 +145,11 @@ fn the_example_config_is_the_protocol_docs() {
     let text = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
     let found = text.split("```json\n").skip(1).any(|rest| {
         let block = rest.split("\n```").next().unwrap();
-        serde_json::from_str::<Value>(block).unwrap() == game_config()
+        let mut example: Value = serde_json::from_str(block).unwrap();
+        if let Some(config) = example.as_object_mut() {
+            config.remove("response_clock"); // the checks do not send one
+        }
+        example == game_config()
     });
     assert!(found);
 }
@@ -210,10 +216,8 @@ fn a_slow_tick_is_a_warning_past_the_window_and_a_failure_past_the_timeout() {
     let timeout = first_tick.request["timeout_ms"].as_u64().unwrap();
     assert!(timeout > 500);
     let timing = |ms| named(&run_bigbadbots_checks(Slow(ms)), "bigbadbots_timing").clone();
-    // Slower than rule set 1.0's 100 ms, inside the platform's window.
-    assert_eq!(timing(130).severity, Severity::Pass);
-    let check = timing(300);
+    let check = timing(130);
     assert_eq!(check.severity, Severity::Warn);
-    assert!(check.message.contains("250 ms response window 1 times"));
+    assert!(check.message.contains("100 ms response window 1 times"));
     assert_eq!(timing(timeout + 50).severity, Severity::Fail);
 }

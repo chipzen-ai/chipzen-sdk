@@ -9,6 +9,7 @@
 //! SDK never plays a bundled value in place of one `match_start` sent.
 
 use super::config::BigBadBotsGameConfig;
+use super::state::Part;
 use super::wire::{Object, StateParseError};
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -206,6 +207,13 @@ impl RuleSet {
     /// As [`from_rule_set`](Self::from_rule_set).
     pub fn from_game_config(config: &BigBadBotsGameConfig) -> Result<Self> {
         Self::from_rule_set(&config.rule_set_id, &config.rule_set)
+    }
+
+    /// A part by id, from the table's `parts` section; `None` if it is not
+    /// there. An auction request names the parts you own by id only
+    /// (`state.me.owned`), and this is what they are.
+    pub fn part(&self, id: &str) -> Option<Part> {
+        Part::from_table(id, self.params.get("parts")?.get(id)?)
     }
 
     /// This rule set's bundled entry, or `None` for an id this release lacks.

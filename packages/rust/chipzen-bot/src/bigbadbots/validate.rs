@@ -345,7 +345,9 @@ pub fn load_fixtures() -> Vec<Fixture> {
 
 /// The `match_start.game_config` the checks open with: the protocol doc's
 /// published, abridged example (section 4.1). A bot must answer legally with
-/// only these sections; a real match sends the full table.
+/// only these sections; a real match sends the full table. It has no
+/// `response_clock`: the recorded requests ran on the rule set's own window, and
+/// their `timeout_ms` says so.
 pub fn game_config() -> Value {
     json!({
         "variant": STATE_SHAPE,
@@ -373,8 +375,7 @@ pub fn game_config() -> Value {
                 "late_answer": "drop",
                 "miss_counts_toward_forfeit": true
             }
-        },
-        "response_clock": {"deadline_ms": 250, "time_bank_ms": 3000, "bank_scope": "match"}
+        }
     })
 }
 
