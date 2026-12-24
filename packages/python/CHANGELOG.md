@@ -27,12 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`validate --package-check` ends with exit code 1 when the check cannot run**
   (#372), for example without Docker, and says so. It ended with 0, which a script
   reads as passed. Without the option it is still a skip.
-- **`validate` looks at where the Dockerfile copies the bot's own modules.** A module copied to a
-  folder the bot does not import from now fails, and quoted names in a `COPY` no longer do. Where
-  the Dockerfile cannot be followed, such as a `RUN` that may make the file, it is a warning.
+- **`validate` looks at where the Dockerfile copies the bot's own modules**, so it also notices a
+  module copied to a folder the bot does not import from. It reads quoted names, simple
+  variables, renames and heredocs, and a `COPY` it cannot read no longer stops it.
 
 ### Changed
 
+- **`image_files`, `image_packages` and `image_data` warn and never fail.** 0.10.0 failed a bot
+  when its Dockerfile seemed to leave out a file or a package, and refused some that work. The
+  warning names what may be missing and the likely fix; `validate . --package-check` starts the
+  image and decides.
 - **`validate` also asks a poker bot a question at a table of three players** (#369),
   in the folder checks and in the package check, which starts the bot a second time
   for it. A bot that crashes with more than one opponent now fails.
