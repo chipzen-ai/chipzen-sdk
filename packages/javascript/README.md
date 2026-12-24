@@ -73,7 +73,7 @@ with the `onChallenge` option of `runExternalBot` when you pass a factory: `true
 accepts, `false` declines, `null` leaves it to expire. See
 [DEV-MANUAL §2.7](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#inbound-challenges).
 
-**Out of the lobby, still connected** (releases after 0.8.0). Pass
+**Out of the lobby, still connected** (releases after 0.8.1). Pass
 `lobby: new LobbyControl()` to `runExternalBot` and call its `leaveLobby()`: the bot
 still plays its fixtures and tournaments, but uses no daily lobby allowance.
 `enterLobby()` puts it back. See

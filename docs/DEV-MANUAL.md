@@ -508,7 +508,7 @@ lobby time. Where the platform offers lobby states (its lobby `hello` lists
 `lobby_state`; protocol doc
 [§3](EXTERNAL-API-BOT-PROTOCOL.md#lobby-state-opt-in-lobby_state-capability)), it can
 leave the lobby and stay connected (releases after Python 0.10.0 and JavaScript
-0.8.0; not in the Rust SDK yet):
+0.8.1; not in the Rust SDK yet):
 
 ```python
 from chipzen import LobbyControl, run_external_bot
