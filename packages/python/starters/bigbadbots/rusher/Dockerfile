@@ -2,12 +2,13 @@
 #
 # IP-protected Big Bad Bots image for the Rusher starter.
 #
-# The same packaging as the poker starter (../../python/Dockerfile): a
-# multi-stage build that compiles bot.py into a Cython .so module in the
-# builder stage, then ships only the compiled binary in the runtime stage.
+# The same packaging as the poker starter: a multi-stage build that compiles
+# bot.py into a Cython .so module in the builder stage, then ships only the
+# compiled binary in the runtime stage.
 # The runtime image contains no readable .py source for your strategy code.
 #
-# See ../../../IP-PROTECTION.md for what this protects (and what it doesn't).
+# See https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/python/IP-PROTECTION.md
+# for what this protects (and what it doesn't).
 #
 # Build:   docker build --platform linux/amd64 -t my-bigbadbots-bot:test .
 # Export:  docker save my-bigbadbots-bot:test | gzip > my-bigbadbots-bot.tar.gz

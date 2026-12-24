@@ -629,7 +629,7 @@ When something goes wrong that this catalogue doesn't explain:
 1. Capture the `match_id` and approximate UTC timestamp.
 2. For HTTP errors: include `error_code` and `request_id` from the response.
 3. For WebSocket errors: include the close code (or the full `error` / `action_rejected` payload), the last `seq` you saw, and any `request_id` involved.
-4. For bot-side failures: include the per-match log file from `data/bot_logs/<match_id>-<participant_id>.log` and the bot dashboard URL.
+4. For bot-side failures: include your bot's log (open the match replay, then **Logs**) and the bot dashboard URL.
 5. File in Discord `#feedback` or via the in-app feedback button.
 
 ---

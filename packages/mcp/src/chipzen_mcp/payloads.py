@@ -122,22 +122,23 @@ _MATCH_END = frozenset(
     }
 )
 
+_CLOCK = frozenset({"clock.window_ms", "clock.my_bank_ms", "clock.opp_bank_ms"})
+
 #: One row per game of :data:`chipzen_mcp.games.MOVE_GAMES`.
 GAME_FIELDS: dict[str, GameFields] = {
     "chess": GameFields(
-        turn=frozenset(
-            {
-                "side",
-                "ply",
-                "fen",
-                "legal_moves",
-                "clock.window_ms",
-                "clock.my_bank_ms",
-                "clock.opp_bank_ms",
-            }
-        ),
+        turn=_CLOCK | {"side", "ply", "fen", "legal_moves"},
         match_state=frozenset({"start_fen", "moves"}),
         computed={"last_move": _last_move},
+        match_end=_MATCH_END,
+        withheld=_POKER_KEYS | {"phase", "call", "variant"},
+    ),
+    # The player's own view. The platform sends no ``fen``, ``moves`` or seed at
+    # this game, and none may be listed here: they are what the fog hides. That
+    # is also why there is no ``last_move``.
+    "fogofwar": GameFields(
+        turn=_CLOCK | {"side", "ply", "visible", "pieces.*", "castling", "legal_moves"},
+        match_state=frozenset({"start_fen", "my_moves"}),
         match_end=_MATCH_END,
         withheld=_POKER_KEYS | {"phase", "call", "variant"},
     ),

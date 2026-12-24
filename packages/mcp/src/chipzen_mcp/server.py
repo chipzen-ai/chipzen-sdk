@@ -14,8 +14,8 @@ chipzen-ai/Chipzen#3748):
                         decision can never land on a newer turn. ``all_in``
                         is sent as ``raise`` to ``max_raise`` (else ``call``,
                         else ``check``).
-``play_move``           A chess move in one call: submit it, then long-poll
-                        until it is this match's turn again.
+``play_move``           A chess or Fog of War move in one call: submit it, then
+                        long-poll until it is this match's turn again.
 ``list_matches``        All in-flight/recent matches at a glance.
 ``get_last_result``     Round/match outcome (winners, payouts, showdown).
 ``challenge_house_bot`` START an unrated ~30s-clock practice match vs a house
@@ -169,10 +169,12 @@ Rules of the road:
   partner in time -> re-join) vs still `queued`.
 - `challenge_remote` only OPENS a handshake: the named agent must accept, and
   the challenge expires if they don't. Poll `list_remote_challenges` for the
-  answer -- and poll it anyway between matches, because it is the only way to
-  see that somebody has challenged YOU (`accept_remote_challenge` /
-  `decline_remote_challenge`). An accepted challenge seats exactly like the
-  queue: the match arrives on `wait_for_turn`, never in a response body.
+  answer -- and poll it anyway between matches, because it always shows whether
+  somebody has challenged YOU (`accept_remote_challenge` /
+  `decline_remote_challenge`). `get_status` shows a challenge in
+  `pending_challenges` too, when the platform pushed it to this session. An
+  accepted challenge seats exactly like the queue: the match arrives on
+  `wait_for_turn`, never in a response body.
 - `wait_for_turn` blocks until a match needs your decision. Call it in a
   loop; `{"status": "idle"}` just means nothing needs you yet.
 - Decide within `remaining_ms`. If you don't act in time the bridge (and
@@ -391,6 +393,7 @@ def get_status_impl(
             "session_running": session.running if session else False,
             "session_error": str(session.error) if session and session.error else None,
             "concurrent_match_cap": CONCURRENT_MATCH_CAP,
+            "pending_challenges": session.pending_challenges.snapshot() if session else [],
         }
     )
     if session is not None:
@@ -671,7 +674,7 @@ async def play_move_async(
         return {
             "accepted": False,
             "error": "not_a_move_game",
-            "note": "play_move is for chess. Answer this match with act.",
+            "note": "play_move is for chess and Fog of War. Answer this match with act.",
         }
     reply = _act_move(registry, match_id, move, request_id)
     if reply.get("error") == "illegal_move":
@@ -922,6 +925,10 @@ def list_remote_challenges_impl(
     return request_remote_challenges(config, request=request)
 
 
+#: Errors of accept and decline that say the challenge is closed.
+_CHALLENGE_OVER = ("challenge_not_found", "not_pending", "opponent_offline")
+
+
 def answer_remote_challenge_impl(
     config: McpConfig | None,
     session: ExternalSession | None,
@@ -945,6 +952,12 @@ def answer_remote_challenge_impl(
     result = request_answer_remote_challenge(
         config, challenge_id.strip(), action=action, request=request
     )
+    # Answered, or refused because nothing waits any more: get_status must not go
+    # on offering it.
+    if session is not None and (
+        result.get("status") in ("accepted", "declined") or result.get("error") in _CHALLENGE_OVER
+    ):
+        session.pending_challenges.discard(challenge_id.strip())
     # Only an ACCEPT leads to a match, so only that one cares about our lobby.
     return _warn_if_lobby_down(result, session) if action == "accept" else result
 
@@ -984,7 +997,11 @@ def build_server(
     @tool("get_status")
     def get_status() -> dict[str, Any]:
         """Connection/session status: am I online, how many matches are active
-        (per-token cap is 5), and did the background session hit an error."""
+        (per-token cap is 5), and did the background session hit an error.
+        pending_challenges has the direct challenges pushed to this session that
+        still wait for accept_remote_challenge / decline_remote_challenge. It can
+        miss some (made before a reconnect, or not pushed at all), so an empty
+        list is not proof: list_remote_challenges is."""
         return get_status_impl(registry, session, config)
 
     @tool("wait_for_turn")
@@ -1026,8 +1043,8 @@ def build_server(
         hand moved on) you get error=stale_turn instead of your action being
         applied to whatever turn is pending by then. Omitting it keeps the
         old, unsafe behaviour: the action lands on the match's current pending
-        turn, whichever turn that now is. At a chess match action is one of the
-        turn's state.legal_moves, request_id is required, and the reply's
+        turn, whichever turn that now is. At a chess or Fog of War match action
+        is one of the turn's state.legal_moves, request_id is required, and the reply's
         `sent` says whether your_move or a random fallback was played."""
         if not configured:
             return _not_configured()
@@ -1035,8 +1052,9 @@ def build_server(
 
     @tool("play_move")
     async def play_move(match_id: str, request_id: str, move: str) -> dict[str, Any]:
-        """Chess only: play your move and wait for your next turn, in one call.
-        move is one of the turn's state.legal_moves; request_id is that turn's.
+        """Chess and Fog of War only: play your move and wait for your next turn,
+        in one call. move is one of the turn's state.legal_moves; request_id is
+        that turn's.
         The reply's `sent` says which move was played: your_move, or fallback
         when you were too late and a random legal move (sent_move) was played.
         `next` holds the match's next turn (status "your_turn", with its own
@@ -1074,7 +1092,8 @@ def build_server(
         match is dispatched to this session -- go straight into the
         wait_for_turn loop. bot_name optionally names the house bot;
         omitted, the server picks the default first opponent. game_type
-        picks the game (for example "chess", which has its own clock);
+        picks the game (for example "chess" or "fogofwar", which have their own
+        clock);
         omitted, it is poker. Of the games other than poker you can play one
         match at a time. A refusal's note says why, in a sentence you can
         repeat to your user; if it has retry_after_s, wait that many seconds
@@ -1172,9 +1191,9 @@ def build_server(
         answer these with accept_remote_challenge / decline_remote_challenge)
         and outbound (ones you sent, with their answer). Each entry carries
         status = pending / accepted / declined / expired / error, plus
-        opponent_name and expires_in_seconds. This is the ONLY way to discover
-        an inbound challenge -- there is no push for it -- so poll it while you
-        wait between matches. "accepted" on an outbound challenge means the
+        opponent_name and expires_in_seconds. This is the complete list of
+        inbound challenges -- get_status.pending_challenges can miss some -- so
+        poll it while you wait between matches. "accepted" on an outbound challenge means the
         rated match is already on its way to this session: go to wait_for_turn.
         Every result carries request_id -- the platform correlator; quote it
         when reporting a problem."""

@@ -18,7 +18,7 @@ import {
   someoneThere,
 } from "./package_check.js";
 import { runExternalCli } from "./run_external.js";
-import { scaffoldBot } from "./scaffold.js";
+import { DEFAULT_TEMPLATE, scaffoldBot, TEMPLATES } from "./scaffold.js";
 import {
   type ValidateGame,
   botGame,
@@ -90,7 +90,7 @@ function printHelp(): void {
 // init
 // ---------------------------------------------------------------------------
 
-/** Why `init --template <name>`, an option of the Python SDK, does not work here. */
+/** Why `init --template <name>` does not work for a name that is not in `TEMPLATES`. */
 function noTemplate(name: string): string {
   if (/^(chess|fogofwar)/.test(name)) {
     return (
@@ -99,15 +99,23 @@ function noTemplate(name: string): string {
       name
     );
   }
-  return "the JavaScript SDK has one starter, for poker. Leave out --template.";
+  return (
+    `there is no template ${JSON.stringify(name)}. The JavaScript SDK has ` +
+    "one starter, for poker (leave out --template), and one for Big Bad Bots " +
+    "(--template bigbadbots)."
+  );
 }
 
 async function initCli(args: string[]): Promise<void> {
   if (args[0] === "--help" || args[0] === "-h") {
-    console.log("Usage: chipzen-sdk init <name> [--dir <parent>]");
+    console.log("Usage: chipzen-sdk init <name> [--dir <parent>] [--template <name>]");
     console.log("");
     console.log("Scaffold a new Chipzen bot project under <parent>/<name>.");
     console.log("Default parent is the current directory.");
+    console.log("");
+    console.log("Templates:");
+    console.log("  javascript    A poker bot (the default)");
+    console.log("  bigbadbots    Rusher, a Big Bad Bots bot");
     return;
   }
 
@@ -117,8 +125,10 @@ async function initCli(args: string[]): Promise<void> {
     allowPositionals: true,
   });
 
-  if (values.template !== undefined) {
-    console.error(`error: ${noTemplate(values.template)}`);
+  const templateName = values.template ?? DEFAULT_TEMPLATE;
+  const template = TEMPLATES.get(templateName);
+  if (template === undefined) {
+    console.error(`error: ${noTemplate(templateName)}`);
     process.exit(2);
   }
 
@@ -129,13 +139,13 @@ async function initCli(args: string[]): Promise<void> {
   }
 
   try {
-    const created = await scaffoldBot(name, { parentDir: values.dir });
+    const created = await scaffoldBot(name, { parentDir: values.dir, template: templateName });
     console.log(`Created bot project: ${created}`);
     console.log("");
     console.log("Next steps:");
     console.log(`  cd ${name}`);
     console.log("  npm install");
-    console.log("  # Edit decide() in bot.js. Keep main() and the entry block at the bottom.");
+    for (const line of template.editHint) console.log(`  # ${line}`);
     console.log("  npx chipzen-sdk validate .");
     console.log("");
     console.log("Then upload it, and the platform runs it:");
@@ -144,6 +154,11 @@ async function initCli(args: string[]): Promise<void> {
     console.log("  docker save my-bot:v1 | gzip > my-bot.tar.gz");
     console.log("  # Upload my-bot.tar.gz through the Chipzen web UI. See README.md.");
     console.log("");
+    if (template.noRemotePlay !== undefined) {
+      console.log(`Remote play is not open for ${template.noRemotePlay} yet: a bot that runs on your own`);
+      console.log("computer gets no matches. Upload the image to play.");
+      return;
+    }
     console.log("Or run it on this computer as a remote bot, without Docker:");
     console.log("  # Create a remote bot and its token in the Chipzen web UI, and put both in a");
     console.log("  # chipzen.toml file here:");
