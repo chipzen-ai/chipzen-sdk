@@ -227,8 +227,9 @@ impl BigBadBotsBot for MyFighter {
 }
 ```
 
-Pass it to `run_bot` like any other bot; `supported_games` is set for you.
-Read the numbers of the match from `state.rules`, and the time from
+Start it in its wrapper, which also sets `supported_games` for you:
+`run_bot(&url, BigBadBots(MyFighter), options)`, or with a factory
+`run_external_bot(|| BigBadBots(MyFighter), options)`. Read the numbers of the match from `state.rules`, and the time from
 `state.clock` and `state.time_left_ms()`: a late answer is replaced by the
 protocol's default. The bot runs on a thread of its own, one per match. To
 start from a whole project, run `chipzen-sdk init my_bot --template bigbadbots`,

@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Big Bad Bots** (#155). Implement `BigBadBotsBot`: `act()` for the fight, and
   optionally `choose_body()`, `bid()` and `fit()`, which default to the protocol's own
-  answers. Play it with `run_bot` or `run_external_bot` as any other bot; the game is
-  declared for you. The SDK keeps the clock of every request, answers pings while your
+  answers. Start it in its wrapper, `run_bot(&url, BigBadBots(my_bot), options)` or
+  `run_external_bot(|| BigBadBots(MyBot), options)`; the game is declared for you. The SDK keeps the clock of every request, answers pings while your
   bot thinks, and sends the protocol's default when an answer is late or malformed, or
   a method panics. The server does not ask again after a malformed answer: in a fight it
   plays `idle`, and a bot that was blocking drops its guard. After a reconnect the SDK
@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     numbers always win;
   - `run_bigbadbots_checks()` for your `cargo test`: it hands your bot requests from
     recorded matches and judges each answer the way the server does.
+- **`AnyBot`**, the bound of `run_bot`, `run_external_bot` and `run_external_cli`: every
+  `Bot` (poker), or a bot of another game in that game's wrapper. Code for poker bots
+  stays as it is, also `run_bot::<MyBot>(..)` and your own functions over `B: Bot`.
 - **`LobbyTransport::connect_gateway_keepalive`**, which opens the match connection of
   such a game. Its default is `connect_gateway`, so your own transport keeps working.
 - **New variants** for this game: `Action` and `ActionKind` have `ChooseBody`, `Bid`,
