@@ -41,6 +41,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`run_external_bot` tells the lobby which games the bot plays**
+  (`supported_games` in the lobby client `hello`), so the platform can refuse a
+  match your client cannot play before it starts. A `ChessBot`, `FogOfWarBot` or
+  `BigBadBotsBot`, a `{game_type: bot}` mapping and `chipzen run-external` do this
+  by themselves. With a factory function for a game other than poker, pass
+  `supported_games`. A poker bot sends the same frames as before.
 - **`Bot.on_challenge`: answer direct challenges over the lobby connection**
   (#280). Return `True` to accept, `False` to decline or `None` to let the
   challenge expire. `run_external_bot` also takes `on_challenge=`, and

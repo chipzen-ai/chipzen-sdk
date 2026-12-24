@@ -65,6 +65,7 @@ from typing import Iterable
 from urllib.parse import urlsplit
 
 from chipzen.bot import ChipzenBot
+from chipzen.client import own_games
 from chipzen.config import ChipzenConfig, ChipzenConfigError, load_chipzen_config
 from chipzen.connect import ENV_NAMES, ConnectionConfig, connect_to_chipzen
 from chipzen.external import run_external_bot
@@ -632,8 +633,9 @@ def run_external_cli(args: list[str] | None = None) -> None:
                 config=config,
                 safe_mode=parsed.safe_mode,
                 max_matches=parsed.max_matches,
-                # A factory hides the bot's own hook, so hand it over.
+                # A factory hides the bot's own hook and its game, so hand them over.
                 on_challenge=own_challenge_hook(bot_instance),
+                supported_games=own_games(bot_instance),
             )
         )
     except KeyboardInterrupt:

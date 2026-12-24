@@ -11,7 +11,7 @@ The flow (documented in ``docs/EXTERNAL-API-BOT-PROTOCOL.md``)::
 
     lobby WS  /ws/external/bot/{bot_id}      (token in authenticate frame)
         -> server "hello"; the SDK answers with one optional client "hello"
-           (client_name, client_version, capabilities)
+           (client_name, client_version, capabilities, supported_games)
         -> "matched" notify (carries match_id + gateway_ws_url)
         -> per-match gateway WS  /ws/external/match/{mid}/{pid}
                                   (token in Sec-WebSocket-Protocol header)
@@ -65,6 +65,7 @@ from chipzen.client import (
     SeatReplacedError,
     _run_session,
     _StepSeat,
+    own_games,
 )
 from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError
 from chipzen.config import ChipzenConfig, load_chipzen_config, resolve_token
@@ -131,8 +132,29 @@ _STEP_MAX_STALLED_CONNECTIONS = 5
 _DEFAULT_GAME_TYPE = "poker"
 
 
+def _lobby_games(
+    bot: ChipzenBot
+    | Callable[[], ChipzenBot]
+    | Mapping[str, ChipzenBot | Callable[[], ChipzenBot]],
+    supported_games: Sequence[str] | None,
+) -> list[str]:
+    """The games to declare in the lobby; empty for one that plays only poker.
+
+    The caller's own list comes first, then every game of a ``{game_type: bot}``
+    mapping, then what the bot's type declares at a match.
+    """
+    if supported_games is not None:
+        return list(supported_games)
+    if isinstance(bot, Mapping):
+        return [] if set(bot) == {_DEFAULT_GAME_TYPE} else list(bot)
+    return own_games(bot) or []
+
+
 def _lobby_client_hello(
-    client_name: str, client_version: str, capabilities: Sequence[str] = ()
+    client_name: str,
+    client_version: str,
+    capabilities: Sequence[str] = (),
+    supported_games: Sequence[str] = (),
 ) -> dict:
     """Build the optional client ``hello`` sent on the lobby socket.
 
@@ -147,16 +169,22 @@ def _lobby_client_hello(
     it, so ``capabilities`` holds only what this session handles and the server
     ``hello`` offered.
 
+    ``supported_games`` is left out when it is empty, which the server reads as
+    "poker only".
+
     It is deliberately NOT part of the ``authenticate`` frame: that frame's
     strict field check closes the socket with 4001 on a server that does not
     know a field.
     """
-    return {
+    hello: dict[str, Any] = {
         "type": "hello",
         "client_name": client_name,
         "client_version": client_version,
         "capabilities": list(capabilities),
     }
+    if supported_games:
+        hello["supported_games"] = list(supported_games)
+    return hello
 
 
 def _offers(server_hello: Mapping[str, Any], capability: str) -> bool:
@@ -166,7 +194,11 @@ def _offers(server_hello: Mapping[str, Any], capability: str) -> bool:
 
 
 async def _send_lobby_client_hello(
-    ws: Any, client_name: str, client_version: str, capabilities: Sequence[str] = ()
+    ws: Any,
+    client_name: str,
+    client_version: str,
+    capabilities: Sequence[str] = (),
+    supported_games: Sequence[str] = (),
 ) -> None:
     """Send the lobby client ``hello``, best effort.
 
@@ -177,7 +209,8 @@ async def _send_lobby_client_hello(
     (the ``evict``), or reports the close the same way it did before this
     frame existed.
     """
-    frame = json.dumps(_lobby_client_hello(client_name, client_version, capabilities))
+    hello = _lobby_client_hello(client_name, client_version, capabilities, supported_games)
+    frame = json.dumps(hello)
     try:
         await ws.send(frame)
     except (websockets.ConnectionClosed, ConnectionError):
@@ -524,6 +557,7 @@ async def _run_lobby_once(
     stop: asyncio.Event,
     fatal: list[BaseException],
     supported_games: list[str] | None = None,
+    lobby_games: Sequence[str] = (),
     replaced: set[str] | None = None,
     refused: set[str] | None = None,
     silence_timeout: float | None = DEFAULT_LOBBY_SILENCE_TIMEOUT_S,
@@ -575,6 +609,9 @@ async def _run_lobby_once(
     ``None`` when the bot does not use it: then the capability is not declared.
     ``challenges`` (caller-owned) answers inbound challenges. ``None`` when the
     bot has no hook for them: then the capability is not declared.
+
+    ``lobby_games`` goes in the lobby client ``hello`` as ``supported_games``;
+    ``supported_games`` is what each match's ``hello`` declares.
 
     ``factory`` is one bot factory for every match, or a ``{game_type:
     factory}`` mapping: then the ``matched`` push's ``game_type`` picks it.
@@ -703,7 +740,9 @@ async def _run_lobby_once(
                     declared = [LOBBY_STATE] if has_states else []
                     if takes_challenges:
                         declared.append(INBOUND_CHALLENGES)
-                    await _send_lobby_client_hello(ws, client_name, client_version, declared)
+                    await _send_lobby_client_hello(
+                        ws, client_name, client_version, declared, lobby_games
+                    )
                     if lobby is not None:
                         lobby._attach(ws, offered=has_states)
                     if has_states:
@@ -959,11 +998,15 @@ async def run_external_bot(
             ``chipzen-sdk-python/<version>`` (a non-default UA also clears the
             platform's Cloudflare bot-fight rule; chipzen-ai/chipzen-sdk#46).
         supported_games: The games this client can actually play, declared in
-            each per-match ``hello`` as ``supported_games``. ``None`` (the
-            default) omits the field, and the platform reads that as "poker
-            only" — so the default wire bytes are unchanged. With a
-            ``{game_type: bot}`` mapping, ``None`` declares the match's own
-            game at every table but poker. See
+            each per-match ``hello`` and in the lobby ``hello`` as
+            ``supported_games``. ``None`` (the default) declares what the bot's
+            type says, and nothing for a poker bot: the platform reads an
+            absent field as "poker only", so a poker bot's wire bytes are
+            unchanged. With a ``{game_type: bot}`` mapping, ``None`` declares
+            every game of the mapping in the lobby, and the match's own game at
+            every table but poker. A factory function does not say which game
+            its bots play: for a game other than poker, pass this list or a
+            mapping, or the platform may refuse the match in the lobby. See
             :func:`chipzen.client.run_bot` and
             ``docs/protocol/LAYER2-COMMON.md`` section 2.
         lobby_silence_timeout: Seconds the lobby may go without receiving any
@@ -1063,6 +1106,7 @@ async def run_external_bot(
     ua = user_agent or f"chipzen-sdk-python/{client_version}"
     factory: Callable[[], ChipzenBot] | dict[str, Callable[[], ChipzenBot]]
     factory = _as_game_factories(bot) if isinstance(bot, Mapping) else _as_factory(bot)
+    lobby_games = _lobby_games(bot, supported_games)
     hook = on_challenge if on_challenge is not None else challenge_hook_for(bot)
     if hook is None and on_challenge_update is not None:
         raise ValueError(
@@ -1106,6 +1150,7 @@ async def run_external_bot(
                 stop=stop,
                 fatal=fatal,
                 supported_games=supported_games,
+                lobby_games=lobby_games,
                 replaced=replaced,
                 refused=refused,
                 silence_timeout=lobby_silence_timeout,

@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The lobby is told which games the server plays** (`CHIPZEN_SUPPORTED_GAMES`),
+  as each match already is. This needs a `chipzen-bot` newer than 0.8.1.
 - **`chipzen-bot` dependency floor raised to `>=0.8.1`.**
 - **`get_last_result` can say that the connection was lost.** When the SDK
   reports that a match's connection was lost for good, it answers `status:
