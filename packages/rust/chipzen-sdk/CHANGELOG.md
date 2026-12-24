@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The package check fails a bot whose `decide()` panics** (#367). The SDK answers
+  in place of such a bot, and `validate` called it "ready to upload". The check now
+  fails and gives the reason. An image with `chipzen-bot` 0.7.0 or older does not say
+  what happened, so there any panic fails the check.
+
 ## [0.7.0] — 2026-12-24
 
 Released in lockstep with `chipzen-bot` 0.7.0, which it now requires

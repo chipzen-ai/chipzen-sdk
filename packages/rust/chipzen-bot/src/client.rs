@@ -10,6 +10,7 @@ use crate::bot::Bot;
 use crate::close_codes::{protocol_close_log, terminal_close_of};
 use crate::error::Error;
 use crate::models::{parse_game_state, Action, GameState};
+use crate::replaced::{without_panic_message, ReplacedAnswers};
 use crate::retry::RetryPolicy;
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
@@ -432,6 +433,7 @@ where
     // it can be retried with a fallback built from that turn's state (an OFC
     // default placement needs the cards and the row capacity).
     let mut last_turn: Option<(String, GameState)> = None;
+    let mut replaced = ReplacedAnswers::new(ctx.token.as_deref(), ctx.ticket.as_deref());
     while let Some(raw) = reader.next().await? {
         let msg: Value = match serde_json::from_str(&raw) {
             Ok(v) => v,
@@ -488,7 +490,8 @@ where
                     .unwrap_or("")
                     .to_string();
                 let state = parse_turn(&msg, &seats);
-                let (action, latency_ms) = decide_timed(bot, &state, &msg, ctx.safe_mode)?;
+                let (action, latency_ms) =
+                    decide_timed(bot, &state, &msg, ctx.safe_mode, &mut replaced)?;
                 last_turn = Some((request_id.clone(), state));
                 send_turn_action(writer, &ctx.match_id, &request_id, action).await?;
                 call_hook("on_decision_latency", ctx.safe_mode, || {
@@ -547,7 +550,7 @@ where
                             .to_string();
                         let state = parse_turn(pending, &seats);
                         let (action, latency_ms) =
-                            decide_timed(bot, &state, pending, ctx.safe_mode)?;
+                            decide_timed(bot, &state, pending, ctx.safe_mode, &mut replaced)?;
                         last_turn = Some((request_id.clone(), state));
                         send_turn_action(writer, &ctx.match_id, &request_id, action).await?;
                         call_hook("on_decision_latency", ctx.safe_mode, || {
@@ -772,6 +775,7 @@ async fn send_turn_action<W: MessageWriter>(
 /// substituted regardless of `safe_mode` (mirrors the existing Rust + JS
 /// behavior). An `Action::AllIn` is first resolved to the shove the table
 /// offers (see [`_resolve_all_in`]), so it is never swapped for the fallback.
+/// Each substitution is reported on stderr (see [`crate::replaced`]).
 ///
 /// Errors from [`_safe_fallback_action`] (an empty `valid_actions`)
 /// propagate: there is nothing legal left to send.
@@ -780,9 +784,17 @@ fn decide_timed<B: Bot>(
     state: &GameState,
     msg: &Value,
     safe_mode: bool,
+    replaced: &mut ReplacedAnswers,
 ) -> Result<(FallbackAction, f64), Error> {
     let start = std::time::Instant::now();
-    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| bot.decide(state)));
+    let show_panic = !safe_mode || replaced.shows_panics();
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        if show_panic {
+            bot.decide(state)
+        } else {
+            without_panic_message(|| bot.decide(state))
+        }
+    }));
     let latency_ms = start.elapsed().as_secs_f64() * 1000.0;
 
     let action = match outcome {
@@ -794,10 +806,12 @@ fn decide_timed<B: Bot>(
             }
             // safe_mode: fold the panic into a safe action so the match
             // continues. valid_actions drives check-vs-fold-vs-first-valid.
-            return Ok((
-                _safe_fallback_action_for(&state.valid_actions, Some(state))?,
-                latency_ms,
-            ));
+            let fallback = _safe_fallback_action_for(&state.valid_actions, Some(state))?;
+            replaced.report(
+                &format!("decide() crashed: {detail}"),
+                &fallback.to_wire().0,
+            );
+            return Ok((fallback, latency_ms));
         }
     };
 
@@ -813,7 +827,14 @@ fn decide_timed<B: Bot>(
                     .collect::<Vec<_>>()
             })
             .unwrap_or_else(|| state.valid_actions.clone());
-        Ok((_safe_fallback_action_for(&valid, Some(state))?, latency_ms))
+        let fallback = _safe_fallback_action_for(&valid, Some(state))?;
+        let reason = format!(
+            "decide() returned {}, not one of {}",
+            action.kind().as_str(),
+            valid.join(", ")
+        );
+        replaced.report(&reason, &fallback.to_wire().0);
+        Ok((fallback, latency_ms))
     }
 }
 
@@ -1139,5 +1160,44 @@ where
             .send(Message::Text(payload))
             .await
             .map_err(Error::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Panics, raises (which is not offered) and checks, in that order, for ever.
+    struct Unsteady(u32);
+    impl Bot for Unsteady {
+        fn decide(&mut self, _: &GameState) -> Action {
+            self.0 += 1;
+            match self.0 % 3 {
+                1 => panic!("no such range"),
+                2 => Action::Raise(40),
+                _ => Action::Check,
+            }
+        }
+    }
+
+    #[test]
+    fn each_answer_the_sdk_replaces_is_reported_and_still_sent() {
+        let msg = json!({
+            "type": "turn_request",
+            "request_id": "r1",
+            "valid_actions": ["fold", "check"],
+            "state": {"phase": "flop"},
+        });
+        let state = parse_turn(&msg, &Seats::default());
+        let mut replaced = ReplacedAnswers::new(None, None);
+        let mut bot = Unsteady(0);
+        // Beyond the point where the panic messages stop.
+        for (turn, expected) in [1, 2, 2, 3, 4, 4, 5, 6, 6].into_iter().enumerate() {
+            let (action, _) = decide_timed(&mut bot, &state, &msg, true, &mut replaced).unwrap();
+            assert_eq!(action.to_wire().0, "check");
+            assert_eq!(replaced.count, expected, "turn {turn}");
+        }
+        assert!(decide_timed(&mut bot, &state, &msg, false, &mut replaced).is_err());
+        assert_eq!(replaced.count, 6); // not replaced: the panic ends the bot
     }
 }

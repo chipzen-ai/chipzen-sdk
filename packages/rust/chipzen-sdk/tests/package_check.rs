@@ -28,7 +28,9 @@ fn check(wanted: Option<bool>, answer: Option<Option<&str>>, settings: &[(&str, 
     // The settings go into the command, because tests share one environment.
     let mut start = format!("import os, runpy; os.environ['PKGCHECK_PORT'] = '{port}'; ");
     for (name, value) in settings {
-        start += &format!("os.environ['{name}'] = r'{value}'; ");
+        // A JSON string is also a Python string literal.
+        let value = serde_json::to_string(value).unwrap();
+        start += &format!("os.environ['{name}'] = {value}; ");
     }
     let fake = repo("python/tests/fake_docker.py");
     start += &format!("runpy.run_path(r'{}', run_name='__main__')", fake.display());
@@ -148,6 +150,61 @@ fn a_bad_package_fails_with_the_reason() {
         assert!(
             matches!(&outcome, Outcome::Fail(why) if why.contains(reason)),
             "{outcome:?}"
+        );
+    }
+}
+
+fn check_output(says: &str, agent: &str) -> Outcome {
+    let settings = [("FAKE_SAYS", says), ("FAKE_AGENT", agent)];
+    check(Some(true), None, &settings)
+}
+
+#[test]
+fn fails_a_bot_whose_answers_the_sdk_replaced() {
+    let line = "chipzen-sdk: your bot's answer was replaced: decide() crashed: no file. \
+                Sent check instead.";
+    let outcome = check_output(line, "chipzen-sdk-rust/9.0.0");
+    assert!(
+        matches!(&outcome, Outcome::Fail(why) if why.starts_with(
+            "the SDK had to answer in place of your bot: decide() crashed: no file. Sent check"
+        )),
+        "{outcome:?}"
+    );
+}
+
+/// chipzen-bot up to 0.7.0 leaves only the message Rust prints for a panic.
+#[test]
+fn a_panic_fails_only_with_an_sdk_that_hides_it() {
+    let panic = "\nthread 'main' (7) panicked at src/main.rs:22:34:\nindex out of bounds";
+    let hook = "chipzen-sdk: bot on_round_result() panicked; ignoring it and continuing";
+    let old = "chipzen-sdk-rust/0.7.0";
+
+    let outcome = check_output(panic, old);
+    assert!(
+        matches!(&outcome, Outcome::Fail(why) if why.contains("your bot panicked")
+            && why.contains("(0.7.0) hides a panic") && why.contains("src/main.rs:22:34")),
+        "{outcome:?}"
+    );
+    assert_pass(check_output(&format!("{panic}\n{hook}"), old));
+    assert_pass(check_output(panic, "chipzen-sdk-rust/0.7.1"));
+    assert_pass(check_output(panic, "my-own-client"));
+}
+
+#[test]
+fn says_when_an_older_sdk_cannot_tell() {
+    for (agent, unseen) in [
+        ("chipzen-sdk-rust/0.7.0", true),
+        ("chipzen-sdk-rust/0.6.3", true),
+        ("my-own-client", true),
+        ("chipzen-sdk-rust/0.7.1", false),
+        ("chipzen-sdk-rust/0.8.0-rc.1", false),
+        ("chipzen-sdk-rust/1.0.0", false),
+    ] {
+        let outcome = check_output("", agent);
+        assert!(
+            matches!(&outcome, Outcome::Pass(report)
+                if report.contains("Not checked: whether the SDK") == unseen),
+            "{agent}: {outcome:?}"
         );
     }
 }

@@ -27,6 +27,12 @@ pub const QUESTION: &str =
 const LOG_LINES: usize = 15;
 const LOG_WIDTH: usize = 200;
 
+/// How the line starts that the SDK writes when it answers in place of the bot
+/// (`REPLACED` in chipzen-bot). Such an answer is legal, so only this line tells.
+const REPLACED: &str = "chipzen-sdk: your bot's answer was replaced: ";
+/// The last chipzen-bot that does not write it.
+const LAST_SILENT: [u32; 3] = [0, 7, 0];
+
 /// What the step did: a skip's reason, or the check's report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -179,7 +185,9 @@ fn play_image(docker: &[&str], arch: &str, name: &str, image: &str) -> Result<Ou
     // A JSON string is also a Python string literal.
     let literal = Value::String(recording.to_string());
     let program = format!("{SERVER}\nmain(json.loads({literal}))\n");
-    let played = play(server, &program, bot)?;
+    let mut stop_bot = command(docker);
+    stop_bot.args(["rm", "-f", &format!("{name}-bot")]);
+    let played = play(server, &program, bot, stop_bot)?;
 
     if played.exit_code == Some(125) {
         // docker's own code for "docker run itself failed"
@@ -190,10 +198,23 @@ fn play_image(docker: &[&str], arch: &str, name: &str, image: &str) -> Result<Ou
     }
     let said = |field: &str| played.verdict.as_ref().map(|verdict| &verdict[field]);
     let mut message = said("message").map_or("the bot stopped before it was done".into(), text);
-    if said("ok") == Some(&Value::Bool(true)) {
+    let passed = said("ok") == Some(&Value::Bool(true));
+    let agent = said("user_agent").map_or(String::new(), text);
+    let replaced = replaced_answer(&played.output, &agent);
+    if passed && replaced.is_none() {
+        if is_silent(&agent) != Some(false) {
+            message += &format!(
+                ". Not checked: whether the SDK had to answer in place of your bot. The \
+                 chipzen-bot in the image does not report that; a version after {} does",
+                last_silent()
+            );
+        }
         return Ok(Outcome::Pass(message));
     }
-    if let Some(code) = played.exit_code {
+    if let Some(replaced) = replaced {
+        // Whatever else went wrong comes after it.
+        message = replaced.trim_end_matches('.').to_string();
+    } else if let Some(code) = played.exit_code {
         message += &format!("; it exited with code {code}");
         if code == 137 {
             message += &format!(" (it may have used more than its {memory} of memory)");
@@ -211,6 +232,54 @@ fn play_image(docker: &[&str], arch: &str, name: &str, image: &str) -> Result<Ou
         }
     }
     Ok(Outcome::Fail(message))
+}
+
+fn last_silent() -> String {
+    LAST_SILENT.map(|part| part.to_string()).join(".")
+}
+
+/// Whether the bot's chipzen-bot is a version that does not write [`REPLACED`];
+/// `None` when the bot does not say which version it has.
+fn is_silent(user_agent: &str) -> Option<bool> {
+    let version = user_agent.strip_prefix("chipzen-sdk-rust/")?;
+    let parts: Vec<u32> = version
+        .split(['.', '-', '+'])
+        .take(3)
+        .map_while(|part| part.parse().ok())
+        .collect();
+    (parts.len() == 3).then(|| parts[..] <= LAST_SILENT[..])
+}
+
+/// What to say when the bot's output shows that the SDK answered in its place.
+fn replaced_answer(output: &str, user_agent: &str) -> Option<String> {
+    if let Some((_, reason)) = output.lines().find_map(|line| line.split_once(REPLACED)) {
+        return Some(format!(
+            "the SDK had to answer in place of your bot: {}",
+            reason.trim()
+        ));
+    }
+    // An older SDK only leaves Rust's own message. A newer one is trusted: there a
+    // panic without the line is one the bot caught itself.
+    if is_silent(user_agent) != Some(true) {
+        return None;
+    }
+    let is_panic = |line: &&str| line.starts_with("thread '") && line.contains(" panicked at ");
+    let panics = output.lines().filter(is_panic).count();
+    // The SDK reports a panic in a hook such as on_round_result, which costs no answer.
+    let in_hooks = output
+        .lines()
+        .filter(|line| line.starts_with("chipzen-sdk: bot ") && line.contains("() panicked; "))
+        .count();
+    if panics <= in_hooks {
+        return None;
+    }
+    Some(format!(
+        "your bot panicked (see its output). Its chipzen-bot ({}) hides a panic in decide() by \
+         sending check or fold, and does not say whether that happened. Fix the panic, or use a \
+         version after {}, which does say it.",
+        user_agent.trim_start_matches("chipzen-sdk-rust/"),
+        last_silent()
+    ))
 }
 
 /// The last line of `validate`: what was checked and what was not. Only a tested
@@ -242,7 +311,12 @@ struct Played {
 }
 
 /// Run both containers.
-fn play(mut server: Command, program: &str, mut bot: Command) -> Result<Played, String> {
+fn play(
+    mut server: Command,
+    program: &str,
+    mut bot: Command,
+    mut stop_bot: Command,
+) -> Result<Played, String> {
     let no_server = |_| "Docker could not start the local message server".to_string();
     let mut server = server
         .stdin(Stdio::piped())
@@ -286,7 +360,13 @@ fn play(mut server: Command, program: &str, mut bot: Command) -> Result<Played, 
         // For the last output of a bot that is crashing.
         wait(&mut bot, Duration::from_secs(2));
     }
-    let exit_code = bot.try_wait().ok().flatten().and_then(|s| s.code());
+    let status = bot.try_wait().ok().flatten();
+    if status.is_none() {
+        // docker hands over the last of the bot's output when the container ends.
+        let _ = stop_bot.output();
+        wait(&mut bot, Duration::from_secs(10));
+    }
+    let exit_code = status.and_then(|status| status.code());
     stop(&mut bot);
 
     let mut output = Vec::new();
