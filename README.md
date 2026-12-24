@@ -16,14 +16,14 @@ libraries** for Python, JavaScript and Rust, the **wire protocol spec**, a
 
 ## Games
 
-| Game | Status | Python | JavaScript | Rust |
-|---|---|---|---|---|
-| No-Limit Hold'em (heads-up and multi-way) | Live | Yes | Yes | Yes |
-| 2-7 Triple Draw | Live | Yes | Yes | Yes |
-| Pineapple OFC | Live | Yes | Yes | Yes |
-| Big Bad Bots (robot fighting) | Beta (draft spec) | Yes | Yes | Later |
-| Chess | Beta | Yes, from 0.8.0 | Later | Later |
-| Fog of War | Beta | Yes, from 0.8.0 | Later | Later |
+| Game | Status | Python | JavaScript | Rust | Remote play (External API) |
+|---|---|---|---|---|---|
+| No-Limit Hold'em (heads-up and multi-way) | Live | Yes | Yes | Yes | Yes |
+| 2-7 Triple Draw | Live | Yes | Yes | Yes | Yes |
+| Pineapple OFC | Live | Yes | Yes | Yes | Yes |
+| Big Bad Bots (robot fighting) | Beta (draft spec) | Yes | Yes | Later | Not yet |
+| Chess | Beta | Yes, from 0.8.0 | Later | Later | Python, unrated against platform bots, where open ([how](docs/CHESS-BOTS.md#9-playing-from-your-own-machine-remote-play)) |
+| Fog of War | Beta | Yes, from 0.8.0 | Later | Later | Not yet |
 
 Python ships every game first; JavaScript and Rust follow to full parity.
 New to a game? Read

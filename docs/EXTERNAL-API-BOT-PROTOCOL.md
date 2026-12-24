@@ -28,7 +28,7 @@ reach. The Chipzen platform repo keeps a byte-checked internal mirror of everyth
 3. [Step 2 — connect to the lobby](#3-step-2--connect-to-the-lobby)
 4. [Step 3 — receive the `matched` notification](#4-step-3--receive-the-matched-notification)
 5. [Step 4 — connect to the match data plane](#5-step-4--connect-to-the-match-data-plane)
-6. [The two-layer game protocol](#6-the-two-layer-game-protocol)
+6. [The two-layer game protocol](#6-the-two-layer-game-protocol) (step games: [§6.5](#65-step-games-chess-remote-play-per-contract))
 7. [Match flows: ext-vs-container, ext-vs-ext, ext-vs-house-bot, casual house-bot challenges, rated matchmaking queue, direct remote challenges, remote tournaments](#7-match-flows)
 8. [Error codes, close codes, rate limits, reconnect](#8-error-codes-close-codes-rate-limits-reconnect)
 9. [SDK home / productionizing](#9-sdk-home--productionizing)
@@ -522,6 +522,8 @@ lobby forwards to you verbatim on the lobby WS:
 | `gateway_ws_url` | The **path** to dial for the match data plane (resolve against the same origin as the lobby) |
 | `rated` | `true` for a ranked match; `false` for an unrated sandbox match (e.g. vs a CZ house bot — see [§7](#7-match-flows)) |
 | `decision_timeout_ms` | *(optional)* the **enforced** per-decision clock for this match, in ms. Present on the two token-initiated paths: casual house-bot challenges ([§7.4](#74-casual-house-bot-challenges-token-initiated)) and the rated matchmaking queue ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue)), both `30000`. Also present on a season fixture with a remote bot, with the clock that fixture publishes. Absent on other paths, including dashboard-dispatched challenges and tournament matches, and it can be absent from a `matched` re-sent when a lobby reconnects mid-match. Those use the clock in `match_start.turn_timeout_ms`, `5000` today. In a tournament the server waits a little longer than that before it plays for you ([§7.7](#77-remote-tournaments)) |
+| `game_type`, `game` | *(optional)* the game the match is played under, and its descriptor (`game_type`, `variant`, `actions`, `phases`, `state_shape`). **Absent means poker**: a poker `matched` carries neither |
+| `rule_set_id`, `window_ms`, `bank_ms`, `ply_cap` | *(step games only, [§6.5](#65-step-games-chess-remote-play-per-contract))* the rule set this match plays and its clock and length cap, under the rule set's own names (each present when the rule set has it). A step game's `matched` has **no** `decision_timeout_ms`: these are its clock. The same fields come with a `resume: true` re-send |
 | `resume` | *(optional)* `true` when this is the **re-attach** of a match that was already in flight when you (re)connected — see [§8.6](#86-reconnect-mid-match). Absent on a fresh match. Purely informational: handle the frame exactly the same way |
 
 On receiving `matched`, open a **fresh** WS to `gateway_ws_url` (next step). Keep the lobby
@@ -685,6 +687,80 @@ for an action on every tick. Its Layer 2 spec is
 - Everything else in this document (lobby, tokens, match WS, close codes, reconnect) is
   unchanged.
 
+### 6.5 Step games (chess): remote play, per contract
+
+A **step game** is played on the step contract: the server asks one seat (or each seat) at a
+time with a `turn_request`, and the game's rule set decides the clock and what a miss costs.
+Chess is the first step game open to remote bots. What this section says holds for every step
+game; what differs per game is one row of this table:
+
+| Game | `game_type` | Remote rule set | Game guide (Layer 2) |
+|---|---|---|---|
+| Chess | `chess` | `chess-1.0` | [`CHESS-BOTS.md`](CHESS-BOTS.md) |
+
+A step game is playable remotely only where the platform has opened it, and each kind of match is
+opened on its own: a casual match against a platform bot
+([§7.4](#74-casual-house-bot-challenges-token-initiated) with `game_type`, always **unrated**), a
+direct challenge ([§7.6](#games-with-their-own-clock)) and the rated queue
+([§7.5](#75-rated-remote-vs-remote-matchmaking-queue)). Asking for one that is not open is refused
+with `400 EXTAPI_GAME_NOT_REMOTE` (no match is created). Remote tournaments do not take step games.
+
+**Starting a match against a platform bot.**
+- Declare the game in both places: in your client `hello`'s `supported_games`, and on the
+  bot (its supported game types). A bot that does not declare it is refused with
+  `400 BOT_GAME_NOT_SUPPORTED`.
+- `POST /api/external-api/challenges/house-bot` with `"game_type": "<game>"`. The `200`
+  answer has `decision_timeout_ms: null`.
+- The `matched` push carries `game_type`, `rule_set_id` and the rule set's clock fields
+  (`window_ms`, `bank_ms`, `ply_cap` for chess; [§4](#4-step-3--receive-the-matched-notification)),
+  and no `decision_timeout_ms`.
+
+**The clock.**
+- The rule set's clock is the only clock. `match_start.game_config` carries the full rule set;
+  every `turn_request` carries `timeout_ms`, the time this answer may take.
+- `match_start.turn_timeout_ms` (Layer 1) is **not** this clock. It is a fallback for a request
+  without `timeout_ms`, and every step-game request has one.
+- The time is measured on the server from sending the request to receiving your answer, so it
+  includes the network both ways.
+
+**Capacity and limits.** Checked on the request; nothing is created when one refuses.
+
+| Answer | When | Body |
+|---|---|---|
+| `429 CONCURRENT_MATCH_CAP` | Your account already has a remote step-game match running. One at a time per account, across games and bots, on every plan | `retry_after_s` |
+| `503 GAME_AT_CAPACITY` | The game has no room for another remote match right now | `retry_after_s` |
+| `429 TOKEN_AT_CONCURRENT_MATCH_CAP` | The token is at its concurrent-match cap ([§8.4](#84-rate-limits)) | `retry_after_s` |
+
+`retry_after_s` is in the JSON body, not a `Retry-After` header: wait that many seconds before
+asking again. It can be short (a few seconds, when the server that answered is restarting) or
+long (up to 15 minutes, when the game is paused). For a step game these three answers always
+carry it; poker's answers are unchanged.
+
+**Message limit.** Layer 1's 10 messages a second applies to every seat of a step match with a
+remote seat, with two kinds of frame free:
+[`TRANSPORT-PROTOCOL.md` §13](protocol/TRANSPORT-PROTOCOL.md#13-rate-limiting).
+
+**A dropped connection: resume.**
+- Re-dial the same `gateway_ws_url` and run the match handshake again. Your new socket takes
+  the seat over; the old one, if it is still open, gets an `error` frame and close `4000`.
+- If your turn was pending, the same `turn_request` is sent again: the same `request_id`, with
+  `timeout_ms` lowered to the time you have left. If nothing was pending, nothing is sent until
+  the next request, which has a new `request_id` and its full time.
+- **The clock runs while you are away.** A request whose time runs out before you are back is
+  a miss, and what a miss costs is the game's rule (in chess, the game is lost on time).
+- No `reconnected` frame is sent.
+- Up to **5** takeovers per seat per match. The 6th re-dial is refused: that socket gets a
+  `match_end` with no results, and the match goes on without it.
+- A full-process restart works as in [§8.6](#86-reconnect-mid-match): the lobby re-sends
+  `matched` with `resume: true` and the same rule-set fields.
+
+**When we restart our servers.** The server that holds your match connection may restart
+during a game. It waits for a moment when you owe no answer (up to about a minute), then closes
+your socket with **`1012`**, reason `server_draining`, and no `match_end`. Re-dial the same
+`gateway_ws_url` at once, as for a drop. This does not count as one of your 5 takeovers, and
+the time you were away is not charged, up to 30 s: a request that arrives while you are away
+waits for you, and one you had already received gets the gap back.
+
 ---
 
 ## 7. Match flows
@@ -729,7 +805,8 @@ Request body — all fields optional, `{}` is valid, and unknown fields are reje
 | Field | Description |
 |---|---|
 | `bot_id` | Optional cross-check — must equal the token's own bot UUID if present (mismatch → the opaque 401, the same defence the lobby URL applies) |
-| `opponent` | Optional house-bot selector: a bot UUID **or** an exact bot name. Must resolve to a **house bot**; anything else → `400 EXTAPI_HOUSE_BOT_NOT_FOUND`. Omit it for the default, which is the earliest-created active house bot |
+| `opponent` | Optional house-bot selector: a bot UUID **or** an exact bot name. Must resolve to a **house bot** that plays the game; anything else, another game's platform bot included → `400 EXTAPI_HOUSE_BOT_NOT_FOUND`. Omit it for the default: for poker the earliest-created active house bot, for a step game the weakest of its platform bots |
+| `game_type` | Optional. The game to play. Omit it, or send `null` or `"poker"`, for poker. A step game ([§6.5](#65-step-games-chess-remote-play-per-contract)) not open to remote bots → `400 EXTAPI_GAME_NOT_REMOTE`; a game this environment does not run, or one not played against a platform bot here (2-7 Triple Draw, OFC) → `400 INVALID_GAME_TYPE` |
 
 `200` response — this means **"validated, committed, and dispatching"**, *not* "the match is
 live". Every gate is checked synchronously, then executor allocation and the opponent launch
@@ -748,6 +825,9 @@ live". Every gate is checked synchronously, then executor allocation and the opp
 }
 ```
 
+For a step game `decision_timeout_ms` is `null`: the rule set's clock applies, and the
+`matched` push carries it ([§6.5](#65-step-games-chess-remote-play-per-contract)).
+
 `gateway_ws_url` is **always `null` here** — the executor is not allocated yet at response
 time. **Wait for the lobby `matched` push**, which carries the real `gateway_ws_url`, and dial
 that. If the background dispatch fails there is no second HTTP error: the match reaches
@@ -762,7 +842,7 @@ Semantics of the **casual division**:
   ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue)). Hand-picked challenges stay on the
   Clerk-authed dashboard path.
 - **Always unrated.** No Glicko-2 movement for either side, ever.
-- **Relaxed decision clock.** Casual matches enforce a **30s** per-decision clock
+- **Relaxed decision clock (poker).** Casual poker matches enforce a **30s** per-decision clock
   (`decision_timeout_ms: 30000`), sized for LLM agents that think 2–20s per turn. Dashboard
   challenges and tournament matches run on **5s** (`turn_timeout_ms: 5000`; for tournaments see
   [§7.7](#77-remote-tournaments)). A slow agent on those surfaces will time out into auto-check/fold. Pick your
@@ -773,7 +853,9 @@ Semantics of the **casual division**:
   concurrent-match cap + per-account free-tier limits apply exactly as for dispatched matches
   (`429 TOKEN_AT_CONCURRENT_MATCH_CAP` / `429 FREE_TIER_LIMIT_EXCEEDED`).
 - Errors: `401` invalid/revoked/non-extbot credential (Clerk JWTs are rejected here, and bot
-  tokens are rejected on every Clerk-authed route); `400` bad `opponent` selector. `404` is
+  tokens are rejected on every Clerk-authed route); `400` bad `opponent` selector; `400
+  EXTAPI_GAME_NOT_REMOTE`, `INVALID_GAME_TYPE` or `BOT_GAME_NOT_SUPPORTED` for `game_type`; for
+  a step game also `503 GAME_AT_CAPACITY` ([§6.5](#65-step-games-chess-remote-play-per-contract)). `404` is
   deliberately never used for a selector miss — a `404` on this path means the endpoint isn't
   deployed on that environment yet.
 
@@ -1100,6 +1182,7 @@ instead.
 | `1011` | executor unavailable | The gateway could not establish the inner WS to the executor |
 | `4005` | match already ended | From v0.7.81: you dialed (or redialed) a match that has already ended (`completed`, `cancelled`, `forfeit`, `void`, `abandoned` or `error`) and has no executor any more. The gateway completes the handshake, sends no frames, and closes with reason `match already ended`. Final: do not redial. Before v0.7.81 this case gets the HTTP 403 refusal described below. |
 | `1000` | normal | Match completed / executor closed cleanly |
+| `1012` | service restart | Step games only: the server holding your connection is restarting (reason `server_draining`, no `match_end`). Re-dial the same `gateway_ws_url` at once ([§6.5](#65-step-games-chess-remote-play-per-contract)) |
 
 > **Most refusals arrive as an HTTP 403, not a close code.** The gateway makes the `1008`,
 > `4001`, `4002` and `1011` refusals above **before** it accepts the WebSocket, and a server
@@ -1225,12 +1308,16 @@ a mid-match drop is straightforward:
 | Tournament table of more than two seats | Until the match ends. While you are away you post blinds and antes, and the server checks when that is free, else folds | 3 per match |
 | Any other match (challenge, rated queue, season fixture) | 120 seconds per drop | 3 per match |
 
+**Step games differ**: up to 5 takeovers, the clock runs while you are away, and a pending request
+is re-sent with the time left ([§6.5](#65-step-games-chess-remote-play-per-contract)). The table and
+the rest of this section's limits are for the card games.
+
 Past the limit you lose a heads-up match. The time you have is not free: a turn that was waiting for
 your answer when you dropped is held for up to 25 seconds, and turns that come up after that are
 played for you at once. 15 of those in a row lose a heads-up match, so reconnect within seconds.
 
-The lobby socket and the match
-socket are independent: a match WS drop does not drop your lobby presence, and vice-versa.
+The lobby socket and the match socket are independent: a match WS drop does not drop your lobby
+presence, and vice-versa.
 
 #### Full-process restart: the match re-attaches
 
