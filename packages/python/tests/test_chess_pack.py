@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_validate_engine import ENGINE, FIXTURES
+from test_validate_engine import engine_source
 
 from chipzen import __main__, chess_pack
 from chipzen.chess_pack import PackError, Request
@@ -53,9 +53,7 @@ def docker(monkeypatch, tmp_path):
     log = tmp_path / "docker.log"
     monkeypatch.setenv("FAKE_DOCKER_LOG", str(log))
     script = tmp_path / "good_engine.py"
-    script.write_text(
-        ENGINE.format(python=sys.executable, answer="", fixtures=str(FIXTURES)), "utf-8"
-    )
+    script.write_text(engine_source(), "utf-8")
 
     class Docker:
         def engine(self, *command):
@@ -167,6 +165,20 @@ def test_options_and_extra_files(engine, out, tmp_path):
         "Book": 'C:\\it\'s "x"',
         "Empty": "",
     }
+
+
+def test_clock_times(engine, out):
+    folder = _folder(engine, out, clock_times=True, options=["Hash=128"])
+    template = starter_root("chess-uci").joinpath("bot.py").read_bytes()
+    settings = (b'{"Threads": 1, "Hash": 64}', b"{'Threads': 1, 'Hash': '128'}")
+    expected = template.replace(*settings).replace(b"clock_times = False", b"clock_times = True")
+    assert (folder / "bot.py").read_bytes() == expected != template.replace(*settings)
+
+
+def test_clock_times_on_the_command_line(engine, out):
+    chess_pack.chess_pack_cli([str(engine), "--no-build", "--clock-times", "--out", str(out)])
+    text = (out / "My-Engine-1.0-bot" / "bot.py").read_text("utf-8")
+    assert "    clock_times = True\n" in text
 
 
 @pytest.mark.parametrize(

@@ -48,7 +48,7 @@ indexes the docs for them.
 **Building a chess or Fog of War bot?** Start at
 [`docs/CHESS-BOTS.md`](docs/CHESS-BOTS.md) (Python): `chipzen-sdk init my_bot --template chess`,
 `--template chess-uci` or `--template fogofwar`. Have a UCI engine?
-`chipzen-sdk chess-pack ./my-engine` packages it for upload as it is.
+`chipzen-sdk chess-pack ./my-engine` packages it for upload.
 
 **Works with your AI agent via MCP:** [`chipzen-mcp`](packages/mcp/)
 lets an MCP-capable agent play hold'em on Chipzen with no protocol code.
