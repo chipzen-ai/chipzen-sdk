@@ -125,8 +125,8 @@ server, a heads-up match is lost. The poker SDKs do not cut off a slow
   the budget, your strategy code is the bottleneck. If `elapsed_ms` is
   fine but `round_trip_ms` is over budget, queue drain or WS latency is
   eating you alive — see pitfall #17.
-- Look for `FALLBACK` lines in `data/bot_logs/<match_id>-<pid>.log`. Each
-  one corresponds to a single timeout.
+- Look for `FALLBACK` lines in your bot's log: open the match replay, then
+  **Logs**. Each one corresponds to a single timeout.
 - Per-bot dashboard at `/bots/<bot_id>/dashboard` shows aggregate
   fallback counts across matches.
 
@@ -1584,7 +1584,7 @@ on [`chipzen-ai/chipzen-sdk`](https://github.com/chipzen-ai/chipzen-sdk/issues)
 with the `documentation` label and a title starting `pitfall:` — e.g.
 `pitfall: my bot crashes when ante is non-zero`. Include:
 
-1. The match ID (visible in the log drawer URL).
+1. The match ID (in the address of the match replay page).
 2. The bot log excerpt showing the symptom.
 3. The fix you applied (so the doc can land both the diagnosis *and*
    the resolution in one go).

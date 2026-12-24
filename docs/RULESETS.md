@@ -1,7 +1,7 @@
 # Rule Sets
 
 **Date:** 2026-09-29
-**Status:** Draft (chipzen-ai/chipzen-sdk#138). The first game to use rule sets is **Big Bad Bots** (B3), the robot-fighting game, whose game type id is `bigbadbots`. Three rule sets are released, all in `preview` (§7): `bigbadbots-1.0` (engine `1.0.0`), `bigbadbots-1.1` (engine `1.1.0`) and `bigbadbots-1.2` (engine `1.2.0`), the one chosen for launch. The id was `fighter` until 2026-10-01, when it was renamed before any match was played (chipzen-ai/Chipzen#5291); the one rule set released under the old name, `fighter-1.0`, is retired (§7).
+**Status:** Draft (chipzen-ai/chipzen-sdk#138). The first game to use rule sets is **Big Bad Bots** (B3), the robot-fighting game, whose game type id is `bigbadbots`. Four rule sets are released, all in `preview` (§7): `bigbadbots-1.0` (engine `1.0.0`), `bigbadbots-1.1` (engine `1.1.0`), `bigbadbots-1.2` (engine `1.2.0`) and `bigbadbots-1.3` (engine `1.3.0`), the one chosen for launch. The id was `fighter` until 2026-10-01, when it was renamed before any match was played (chipzen-ai/Chipzen#5291); the one rule set released under the old name, `fighter-1.0`, is retired (§7).
 
 > **Provisional values.** These are placeholders pending a rules decision (D-13), and may change
 > before the first rule set is released:

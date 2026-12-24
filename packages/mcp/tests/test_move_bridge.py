@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chipzen import FogOfWarBot
 from chipzen.chess import parse_chess_turn_request
 from poker_session import PLAYED, Agent  # also puts the SDK's tests on the path
 
@@ -25,7 +24,6 @@ from chipzen_mcp.bridge import ExternalSession, TurnRegistry
 from chipzen_mcp.config import ENV_BOT_ID, ENV_SUPPORTED_GAMES, ENV_TOKEN, McpConfig, load_config
 from chipzen_mcp.games import MOVE_GAMES
 from chipzen_mcp.move_bridge import MoveBridgeBot, make_move_bridge
-from chipzen_mcp.payloads import GAME_FIELDS, GameFields
 from chipzen_mcp.server import act_impl, build_server
 
 # isort: split
@@ -202,11 +200,7 @@ class _FogMatch(Match):
         await seat.send({"type": "match_end", "reason": "complete", "results": [{"seat": 0}]})
 
 
-async def test_a_new_game_needs_only_its_id_bot_class_and_fields(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setitem(MOVE_GAMES, "fogofwar", FogOfWarBot)
-    monkeypatch.setitem(GAME_FIELDS, "fogofwar", GameFields(turn=frozenset({"legal_moves"})))
+async def test_fog_of_war_is_played_when_it_is_declared() -> None:
     env = {ENV_TOKEN: TOKEN, ENV_BOT_ID: "b1", ENV_SUPPORTED_GAMES: "poker,fogofwar"}
     match = _FogMatch()
     async with _online([match], load_config(env).supported_games) as (platform, agent):

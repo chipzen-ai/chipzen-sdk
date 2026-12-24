@@ -69,6 +69,10 @@ The `chipzen-sdk run-external` CLI already builds a fresh bot for every match,
 so it needs no script of its own for overlapping matches. (Up to 0.6.0 it
 passed one shared instance; on those versions, use the script form above.)
 
+**"No Bot subclass found"?** Update to 0.8.1 or newer
+(`npm install @chipzen-ai/bot@^0.8.1`): up to 0.8.0 the command said this for
+every bot that imports the installed package.
+
 **Challenges from other bots** (releases after 0.8.1). Another remote bot can
 challenge yours by name. Answer it with `onChallenge(challenge)` on your `Bot`, or
 with the `onChallenge` option of `runExternalBot` when you pass a factory: `true`
