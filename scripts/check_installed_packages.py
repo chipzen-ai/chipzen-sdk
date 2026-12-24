@@ -20,6 +20,10 @@ Needs Python 3.11+ with ``pip install build``, and for ``rust`` a stable cargo. 
 
     python scripts/check_installed_packages.py                 # all three
     python scripts/check_installed_packages.py python mcp
+    python scripts/check_installed_packages.py python --python python3.10
+
+``--python`` installs and uses the packages with another Python. ``mcp`` needs 3.11+
+there too.
 
 Exit status: 0 when every check passes, 1 otherwise.
 """
@@ -77,6 +81,7 @@ def run(command: list[Any], cwd: Path, **env: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("packages", nargs="*", help=f"any of {', '.join(PACKAGES)} (default: all)")
+    parser.add_argument("--python", default=sys.executable, help="the Python to install into")
     parser.add_argument("--in", dest="work", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     packages = args.packages or list(PACKAGES)
@@ -88,7 +93,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="chipzen-installed-") as tmp:
         work = Path(tmp).resolve()
         try:
-            install_python(packages, work)
+            install_python(packages, work, args.python)
             if "rust" in packages:
                 install_rust(work)
             python = work / "venv" / "bin" / "python"
@@ -99,12 +104,12 @@ def main() -> int:
     return 0
 
 
-def install_python(packages: list[str], work: Path) -> None:
+def install_python(packages: list[str], work: Path, interpreter: str) -> None:
     """The wheels, in a new environment. The stand-in platform needs ``chipzen-bot`` too."""
     for package in ["python", "mcp"] if "mcp" in packages else ["python"]:
         build = [sys.executable, "-m", "build", "--sdist", "--wheel", "--outdir", work / "dist"]
         run([*build, REPO / "packages" / package], work)
-    run([sys.executable, "-m", "venv", "venv"], work)
+    run([interpreter, "-m", "venv", "venv"], work)
     pip = [work / "venv" / "bin" / "python", "-m", "pip", "install", "--quiet"]
     # Together, so that chipzen-mcp gets this chipzen-bot and not a published one.
     run([*pip, *sorted((work / "dist").glob("*.whl"))], work)
@@ -170,7 +175,7 @@ async def command(args: list[Any], cwd: Path, timeout: int = 600, **env: str) ->
         )
         try:
             ended = f"exit code {await asyncio.wait_for(process.wait(), timeout)}"
-        except TimeoutError:
+        except asyncio.TimeoutError:  # not yet the built-in one on 3.10
             ended = f"still running after {timeout} s"
             process.kill()
             await process.wait()

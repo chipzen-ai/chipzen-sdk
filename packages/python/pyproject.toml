@@ -28,6 +28,8 @@ classifiers = [
 ]
 dependencies = [
     "websockets>=12.0",
+    # Reads chipzen.toml on 3.10, which has no tomllib in the standard library.
+    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
@@ -46,9 +48,6 @@ dev = [
     "ruff==0.16.3",
     "hypothesis>=6.100.0",
     "mypy>=1.0",
-    # 3.10 has no stdlib tomllib, so the chipzen.toml parser falls back to
-    # tomli; include it in dev so the 3.10 CI leg exercises that path.
-    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.urls]

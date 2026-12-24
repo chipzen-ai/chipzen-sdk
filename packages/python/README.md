@@ -24,8 +24,8 @@ refuse `pip install` outside one (`externally-managed-environment`), and need
 `sudo apt install python3-venv` to make one. Turn it on again in every new terminal.
 
 Python 3.10+ is supported. The runtime dependency is a single package
-(`websockets`); your bot can pull in whatever else it needs (numpy,
-torch, etc.) on top.
+(`websockets`, and on Python 3.10 also `tomli`); your bot can pull in whatever
+else it needs (numpy, torch, etc.) on top.
 
 ## Minimal bot
 
