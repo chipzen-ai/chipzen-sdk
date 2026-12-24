@@ -118,7 +118,12 @@ HttpRequest = Callable[[str, str, dict[str, str], dict[str, Any] | None], HttpRe
 
 
 def _urllib_request(
-    method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    body: dict[str, Any] | None,
+    *,
+    timeout_s: float = _REQUEST_TIMEOUT_S,
 ) -> HttpResult:
     """Default transport: stdlib request (no new runtime dependency).
 
@@ -129,7 +134,7 @@ def _urllib_request(
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT_S) as response:
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:
             return HttpResult(
                 status=response.status,
                 body=_parse_json(response.read()),
@@ -479,7 +484,7 @@ def _map_game_status(result: HttpResult, config: McpConfig, asked: str) -> dict[
         payload["rated_matches_needed"] = needed
     if queue_status == "refused":
         code = body.get("error_code")
-        error, step = game_refusal(code, game, config) or _QUEUE_REFUSALS.get(
+        error, step = game_refusal(code, game) or _QUEUE_REFUSALS.get(
             str(code), ("match_refused", "detail says why. Put that right before you join again.")
         )
         payload.update(

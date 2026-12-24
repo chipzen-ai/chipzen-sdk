@@ -26,7 +26,7 @@ from chipzen_mcp.housebot import (
 CODE_NOT_VERIFIED = "BOT_GAME_NOT_VERIFIED"
 
 #: Platform ``error_code`` -> the tool's ``error`` and its next step. ``{game}`` is
-#: the game asked for and ``{verify}`` the address of the platform's check of it.
+#: the game asked for.
 _REFUSALS: dict[str, tuple[str, str]] = {
     "CONCURRENT_MATCH_CAP": (
         "match_running",
@@ -62,10 +62,9 @@ _REFUSALS: dict[str, tuple[str, str]] = {
     CODE_NOT_VERIFIED: (
         "bot_not_verified",
         "detail names the bot that has not passed the platform's {game} check, which a "
-        "rated match needs. If it is yours: keep this session connected and have your user "
-        "send POST {verify} with the bot's token as the Bearer token. That plays a short "
-        'check with your bot. When it answers "verified", try again. If it is the other '
-        "bot, choose another opponent.",
+        "rated match needs. If it is yours, call join_rated_queue for {game}: this server "
+        "then runs the check and answers it by itself, if CHIPZEN_BOT_ID is set. If it is "
+        "the other bot, choose another opponent.",
     ),
     "EXTAPI_CLIENT_GAME_UNSUPPORTED": (
         "client_does_not_play_game",
@@ -108,14 +107,17 @@ _UNKNOWN = (
 )
 
 
-def game_refusal(code: str | None, game: str, config: McpConfig) -> tuple[str, str] | None:
+def verify_url(config: McpConfig, game: str) -> str:
+    """Where the platform's check of the configured bot at ``game`` is started."""
+    return f"{api_origin(config)}/api/external-api/bots/{config.bot_id}/games/{game}/verify"
+
+
+def game_refusal(code: str | None, game: str) -> tuple[str, str] | None:
     """``(error, next step)`` for a refusal that is the same on every one of these calls."""
     known = _REFUSALS.get(code or "")
     if known is None:
         return None
-    bot = config.bot_id or "<your bot id>"
-    verify = f"{api_origin(config)}/api/external-api/bots/{bot}/games/{game}/verify"
-    return known[0], known[1].format(game=game, verify=verify)
+    return known[0], known[1].format(game=game)
 
 
 def retry_after_s(body: dict[str, Any]) -> int | None:
@@ -140,7 +142,7 @@ def map_game_refusal(
     bot, an endpoint that is not there).
     """
     code = result.body.get("error_code")
-    known = game_refusal(code, game, config)
+    known = game_refusal(code, game)
     if code == CODE_QUOTA_EXCEEDED:
         mapped = quota_exceeded_error(result, tool=tool)
     elif known is not None:
