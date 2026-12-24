@@ -489,8 +489,8 @@ def _map_game_status(result: HttpResult, config: McpConfig, asked: str) -> dict[
             payload["reset_at"] = body["reset_at"]
             step += " Don't join again before reset_at."
         note = (
-            "You were paired, but the platform refused the match and took you out of the "
-            f"queue. {step}"
+            "The platform took you out of the queue, before or after it had found you an "
+            f"opponent, and there is no match. {step}"
         )
     elif queue_status == "queued":
         note = (
@@ -591,7 +591,14 @@ def _map_leave_response(result: HttpResult) -> dict[str, Any]:
 def _map_game_leave(result: HttpResult, config: McpConfig, game: str) -> dict[str, Any]:
     """:func:`_map_leave_response` for a named game."""
     if result.status in (200, 201):
-        return {**_map_leave_response(result), "game_type": game}
+        payload = {**_map_leave_response(result), "game_type": game}
+        if payload["status"] == "not_queued":
+            payload["note"] = (
+                f"You were not waiting in the {game} queue. If you had just been paired, the "
+                "platform calls that match off unless it has started: a started one comes to "
+                "wait_for_turn."
+            )
+        return payload
     return map_game_refusal(
         result, game=game, config=config, tool="leave_rated_queue", otherwise=_map_leave_response
     )

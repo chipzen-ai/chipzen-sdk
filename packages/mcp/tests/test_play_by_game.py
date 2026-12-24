@@ -200,6 +200,8 @@ def test_status_of_another_queue_is_not_passed_off_as_the_one_asked_about() -> N
         ("FREE_TIER_LIMIT_EXCEEDED", "free_tier_limit", "when it resets"),
         ("CHALLENGE_QUOTA_EXCEEDED", "quota_exceeded", "UTC midnight"),
         ("BOT_GAME_NOT_VERIFIED", "bot_not_verified", "/bots/b1/games/chess/verify"),
+        ("GAME_AT_CAPACITY", "game_at_capacity", "Try again later"),
+        ("EXTAPI_CLIENT_GAME_UNSUPPORTED", "client_does_not_play_game", "update chipzen-mcp"),
         ("SOMETHING_NEW", "match_refused", "detail says why"),
     ],
 )
@@ -211,6 +213,7 @@ def test_a_refused_pairing_has_a_next_step(code: str, error: str, step: str) -> 
     assert (reply["status"], reply["error"], reply["server_error_code"]) == ("refused", error, code)
     assert (reply["game_type"], reply["detail"]) == ("chess", HOSTILE)
     assert step in reply["note"]
+    assert "before or after it had found you an opponent" in reply["note"]
     assert HOSTILE not in reply["note"]
     assert ("reset_at" in reply) is bool(reset)
     assert ("Don't join again before reset_at" in reply["note"]) is bool(reset)
@@ -233,6 +236,13 @@ def test_leave_names_the_queue_only_if_the_agent_did(game: str | None, body: dic
     if game is None:
         before = _Platform(body={"status": "left"})
         assert reply == request_leave_rated_queue(CONFIG, request=before)
+
+
+def test_a_leave_that_found_nothing_does_not_promise_that_no_match_comes() -> None:
+    platform = _Platform(body={"status": "not_queued"})
+    reply = leave_rated_queue_impl(CONFIG, game_type="chess", request=platform)
+    assert reply["status"] == "not_queued"
+    assert "calls that match off unless it has started" in reply["note"]
 
 
 # ---------------------------------------------------------------------------
