@@ -28,6 +28,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
 
+import { BigBadBotsBot } from "../src/bigbadbots_bot.js";
 import { Bot } from "../src/bot.js";
 import {
   _runSession,
@@ -43,6 +44,8 @@ import {
   type Transport,
 } from "../src/external.js";
 import { Action, type GameState } from "../src/models.js";
+import { RetryPolicy } from "../src/retry.js";
+import { VERSION } from "../src/version.js";
 
 type Json = Record<string, unknown>;
 
@@ -326,5 +329,113 @@ describe("runExternalBot threads supportedGames to each match hello", () => {
     const hello = clientHello(sent);
     expect(hello).toBeDefined();
     expect("supported_games" in hello!).toBe(false);
+  });
+});
+
+describe("runExternalBot threads supportedGames to the lobby hello", () => {
+  class Robot extends BigBadBotsBot {
+    act(): Action {
+      return Action.act("block");
+    }
+  }
+  const PLAIN =
+    `{"type":"hello","client_name":"chipzen-sdk-js","client_version":"${VERSION}",` +
+    '"capabilities":[]';
+
+  /** The raw client `hello` of each of two lobby connections. */
+  async function lobbyHellos(
+    bot: Bot | (() => Bot),
+    supportedGames?: readonly string[] | null,
+  ): Promise<string[]> {
+    const sent: string[] = [];
+    let connections = 0;
+    await runExternalBot(bot, {
+      url: "wss://example.test/ws/external/bot/b1",
+      token: "cz_extbot_x",
+      config: null,
+      retryPolicy: new RetryPolicy({
+        maxReconnectAttempts: 3,
+        initialBackoffMs: 1,
+        maxBackoffMs: 1,
+      }),
+      ...(supportedGames === undefined ? {} : { supportedGames }),
+      transport: async () => {
+        connections += 1;
+        const frames: Json[] = [{ type: "hello", endpoint: "lobby" }];
+        if (connections === 2) frames.push({ type: "evict" });
+        return {
+          send: (data: string) => void sent.push(data),
+          reader: { next: async () => (frames.length ? JSON.stringify(frames.shift()) : null) },
+          close: () => {},
+        };
+      },
+    });
+    expect(connections).toBe(2);
+    return sent.filter((s) => (JSON.parse(s) as Json).type === "hello");
+  }
+
+  it.each<[string, Bot | (() => Bot), readonly string[] | null | undefined, string]>([
+    // A poker bot that sets nothing sends the bytes it always sent.
+    ["a poker bot", new NoopBot(), undefined, "}"],
+    ["a poker bot with null", new NoopBot(), null, "}"],
+    ["a poker factory", () => new NoopBot(), undefined, "}"],
+    ["an empty list", new Robot(), [], "}"],
+    // In the caller's order, and it wins over the bot's own game.
+    ["a list", new NoopBot(), ["poker", "chess"], ',"supported_games":["poker","chess"]}'],
+    ["a list for a robot", new Robot(), ["poker"], ',"supported_games":["poker"]}'],
+    ["a list for a factory", () => new NoopBot(), ["ofc"], ',"supported_games":["ofc"]}'],
+    // The bot's class says its game.
+    ["a robot", new Robot(), undefined, ',"supported_games":["bigbadbots"]}'],
+    ["a robot factory", () => new Robot(), undefined, ',"supported_games":["bigbadbots"]}'],
+  ])("%s, on every connection", async (_name, bot, games, end) => {
+    expect(await lobbyHellos(bot, games)).toEqual([PLAIN + end, PLAIN + end]);
+  });
+
+  it("the bot a factory made first plays the first match", async () => {
+    const made: Bot[] = [];
+    const played: Bot[] = [];
+    class Counting extends NoopBot {
+      override onMatchStart(): void {
+        played.push(this);
+      }
+    }
+    const matched = (id: string): Json => ({
+      type: "matched",
+      match_id: id,
+      participant_id: "p1",
+      gateway_ws_url: `/ws/external/match/${id}/p1`,
+    });
+    const reader = (frames: Json[], block: boolean): AsyncMessageReader => ({
+      next: async () => {
+        if (frames.length > 0) return JSON.stringify(frames.shift());
+        return block ? new Promise<string | null>(() => {}) : null;
+      },
+    });
+    _setLobbyRecvTimeoutMs(5);
+    try {
+      await runExternalBot(
+        () => {
+          made.push(new Counting());
+          return made.at(-1)!;
+        },
+        {
+          url: "wss://example.test/ws/external/bot/b1",
+          token: "cz_extbot_x",
+          config: null,
+          maxMatches: 2,
+          transport: async (url) => ({
+            send: () => {},
+            reader: url.includes("/match/")
+              ? reader([SERVER_HELLO, { type: "match_start", seats: [] }, MATCH_END], false)
+              : reader([{ type: "hello", endpoint: "lobby" }, matched("m1"), matched("m2")], true),
+            close: () => {},
+          }),
+        },
+      );
+    } finally {
+      _setLobbyRecvTimeoutMs(2000);
+    }
+    expect(made).toHaveLength(2);
+    expect(played).toEqual(made);
   });
 });

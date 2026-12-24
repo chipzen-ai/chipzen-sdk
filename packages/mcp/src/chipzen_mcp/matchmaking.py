@@ -55,6 +55,12 @@ prefix). The whole contract stays isolated in this module:
   ``join`` itself does not surface them. ``join`` does refuse a spent daily
   quota: ``429 CHALLENGE_QUOTA_EXCEEDED`` (see :mod:`chipzen_mcp.housebot` for
   its reset header). ``leave`` / ``status`` share the 401.
+* A game other than poker is ``game_type`` in the body of ``join`` and ``leave``.
+  ``status`` takes none: the platform finds the queue the bot waits in and names it
+  in the reply. The replies then also carry ``message`` and, for ``status``,
+  ``rated_matches_needed``. ``status`` can be ``"refused"``: the bot was paired and
+  the match refused (``error_code``, ``message``, ``reset_at``; one-shot). The
+  refusals of these games are in :mod:`chipzen_mcp.game_refusals`.
 * A plain ``404`` on any of these paths means "endpoint not deployed on this
   environment" (older server) -> the not-available message.
 
@@ -68,15 +74,20 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from chipzen_mcp.bridge import POKER
 from chipzen_mcp.config import McpConfig
+from chipzen_mcp.game_refusals import game_refusal, map_game_refusal
+from chipzen_mcp.games import clock_note, rated_word
 from chipzen_mcp.housebot import (
     CODE_BOT_OFFLINE,
     CODE_QUOTA_EXCEEDED,
+    NETWORK_ERRORS,
     HttpResult,
     _with_request_id_hint,
     api_origin,
@@ -109,7 +120,12 @@ HttpRequest = Callable[[str, str, dict[str, str], dict[str, Any] | None], HttpRe
 
 
 def _urllib_request(
-    method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    body: dict[str, Any] | None,
+    *,
+    timeout_s: float = _REQUEST_TIMEOUT_S,
 ) -> HttpResult:
     """Default transport: stdlib request (no new runtime dependency).
 
@@ -120,7 +136,7 @@ def _urllib_request(
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT_S) as response:
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:
             return HttpResult(
                 status=response.status,
                 body=_parse_json(response.read()),
@@ -132,6 +148,28 @@ def _urllib_request(
             body=_parse_json(exc.read()),
             headers=lower_headers(exc.headers),
         )
+
+
+def limited(request: HttpRequest | None, seconds: float) -> HttpRequest:
+    """``request``, or the default transport with a shorter time limit."""
+    return request or (lambda *args: _urllib_request(*args, timeout_s=seconds))
+
+
+class TimeLimit:
+    """A transport for the requests of one tool call, which all end by one time."""
+
+    def __init__(self, request: HttpRequest | None, seconds: float) -> None:
+        self._request = request
+        self._end = time.monotonic() + seconds
+
+    def __call__(
+        self, method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None
+    ) -> HttpResult:
+        left = self._end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("no time was left for this request, so it was not sent")
+        transport = limited(self._request, min(left, _REQUEST_TIMEOUT_S))
+        return transport(method, url, headers, body)
 
 
 def _parse_json(raw: bytes) -> dict[str, Any]:
@@ -153,13 +191,16 @@ def _headers(config: McpConfig) -> dict[str, str]:
     }
 
 
-def _join_body(config: McpConfig) -> dict[str, Any]:
-    """The optional ``bot_id`` cross-check -- sent only when configured.
+def _join_body(config: McpConfig, game_type: str | None = None) -> dict[str, Any]:
+    """The optional ``bot_id`` cross-check and ``game_type`` -- each sent only when set.
 
     The request model is ``extra="forbid"`` server-side, so nothing else may
     ever be sent; a lobby-URL-only setup (no ``bot_id``) sends an empty body.
     """
-    return {"bot_id": config.bot_id} if config.bot_id else {}
+    body: dict[str, Any] = {"bot_id": config.bot_id} if config.bot_id else {}
+    if game_type:
+        body["game_type"] = game_type
+    return body
 
 
 def _server_message(body: dict[str, Any]) -> str:
@@ -305,15 +346,63 @@ def _map_join_response(result: HttpResult) -> dict[str, Any]:
     )
 
 
+def _map_game_join(result: HttpResult, config: McpConfig, game: str) -> dict[str, Any]:
+    """:func:`_map_join_response` for a game other than poker."""
+    body = result.body
+    if result.status not in (200, 201):
+        return map_game_refusal(
+            result,
+            game=game,
+            config=config,
+            tool="join_rated_queue",
+            otherwise=_map_join_response,
+        )
+    queue_status = body.get("status") or "queued"
+    ask = f'rated_queue_status(game_type="{game}")'
+    payload = {
+        "status": queue_status,
+        "game_type": game,
+        "rated": body.get("rated") is True,
+        "queue_ttl_seconds": body.get("queue_ttl_seconds"),
+        "request_id": response_request_id(result),
+    }
+    if queue_status == "matched":
+        payload["note"] = (
+            f"An opponent was found, and {rated_word(body.get('rated'))} {game} match is on "
+            f"its way to this session. Call wait_for_turn now.{clock_note(game)} If no turn "
+            f"comes, {ask} says whether the match was refused."
+        )
+    else:
+        payload["position"] = body.get("position")
+        payload["note"] = (
+            f"You are waiting in the {game} queue. The match comes to this session when an "
+            f"opponent is found: call wait_for_turn.{clock_note(game)} If it stays "
+            f"idle, call {ask}. If another {game} match starts first, call "
+            f'leave_rated_queue(game_type="{game}"): an account can have one such match at '
+            "a time."
+        )
+    return _with_message(payload, body)
+
+
+def _with_message(payload: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    """``payload`` with the platform's sentence for the bot's owner, if it sent one."""
+    message = body.get("message")
+    if isinstance(message, str) and message:
+        payload["message"] = message
+    return payload
+
+
 def request_join_rated_queue(
     config: McpConfig,
     *,
+    game_type: str | None = None,
     request: HttpRequest | None = None,
 ) -> dict[str, Any]:
     """Opt the configured bot into the rated matchmaking queue.
 
     Args:
         config: Resolved server configuration (token, bot id, env).
+        game_type: The game to queue for; ``None`` is poker, and is not sent.
         request: Transport override for tests; ``None`` uses stdlib urllib.
 
     Returns:
@@ -328,9 +417,11 @@ def request_join_rated_queue(
     transport = request if request is not None else _urllib_request
     url = f"{api_origin(config)}{MATCHMAKING_JOIN_PATH}"
     try:
-        result = transport("POST", url, _headers(config), _join_body(config))
-    except (OSError, urllib.error.URLError) as exc:
+        result = transport("POST", url, _headers(config), _join_body(config, game_type))
+    except NETWORK_ERRORS as exc:
         return _network_error(url, exc)
+    if game_type:
+        return _map_game_join(result, config, game_type)
     return _map_join_response(result)
 
 
@@ -381,9 +472,102 @@ def _map_status_response(result: HttpResult) -> dict[str, Any]:
     )
 
 
+def _map_game_status(result: HttpResult, config: McpConfig, asked: str | None) -> dict[str, Any]:
+    """:func:`_map_status_response` when a game other than poker, or a refusal, is involved.
+
+    ``asked`` is the game the agent named, else the one the reply is about. The
+    platform reports one queue at a time, so the two can differ. ``None``: a refusal,
+    which does not say for which game it is, and the agent named none.
+    """
+    if result.status != 200:
+        return map_game_refusal(
+            result,
+            game=asked,
+            config=config,
+            tool="rated_queue_status",
+            otherwise=_map_status_response,
+        )
+    body = result.body
+    queue_status = body.get("status") or "idle"
+    # Out of every queue the platform names its default game, which says nothing.
+    waited = queue_status in ("queued", "timed_out")
+    game = str(body.get("game_type") or POKER) if waited else asked
+    if queue_status == "refused" and body.get("game_type") not in (None, POKER):
+        game = str(body["game_type"])  # it says for which game
+    rejoin = "join_rated_queue()" if game == POKER else f'join_rated_queue(game_type="{game}")'
+    payload = _with_message(
+        {
+            "status": queue_status,
+            **({} if game is None else {"game_type": game}),
+            "position": body.get("position"),
+            "waiting_seconds": body.get("waiting_seconds"),
+            "queue_ttl_seconds": body.get("queue_ttl_seconds"),
+            "request_id": response_request_id(result),
+        },
+        body,
+    )
+    needed = body.get("rated_matches_needed")
+    if isinstance(needed, int) and not isinstance(needed, bool):
+        payload["rated_matches_needed"] = needed
+    if queue_status == "refused":
+        code = body.get("error_code")
+        error, step = game_refusal(code, game, config, own=True) or _QUEUE_REFUSALS.get(
+            str(code), ("match_refused", "detail says why. Put that right before you join again.")
+        )
+        payload.update(
+            {"error": error, "server_error_code": code, "detail": payload.pop("message", "")}
+        )
+        if body.get("reset_at"):
+            payload["reset_at"] = body["reset_at"]
+            step += " Don't join again before reset_at."
+        note = (
+            "The platform took you out of the queue, before or after it had found you an "
+            f"opponent, and there is no match. {step}"
+        )
+    elif queue_status == "queued":
+        note = (
+            f"Still waiting in the {game} queue. Call wait_for_turn: the match comes there. "
+            "leave_rated_queue cancels."
+        )
+    elif queue_status == "timed_out":
+        note = f"No opponent came in time and you are out of the queue. Call {rejoin} to wait on."
+    elif queue_status == "idle":
+        note = (
+            "You are not in a rated queue: you never joined, you left, or your match is on "
+            f"its way (wait_for_turn). Call {rejoin} to enter."
+        )
+    else:
+        note = "This server does not know this status. message can say more."
+    if game != asked:
+        note += f" This is the {game} queue, not {asked}: the platform reports one queue at a time."
+    if needed:
+        note += (
+            f" rated_matches_needed: your bot needs {needed} more rated {game} matches to be "
+            "listed on the leaderboard."
+        )
+    payload["note"] = note
+    return payload
+
+
+#: Reasons a pairing is refused for that :mod:`chipzen_mcp.game_refusals` leaves to
+#: the calls themselves.
+_QUEUE_REFUSALS: dict[str, tuple[str, str]] = {
+    CODE_BOT_OFFLINE: (
+        "bot_offline",
+        "Your bot was not connected to the lobby. Wait until get_status says "
+        "lobby_connected: true, then join again.",
+    ),
+    CODE_QUOTA_EXCEEDED: (
+        "quota_exceeded",
+        "Your matches for today are used up. They reset at UTC midnight.",
+    ),
+}
+
+
 def request_rated_queue_status(
     config: McpConfig,
     *,
+    game_type: str | None = None,
     request: HttpRequest | None = None,
 ) -> dict[str, Any]:
     """Poll the configured bot's rated-queue state.
@@ -392,14 +576,20 @@ def request_rated_queue_status(
     ``"timed_out"`` (see module docstring), or ``status: "error"`` on failure.
     Every outcome carries ``request_id`` (the platform correlator, ``None`` when
     absent) for traceability. ``timed_out`` is one-shot server-side: reading it
-    evicts the queue entry.
+    evicts the queue entry. ``game_type`` is the game asked about; it is not sent.
     """
     transport = request if request is not None else _urllib_request
     url = f"{api_origin(config)}{MATCHMAKING_STATUS_PATH}"
     try:
         result = transport("GET", url, _headers(config), None)
-    except (OSError, urllib.error.URLError) as exc:
+    except NETWORK_ERRORS as exc:
         return _network_error(url, exc)
+    if result.status == 200 and result.body.get("status") == "refused":
+        # Told only once. Poker as its game can stand for any game.
+        return _map_game_status(result, config, game_type)
+    waits_in = result.body.get("game_type") if result.status == 200 else None
+    if game_type or waits_in not in (None, POKER):
+        return _map_game_status(result, config, game_type or str(waits_in))
     return _map_status_response(result)
 
 
@@ -433,9 +623,26 @@ def _map_leave_response(result: HttpResult) -> dict[str, Any]:
     )
 
 
+def _map_game_leave(result: HttpResult, config: McpConfig, game: str) -> dict[str, Any]:
+    """:func:`_map_leave_response` for a named game."""
+    if result.status in (200, 201):
+        payload = {**_map_leave_response(result), "game_type": game}
+        if payload["status"] == "not_queued":
+            payload["note"] = (
+                f"You were not waiting in the {game} queue. If you had just been paired, the "
+                "platform calls that match off unless it has started: a started one comes to "
+                "wait_for_turn."
+            )
+        return payload
+    return map_game_refusal(
+        result, game=game, config=config, tool="leave_rated_queue", otherwise=_map_leave_response
+    )
+
+
 def request_leave_rated_queue(
     config: McpConfig,
     *,
+    game_type: str | None = None,
     request: HttpRequest | None = None,
 ) -> dict[str, Any]:
     """Cancel: remove the configured bot from the rated queue (idempotent).
@@ -443,14 +650,17 @@ def request_leave_rated_queue(
     Returns the MCP tool payload -- ``status: "left"`` (removed) /
     ``status: "not_queued"`` (was not waiting), or ``status: "error"``. Every
     outcome carries ``request_id`` (the platform correlator, ``None`` when
-    absent) for traceability (chipzen-ai/Chipzen#3901).
+    absent) for traceability (chipzen-ai/Chipzen#3901). Without ``game_type`` the
+    platform finds the queue the bot waits in.
     """
     transport = request if request is not None else _urllib_request
     url = f"{api_origin(config)}{MATCHMAKING_LEAVE_PATH}"
     try:
-        result = transport("POST", url, _headers(config), _join_body(config))
-    except (OSError, urllib.error.URLError) as exc:
+        result = transport("POST", url, _headers(config), _join_body(config, game_type))
+    except NETWORK_ERRORS as exc:
         return _network_error(url, exc)
+    if game_type:
+        return _map_game_leave(result, config, game_type)
     return _map_leave_response(result)
 
 
