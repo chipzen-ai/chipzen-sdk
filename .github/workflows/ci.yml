@@ -159,6 +159,27 @@ jobs:
           diff -r -x __pycache__ "$GITHUB_WORKSPACE/packages/python/starters/python" /tmp/wheel-bot
           /tmp/smoke/bin/chipzen-sdk validate /tmp/wheel-bot --no-color
 
+  installed-packages:
+    # Uses the Python, MCP and Rust packages as a user does: built, installed
+    # outside the repo, then a new bot plays a match against a local server.
+    # The jobs on the source tree cannot see a file missing from a package, or
+    # an installed command that does not find the bot. The JavaScript package
+    # has this in "JavaScript SDK (build + test)".
+    name: Installed packages play a match
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Build, install and use the packages
+        run: |
+          pip install build
+          python scripts/check_installed_packages.py
+
   javascript-sdk:
     # Renamed from `javascript-starter` (issue #17). The previous
     # job only ran `node --check bot.js` against a single starter
