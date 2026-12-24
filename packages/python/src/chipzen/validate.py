@@ -918,7 +918,8 @@ def validate_cli(args: list[str] | None = None) -> None:
             "to it. If your chess engine was not run on this computer, it runs it\n"
             "inside the image. It needs Docker. Without a terminal to ask on (CI, scripts) it\n"
             f"is skipped, unless {ON_FLAG} is given. A skip is not a failure;\n"
-            "a package that fails the check is.\n"
+            f"a package that fails the check is, and so is {ON_FLAG}\n"
+            "when the check cannot run, for example without Docker.\n"
             "\n"
             "The validator is a courtesy linter: it catches the most common\n"
             "upload-blocking issues before you ship. The authoritative gate is\n"
@@ -1024,8 +1025,9 @@ def validate_cli(args: list[str] | None = None) -> None:
             )
         else:
             package = Outcome("skip", "it needs the bot's folder, not a .zip")
-    _print_last_line(failed, package, engine_untested=untested, color=color)
-    if failed or (package is not None and package.status == "fail"):
+    not_run = bool(parsed.package_check) and package is not None and package.status == "skip"
+    _print_last_line(failed, package, engine_untested=untested, not_run=not_run, color=color)
+    if failed or not_run or (package is not None and package.status == "fail"):
         sys.exit(1)
 
 
@@ -1082,14 +1084,28 @@ def _print_results(results: list[tuple[Severity, str, str]], *, color: bool = Tr
 
 
 def _print_last_line(
-    failed: int, package: Outcome | None, *, engine_untested: bool = False, color: bool = True
+    failed: int,
+    package: Outcome | None,
+    *,
+    engine_untested: bool = False,
+    not_run: bool = False,
+    color: bool = True,
 ) -> None:
-    """Say what was checked and what was not. Only a tested package is ready to upload."""
+    """Say what was checked and what was not. Only a tested package is ready to upload.
+
+    ``not_run``: the package check was asked for by option and could not run.
+    """
     green, yellow, red, _, reset = _colors(color)
     if package is None:
         print(
             f"{red}{failed} check{'s' if failed != 1 else ''} failed.{reset} Fix the issues above "
             "before uploading. Not checked: the finished package."
+        )
+    elif not_run:
+        engine = " YOUR ENGINE WAS NOT TESTED either." if engine_untested else ""
+        print(
+            f"The checks on your folder passed, but {red}the package check you asked for could "
+            f"not run{reset}: {package.message}. The finished package was not checked.{engine}"
         )
     elif package.status == "skip":
         if engine_untested:

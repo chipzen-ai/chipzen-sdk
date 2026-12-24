@@ -14,6 +14,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -470,6 +471,32 @@ def test_ready_to_upload_only_after_a_passed_package(capsys, outcome_of_check):
     assert code == 1
     assert "  [FAIL] package: too late" in lines
     assert "ready to upload" not in "\n".join(lines)
+
+
+def test_a_check_asked_for_that_cannot_run_is_a_failure(capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("DOCKER_HOST", "tcp://127.0.0.1:1")  # installed or not, it does not run
+    code, lines = _validate(capsys, "--package-check")
+    assert code == 1
+    assert "the package check you asked for could not run: " in lines[-1]
+    assert "Docker" in lines[-1]
+    assert lines[-1].endswith("The finished package was not checked.")
+    # The same when it was only offered: a skip.
+    monkeypatch.setattr(validate, "someone_there", lambda: True)
+    code, lines = _validate(capsys)
+    assert code == 0
+    assert "Not checked: the finished package" in lines[-1]
+
+
+def test_a_zip_has_no_package_to_check(capsys, tmp_path):
+    folder = STARTERS / "python"
+    with zipfile.ZipFile(tmp_path / "bot.zip", "w") as archive:
+        for file in folder.iterdir():
+            if file.is_file():
+                archive.write(file, file.name)
+    code, lines = _validate(capsys, "--package-check", folder=tmp_path / "bot.zip")
+    assert code == 1
+    assert "could not run: it needs the bot's folder, not a .zip." in lines[-1]
+    assert _validate(capsys, folder=tmp_path / "bot.zip")[0] == 0
 
 
 def test_without_a_terminal_it_does_not_ask(capsys, monkeypatch):

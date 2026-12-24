@@ -1,7 +1,7 @@
 //! Argument parsing + command dispatch for `chipzen-sdk`.
 
 use crate::package_check::{
-    ask_on_terminal, last_line, package_check, someone_there, Ask, Outcome,
+    ask_on_terminal, last_line, not_run_line, package_check, someone_there, Ask, Outcome,
 };
 use crate::scaffold::{scaffold_bot, ScaffoldOptions};
 use crate::validate::{
@@ -56,7 +56,8 @@ pub enum Command {
     /// image, start it the way the platform does and play one recorded hand
     /// to it. It needs Docker. Without a terminal to ask on (CI, scripts) it
     /// is skipped, unless `--package-check` is given. A skip is not a
-    /// failure; a package that fails the check is.
+    /// failure; a package that fails the check is, and so is `--package-check`
+    /// when the check cannot run, for example without Docker.
     ///
     /// The validator is a courtesy linter — the authoritative gate is
     /// server-side seccomp + cap-drop on the bot container.
@@ -283,6 +284,10 @@ fn run_validate(
         None
     };
     let outcome = package_check(path, wanted, ask, &["docker"]);
+    if let (Some(true), Outcome::Skip(reason)) = (wanted, &outcome) {
+        println!("{red}{}{reset}", not_run_line(reason));
+        std::process::exit(1);
+    }
     let color = match &outcome {
         Outcome::Pass(message) => {
             println!("  [{green}PASS{reset}] package: {message}\n");

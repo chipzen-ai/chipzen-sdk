@@ -15,9 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   check now fails and gives the reason, also for an image with an older SDK.
 - **A poker `decide()` that returns something that is not an `Action` is folded**,
   like a crash. It ended the connection, over and over, until the match was lost.
-
 - **The README's minimal bot has a `main()`** (#368), so it passes `validate` when
   pasted into the starter.
+- **`validate --package-check` ends with exit code 1 when the check cannot run**
+  (#372), for example without Docker, and says so. It ended with 0, which a script
+  reads as passed. Without the option it is still a skip.
 
 ### Changed
 

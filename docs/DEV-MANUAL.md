@@ -909,23 +909,25 @@ of the line. A bot that crashes on every decision does not fill its log: each
 connection writes 20 lines and 5 tracebacks, then only the 100th line, the 1000th
 and so on. An answer that is too late has its own message and does not count here.
 
-The package check looks for that line. SDK versions up to 0.10.0 (Python), 0.8.0
+The package check looks for that line. SDK versions up to 0.10.0 (Python), 0.8.1
 (JavaScript) and 0.7.0 (Rust) do not write it. In an image built with one of those,
 the check goes by what that version does print: the logged exception in Python, and
 any panic in Rust. JavaScript printed nothing for poker, so there the check passes
 and says that a crash was not checked.
 
 **When it is skipped.** A skip is not a failure: the exit code stays 0, and the
-last line says that the package was not checked, and why.
+last line says that the package was not checked, and why. With `--package-check` you
+asked for the check, so there it is a failure when the check cannot run.
 
-| Situation | What happens |
-|---|---|
-| Someone at a terminal | It asks |
-| No terminal, or `CI` is set | Skipped |
-| No Docker, or Docker is not running | Skipped |
-| `--package-check` | It runs without asking (it still needs Docker) |
-| `--no-package-check` | Skipped without asking |
-| Another check failed, or the path is a `.zip` | Skipped |
+| Situation | What happens | With `--package-check` |
+|---|---|---|
+| Someone at a terminal | It asks | It runs without asking |
+| No terminal, or `CI` is set | Skipped | It runs |
+| No Docker, or Docker is not running | Skipped | Exit code 1: it could not run |
+| The path is a `.zip` (Python) | Skipped | Exit code 1: it could not run |
+| Another check failed | Not run, exit code 1 | The same |
+
+`--no-package-check` skips it without asking.
 
 "Ready to upload" appears only after the package check passed. A package that
 fails gives exit code 1.
