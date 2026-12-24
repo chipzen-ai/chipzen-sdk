@@ -174,6 +174,7 @@ describe("chipzen-sdk init", () => {
     }
     const out = lines.join("\n");
     expect(out).toContain("docker build --platform linux/amd64 -t my-bot:v1 .");
+    expect(out).toMatch(/PowerShell corrupts the archive\.\n  docker save my-bot:v1 \| gzip/);
     expect(out).toContain("npx chipzen-sdk run-external bot.js");
     expect(out).toContain("chipzen.toml");
     expect(out).toContain("[external_api]");

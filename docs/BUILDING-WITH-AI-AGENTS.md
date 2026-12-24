@@ -45,10 +45,14 @@ The prompts reference repo paths directly. A tool that cannot open those paths
 will fall back on whatever it remembers about poker APIs in general, which is
 how you get a bot calling methods that do not exist.
 
-**2. Install the SDK and the CLI.**
+**2. Install the SDK and the CLI** in a virtual environment (Debian and Ubuntu need
+`sudo apt install python3-venv` for that; more in
+[`QUICKSTART.md` §1](QUICKSTART.md#1-prerequisites)).
 
 ```bash
-pip install chipzen-bot     # Python 3.10+
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install chipzen-bot        # Python 3.10+
 chipzen-sdk --help
 ```
 

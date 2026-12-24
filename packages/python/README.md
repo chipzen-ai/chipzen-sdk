@@ -14,8 +14,14 @@ CLI that confirms your bot will be accepted by the upload pipeline.
 ## Install
 
 ```bash
+python3 -m venv .venv          # Windows: py -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install chipzen-bot
 ```
+
+The first two lines make a virtual environment and turn it on. Debian and Ubuntu
+refuse `pip install` outside one (`externally-managed-environment`), and need
+`sudo apt install python3-venv` to make one. Turn it on again in every new terminal.
 
 Python 3.10+ is supported. The runtime dependency is a single package
 (`websockets`); your bot can pull in whatever else it needs (numpy,
@@ -36,11 +42,16 @@ class MyBot(Bot):
         return Action.fold()
 
 
-if __name__ == "__main__":
+def main() -> None:
+    # Keep the name: the starter's image starts the bot by calling main().
     # An uploaded bot gets its match URL from the platform via $CHIPZEN_WS_URL.
     asyncio.run(
         run_bot(os.environ["CHIPZEN_WS_URL"], MyBot(), token=os.environ.get("CHIPZEN_TOKEN"))
     )
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 > To run a bot **remotely from your own machine** instead of uploading it, use
