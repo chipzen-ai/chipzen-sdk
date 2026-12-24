@@ -231,7 +231,7 @@ const MAX_FIT_ENTRIES: usize = 64;
 
 /// A bot message is at most 4096 bytes; a longer one closes the connection.
 /// The rest is for the envelope.
-const MAX_ANSWER_BYTES: usize = 3584;
+const MAX_ANSWER_BYTES: usize = 3900;
 
 /// What is malformed about an answer (section 3.7), as the end of the sentence
 /// "the bot returned"; `None` when the server reads it.
