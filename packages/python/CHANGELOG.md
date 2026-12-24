@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`Bot.on_challenge`: answer direct challenges over the lobby connection**
+  (#280). Return `True` to accept, `False` to decline or `None` to let the
+  challenge expire. `run_external_bot` also takes `on_challenge=`, and
+  `on_challenge_update=` for the outcome of challenges your bot sent. A bot
+  without a hook sends and receives exactly what it did before, and so does any
+  bot on a server that does not offer `inbound_challenges`. See DEV-MANUAL
+  section 2.7.
+- **`LobbyControl`: stay connected without being in the lobby** (#284).
+  `run_external_bot(..., lobby=LobbyControl())` gives your code `enter_lobby()`
+  and `leave_lobby()`, and `on_lobby_state=` is called with each state. A bot
+  that left the lobby is still seated for its fixtures and tournaments, and
+  spends no lobby time. Nothing changes for a bot that does not use it. See
+  DEV-MANUAL section 2.7.
 - **Big Bad Bots: check that a match was played from the seed the server
   committed to** (#191). `BigBadBotsGameConfig` has `engine_version` and
   `seed_commitment` (`None` from a server that does not send them), and

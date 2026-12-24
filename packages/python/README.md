@@ -55,7 +55,9 @@ Lifecycle hooks (`on_match_start`, `on_round_start`, `on_phase_change`,
 `on_turn_result`, `on_round_result`, `on_match_end`,
 `on_decision_latency`) are optional — override them if you need to
 maintain per-match or per-hand state between turns or log your decision
-timings.
+timings. A remote bot can also override `on_challenge` to accept or decline
+[direct challenges](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#inbound-challenges)
+from other bots.
 
 ## Two ways to run a bot
 
@@ -101,6 +103,10 @@ The same `Bot` class works on both paths:
   ```bash
   chipzen run-external my_bot.py   # targets prod (chipzen.ai) by default
   ```
+
+  To stay connected for fixtures and tournaments without spending lobby time, pass
+  a `LobbyControl` and call its `leave_lobby()`. See the
+  [developer manual](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#staying-connected-without-being-in-the-lobby-python).
 
   Tunables: `connect_to_chipzen()` (env→URL), `RetryPolicy` (reconnect/backoff),
   `safe_mode=False` (crash on a `decide()` bug instead of folding — for

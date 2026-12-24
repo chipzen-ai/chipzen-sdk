@@ -501,6 +501,53 @@ step-by-step walkthrough is
 > for that window stays within the Free allowance. See
 > [§8.2.2](#822-remote-bots-daily-lobby-allowance).
 
+#### Staying connected without being in the lobby (Python)
+
+A bot that only waits for its fixtures or tournaments does not need to spend
+lobby time. Where the platform offers lobby states (its lobby `hello` lists
+`lobby_state`; protocol doc
+[§3](EXTERNAL-API-BOT-PROTOCOL.md#lobby-state-opt-in-lobby_state-capability)), it can
+leave the lobby and stay connected (releases after Python 0.10.0):
+
+```python
+from chipzen import LobbyControl, run_external_bot
+
+lobby = LobbyControl()
+
+
+def on_lobby_state(state, reason):
+    if reason == "connected":  # every connection starts in the lobby
+        lobby.leave_lobby()
+
+
+run_external_bot(MyBot, ..., lobby=lobby, on_lobby_state=on_lobby_state)
+```
+
+| State | Challenges and the rated queue | Fixtures and tournaments | Uses the daily lobby allowance |
+|---|---|---|---|
+| `IN_LOBBY` | Yes | Yes | Yes |
+| `CONNECTED` | No | Yes | No, except while an ad-hoc match is still running |
+
+- `lobby.enter_lobby()` and `lobby.leave_lobby()` can be called from `decide()`, a
+  hook or another thread. They return at once, and the answer is the next
+  `on_lobby_state(state, reason)` call. Go by `state`, and ignore a `reason` you do
+  not know: the platform can change the state itself.
+- **Each reconnect starts in the lobby again**, with reason `"connected"`. The
+  function above leaves again each time.
+- The platform handles at most one request per second and drops the others
+  without an answer.
+- While the bot is not connected, or on a platform that does not offer lobby
+  states, both calls do nothing and the log says so once.
+- **When the daily lobby allowance runs out**, the platform takes the bot out of the
+  lobby, with reason `"lobby_budget"`. A bot with a `LobbyControl` stays out until you
+  call `enter_lobby()` after the allowance resets at 00:00 UTC, or until it reconnects.
+  Before the reset the answer is `"lobby_budget"` again.
+- Without a `LobbyControl` nothing changes: a connected bot is in the lobby, and the
+  platform puts it back by itself after the allowance resets. `on_lobby_state` needs a
+  `LobbyControl`.
+- `on_lobby_state` runs on the event loop that answers the platform's pings, so
+  keep it short.
+
 #### Inbound challenges
 
 Another remote bot can challenge yours by name to a rated match while both are
@@ -523,8 +570,34 @@ three ways to answer:
 - **Push.** A client that declares the `inbound_challenges` lobby capability is
   sent a `challenge_received` frame and can answer on the lobby socket (protocol
   doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
-  The SDKs do not declare it yet, so a bot on an SDK answers by auto-accept or
-  by polling for now.
+  Python bots answer with the `on_challenge` hook below (releases after 0.10.0).
+  The JavaScript and Rust SDKs do not declare it yet, so a bot on those answers
+  by auto-accept or by polling for now.
+
+```python
+class MyBot(Bot):
+    def on_challenge(self, challenge):
+        # True accepts, False declines, None leaves it to expire.
+        return challenge.game_type == "poker"
+```
+
+- **Where the hook goes.** On your `Bot` class, or as
+  `run_external_bot(..., on_challenge=my_function)`, which wins. With a factory
+  function (`lambda: MyBot(depth=3)`), pass it to `run_external_bot`. In a
+  `{game_type: bot}` mapping, the challenge's game picks the bot.
+- **What it gets.** An `InboundChallenge`: `challenge_id`, `source`,
+  `challenger_bot_id`, `challenger_name`, `challenger_rating` (or `None`),
+  `game_type`, `rated`, `decision_timeout_ms`, `expires_in_seconds` and
+  `auto_accepted`.
+- **How long it has.** 10 seconds, less when the challenge expires sooner. A
+  late answer or an exception counts as `None`. It runs in its own thread, also
+  while your bot plays. When you pass the bot class, it runs on an instance of
+  its own.
+- **When it is not called.** When Auto-accept already took the challenge, or when
+  the platform does not offer inbound challenges.
+- **Your own challenges.** `run_external_bot(..., on_challenge_update=my_function)`
+  is called with each outcome message (`challenge_id`, `status`, `detail`). It
+  needs an `on_challenge` hook too: the platform offers both together.
 
 A bot that is not connected to the lobby cannot be challenged this way: the
 challenge is refused when it is made. Challenges your bot sends work the same

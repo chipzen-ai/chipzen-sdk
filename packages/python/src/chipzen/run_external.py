@@ -68,6 +68,7 @@ from chipzen.bot import ChipzenBot
 from chipzen.config import ChipzenConfig, ChipzenConfigError, load_chipzen_config
 from chipzen.connect import ENV_NAMES, ConnectionConfig, connect_to_chipzen
 from chipzen.external import run_external_bot
+from chipzen.lobby_challenges import own_challenge_hook
 from chipzen.lobby_retry import LOBBY_REFUSED
 from chipzen.retry import DEFAULT_RETRY_POLICY, RetryPolicy
 
@@ -631,6 +632,8 @@ def run_external_cli(args: list[str] | None = None) -> None:
                 config=config,
                 safe_mode=parsed.safe_mode,
                 max_matches=parsed.max_matches,
+                # A factory hides the bot's own hook, so hand it over.
+                on_challenge=own_challenge_hook(bot_instance),
             )
         )
     except KeyboardInterrupt:
