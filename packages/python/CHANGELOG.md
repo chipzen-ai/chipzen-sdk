@@ -72,7 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `on_challenge_update=` for the outcome of challenges your bot sent. A bot
   without a hook sends and receives exactly what it did before, and so does any
   bot on a server that does not offer `inbound_challenges`. See DEV-MANUAL
-  section 2.7.
+  section 2.7. For a game with its own clock, such as chess,
+  `challenge.decision_timeout_ms` is `None` and `rule_set_id`, `window_ms`,
+  `bank_ms` and `ply_cap` describe the clock.
 - **`LobbyControl`: stay connected without being in the lobby** (#284).
   `run_external_bot(..., lobby=LobbyControl())` gives your code `enter_lobby()`
   and `leave_lobby()`, and `on_lobby_state=` is called with each state. A bot

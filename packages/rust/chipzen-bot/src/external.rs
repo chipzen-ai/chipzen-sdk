@@ -225,10 +225,11 @@ pub struct RunExternalOptions {
     pub max_matches: Option<u64>,
     /// Override the WS `User-Agent`. Defaults to `chipzen-sdk-rust/<version>`.
     pub user_agent: Option<String>,
-    /// The games this client can actually play, declared in each per-match
-    /// `hello` as `supported_games`. `None` (the default) omits the field,
-    /// which the platform reads as "poker only", so the default `hello` is
-    /// unchanged; an empty list is sent as is. See
+    /// The games this client can actually play, declared in the lobby `hello`
+    /// and in each per-match `hello` as `supported_games`. `None` (the default)
+    /// omits the field, which the platform reads as "poker only", so the default
+    /// `hello` is unchanged. An empty list is left out in the lobby and sent as
+    /// is to a match. See
     /// [`crate::RunBotOptions::supported_games`].
     pub supported_games: Option<Vec<String>>,
     /// How long the lobby may go without receiving any frame before the SDK
@@ -273,8 +274,8 @@ pub struct RunExternalArgs {
     /// `--no-safe-mode` sets this to `false` (let a `decide()` panic crash
     /// the process). Defaults to `true`.
     pub safe_mode: bool,
-    /// The games this bot can actually play, declared in each per-match
-    /// `hello` as `supported_games`. Unlike the flags above this is usually
+    /// The games this bot can actually play, declared in the lobby `hello` and in
+    /// each per-match `hello` as `supported_games`. Unlike the flags above this is usually
     /// fixed in your bot's code rather than read from the command line.
     /// `None` (the default) omits the field ("poker only"). See
     /// [`RunExternalOptions::supported_games`].
@@ -810,12 +811,17 @@ where
                     };
                     // Declare only what this session handles. A failed send means
                     // the socket is closed: read on, as for the pong.
-                    let hello = json!({
+                    let mut hello = json!({
                         "type": "hello",
                         "client_name": session.client_name,
                         "client_version": session.client_version,
                         "capabilities": declared,
                     });
+                    // Left out when empty: the server reads that as "poker only".
+                    if let Some(games) = session.supported_games.as_ref().filter(|g| !g.is_empty())
+                    {
+                        hello["supported_games"] = json!(games);
+                    }
                     let _ = writer.send(hello.to_string()).await;
                 }
             }
