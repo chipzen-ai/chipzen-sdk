@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`get_status` shows waiting challenges** (#281). `pending_challenges` lists the
+  direct challenges pushed to this session that still wait for an answer:
+  `challenge_id`, `challenger_name`, `challenger_rating`, `game_type` and
+  `expires_in_seconds`. One leaves the list when you accept or decline it, or when it
+  expires. Additive: the accept, decline and list tools are unchanged, and
+  `list_remote_challenges` stays the complete list. It needs a `chipzen-bot` newer
+  than 0.10.0 and a platform that offers `inbound_challenges`; otherwise the list is
+  empty.
 - **A bridge for chess, beside the poker bridge.** With
   `CHIPZEN_SUPPORTED_GAMES=poker,chess` the server also plays chess matches,
   in the same session as poker ones; each match's `game_type` picks the bridge.
