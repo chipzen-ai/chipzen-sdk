@@ -10,6 +10,7 @@
 import WebSocket from "ws";
 
 import {
+  _withContext,
   BIGBADBOTS_STATE_SHAPE,
   parseBigBadBotsTurnRequest,
   StateParseError,
@@ -755,7 +756,9 @@ export class _BigBadBotsTurns {
 
     let state;
     try {
-      state = parseBigBadBotsTurnRequest(request);
+      state = _withContext(parseBigBadBotsTurnRequest(request), {
+        arrivedAt: performance.now() - waited,
+      });
     } catch (err) {
       if (!(err instanceof StateParseError)) throw err;
       console.error(`chipzen-sdk: Big Bad Bots turn_request failed to parse: ${err.message}`);

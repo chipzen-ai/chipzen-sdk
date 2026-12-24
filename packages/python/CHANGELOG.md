@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`run_external_bot` counts a match it has no bot for once.** The platform can send such a
+  match again in the same instant; it was refused twice and counted twice towards
+  `max_matches`, so the session could stop before the next match.
 - **`run-external` finds the files beside your bot.** A bot that imports a helper file
   or a package from its own folder stopped with "No module named ...", although
   `validate` and `python bot.py` ran it. It also works from another directory. An installed or
@@ -86,6 +89,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `seed_commitment` (`None` from a server that does not send them), and
   `chipzen.bigbadbots.verify_seed(commitment, seed, nonce)` checks the seed and
   nonce revealed after the match.
+- **Big Bad Bots: the clock, and the time you have left** (#150).
+  `state.clock.window_ms` is the response window of a fight tick and
+  `state.clock.my_bank_ms` what is left of your time bank, from the platform's
+  response clock (`BigBadBotsGameConfig.response_clock`). `state.time_left_ms()`
+  says how much of `timeout_ms` is left now. The docs told you to work out the bank
+  from `rules.deadline.deadline_ms`, which is 100 ms in rule sets 1.0 to 1.2 while
+  the platform's window is 250 ms. DEV-MANUAL section 10.3 has an example that
+  searches until the time is up. `dataclasses.asdict(state)` now includes `clock` and
+  the arrival time (`_arrived_at`); `state.to_state()` does not.
 - **`chess-pack --clock-times`, and `UciBridgeBot.clock_times`**, for a chess engine
   that reads only the clock (#370). The bridge then sends `go wtime ... btime ... winc
   ... binc ...` in place of `go movetime`, which such an engine never answers.
