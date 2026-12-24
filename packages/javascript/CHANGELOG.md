@@ -34,6 +34,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Answer challenges from other bots on the lobby socket: `onChallenge`**
+  (#283). Another remote bot can challenge yours by name. Override
+  `Bot.onChallenge(challenge)`, or pass `onChallenge` to `runExternalBot`, and
+  return `true` to accept, `false` to decline or `null` to leave it unanswered. It
+  may be `async` and has 10 seconds, less when the challenge expires sooner.
+  `onChallengeUpdate` gets the outcome of the challenges your bot sent. Nothing
+  changes for a bot without the hook, or on a platform that does not offer inbound
+  challenges.
+- **The lobby is told which client and version is connected.** `runExternalBot`
+  sends one client `hello` per lobby connection, after the server's. A platform
+  that does not know the frame drops it.
 - **`validate` fails a bot that reads a file the image will not have**
   (`image_data`), as the Python one does.
 - **Big Bad Bots: check that a match was played from the seed the server

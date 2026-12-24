@@ -43,6 +43,7 @@ import {
 import { connectToChipzen, type EnvName, ENV_NAMES } from "./connect.js";
 import { DEFAULT_RETRY_POLICY, type RetryPolicy } from "./retry.js";
 import { runExternalBot, type BotFactory } from "./external.js";
+import { ownChallengeHook } from "./lobby_challenges.js";
 
 /** The variables the MCP server and the reference client read too. */
 const BOT_ID_ENV_VAR = "CHIPZEN_BOT_ID";
@@ -461,6 +462,8 @@ export async function runExternalCli(args: string[]): Promise<void> {
       config: resolved.config,
       safeMode: parsed.safeMode,
       maxMatches: parsed.maxMatches,
+      // A factory hides the bot's own hook, so hand it over.
+      onChallenge: ownChallengeHook(botInstance),
     });
   } catch (err) {
     // Includes BotDecisionError from --no-safe-mode: a bot bug should exit
