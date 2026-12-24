@@ -151,7 +151,7 @@ def parse_options(items: Sequence[str]) -> dict[str, str]:
         if _REWRITTEN_PATH.search(value):
             raise PackError(
                 f"--option {name}: your terminal changed the path to {value!r}, which the image "
-                "does not have. Git Bash does this to a path that starts with /. Run the command in "
+                "does not have. Git Bash does this to a path that starts with /. Run it in "
                 "PowerShell, or put MSYS_NO_PATHCONV=1 in front of it."
             )
         options[name] = value
