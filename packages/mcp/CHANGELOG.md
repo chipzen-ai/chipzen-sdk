@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `rated_queue_status` passes on how long to wait after a refused match
+  (`retry_after_s`), when the platform says so.
 - **A bot that has not passed the platform's check for a game is checked by itself.**
   When the platform refuses `join_rated_queue` or `accept_remote_challenge` for that
   reason, the server has the platform run the check, answers it without the agent, and
