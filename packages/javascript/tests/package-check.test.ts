@@ -20,6 +20,7 @@ import {
   packageCheck,
   type PackageCheckOptions,
   QUESTION,
+  REPLACED,
   someoneThere,
 } from "../src/package_check.js";
 import { botGame, VALIDATE_GAMES } from "../src/validate.js";
@@ -130,6 +131,32 @@ describe("what it finds", () => {
     const outcome = await check({ wanted: true });
     expect(outcome.status).toBe("fail");
     expect(outcome.message).toContain(reason);
+  });
+
+  it("fails a bot whose answers the SDK replaced", async () => {
+    vi.stubEnv("FAKE_SAYS", `${REPLACED}decide() crashed: Error: no file. Sent check instead.`);
+    const outcome = await check({ wanted: true });
+    expect(outcome.status).toBe("fail");
+    expect(outcome.message).toMatch(
+      /^the SDK had to answer in place of your bot: decide\(\) crashed: Error: no file\. Sent check/,
+    );
+    vi.stubEnv("FAKE_SAYS", "chipzen-sdk: bot decide() threw TypeError: x");
+    const older = await check({ wanted: true }, "bigbadbots");
+    expect(older.status).toBe("fail");
+    expect(older.message).toContain("decide() crashed: TypeError: x.");
+  });
+
+  it.each([
+    ["chipzen-sdk-js/0.8.0", true],
+    ["chipzen-sdk-js/0.7.12", true],
+    ["my-own-client", true],
+    ["chipzen-sdk-js/0.8.1", false],
+    ["chipzen-sdk-js/1.0.0", false],
+  ])("with %s it says a crash cannot be seen: %s", async (agent, unseen) => {
+    vi.stubEnv("FAKE_AGENT", agent);
+    const outcome = await check({ wanted: true });
+    expect(outcome.status).toBe("pass");
+    expect(outcome.message.includes("Not checked: whether decide() crashed")).toBe(unseen);
   });
 
   it.each([{ FAKE_DOCKER: "no-server" }, { FAKE_BOT: "docker-error" }])(

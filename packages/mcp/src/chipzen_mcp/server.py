@@ -1201,6 +1201,13 @@ def _configure_logging() -> None:
     """The process log: stderr only, because stdout belongs to the MCP protocol."""
     handler = logging.StreamHandler(sys.stderr)
     handler.addFilter(LogGuard())
+    try:
+        from chipzen import replaced
+    except ImportError:
+        pass  # an older chipzen-bot, which logs these lines like all others
+    else:
+        # The SDK prints this line straight to stderr, past the guard.
+        replaced.write_line = logging.getLogger("chipzen").error
     logging.basicConfig(
         handlers=[handler],
         level=logging.INFO,

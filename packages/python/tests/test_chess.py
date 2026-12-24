@@ -37,6 +37,7 @@ from chipzen.chess_validate import (
 )
 from chipzen.client import BotDecisionError, _run_session
 from chipzen.models import Action, GameState, parse_turn_request
+from chipzen.replaced import REPLACED
 from chipzen.scaffold import scaffold_bot
 from chipzen.validate import validate_bot
 
@@ -268,12 +269,12 @@ def test_decide_passes_a_legal_move_and_an_action():
 @pytest.mark.parametrize(
     "answer", ["a1a1", None, 42, Action.check(), Action(action="move", params={"move": "zz"})]
 )
-def test_decide_replaces_a_bad_answer_with_the_fallback(answer, caplog):
+def test_decide_replaces_a_bad_answer_with_the_fallback(answer, capsys):
     state = parse_chess_turn_request(_requests()[3])
-    with caplog.at_level(logging.ERROR, logger="chipzen"):
-        action = Scripted(lambda s: answer).decide(state)
+    action = Scripted(lambda s: answer).decide(state)
     assert action == Action.move(state.legal_moves[0])
-    assert "not one of the" in caplog.text
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.startswith(REPLACED + "choose_move() returned ") and "not one of the" in line
 
 
 def test_decide_refuses_a_poker_state():
