@@ -114,7 +114,8 @@ fn scaffolded_dockerfile_is_ip_protected_multistage_build() {
     };
     let dir = scaffold_bot("zeta_bot", &opts).unwrap();
     let dockerfile = fs::read_to_string(dir.join("Dockerfile")).unwrap();
-    assert!(dockerfile.contains("FROM rust:1-slim AS builder"));
+    // Both stages on one Debian release, or the binary may not start.
+    assert!(dockerfile.contains("FROM rust:1-slim-bookworm AS builder"));
     assert!(dockerfile.contains("cargo build --release --bin bot"));
     assert!(dockerfile.contains("rm -rf src/ target/ Cargo.toml"));
     assert!(dockerfile.contains("FROM debian:12-slim"));

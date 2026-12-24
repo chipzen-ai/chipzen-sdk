@@ -1443,7 +1443,9 @@ over 100 ms on the fixtures (stricter than the window). Override
 
 **Fix.** Move setup into `on_match_start()` (call `super()` first): build
 lookup tables from `state.rules` once. Keep `act()` to arithmetic over the
-state, with no I/O, no model loading and no per-tick logging. See
+state, with no I/O, no model loading and no per-tick logging. If you search,
+stop in time with `state.time_left_ms()` (releases after Python 0.10.0 and
+JavaScript 0.8.1). The pattern, and the clock:
 [`DEV-MANUAL.md` §10.3](DEV-MANUAL.md#103-the-per-tick-budget).
 
 ### 23. Overriding `on_match_start()` without calling `super()`
