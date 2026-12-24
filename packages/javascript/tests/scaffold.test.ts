@@ -179,4 +179,30 @@ describe("chipzen-sdk init", () => {
     expect(out).toContain("chipzen.toml");
     expect(out).toContain("[external_api]");
   });
+
+  it.each([
+    [["init", "x", "--template", "chess"], "chess and Fog of War bots are Python only"],
+    [["init", "x", "--template", "chess-uci"], "--template chess-uci"],
+    [["init", "x", "--template", "fogofwar"], "Python only"],
+    [["init", "x", "--template", "poker"], "one starter, for poker"],
+    [["init", "x", "--nope"], "--nope"],
+    [["validate", ".", "--nope"], "--nope"],
+  ])("%j gives an error without a stack trace", async (args, text) => {
+    const lines: string[] = [];
+    const error = vi.spyOn(console, "error").mockImplementation((line: string) => {
+      lines.push(line);
+    });
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    try {
+      await expect(main(args)).rejects.toThrow("exit 2");
+    } finally {
+      error.mockRestore();
+      exit.mockRestore();
+    }
+    expect(lines[0]).toMatch(/^error: /);
+    expect(lines.join("\n")).toContain(text);
+    expect(lines.join("\n")).not.toContain("    at ");
+  });
 });

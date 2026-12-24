@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead.` It replaces the separate log messages of the step games. Each connection
   writes 20 of them and 5 tracebacks, then only the 100th, the 1000th and so on. See
   DEV-MANUAL section 4.3.
+- **`chess_timing` and `fogofwar_timing` warn only when the bank would run out in a
+  long game** (#373), 80 moves. They warned whenever an answer used some of the bank,
+  which every normal engine does. A bot that seems to spend too much is asked one more
+  time with little bank left; if it slows down there, the check passes.
 
 ### Added
 
