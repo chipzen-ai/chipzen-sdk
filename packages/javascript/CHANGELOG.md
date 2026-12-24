@@ -10,10 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`chipzen-sdk run-external` finds your bot** (#380). For every bot that imports
-  the installed package it stopped with "No Bot subclass found", in every release up
-  to 0.8.0. It now also runs a bot that uses `require()`, and one whose project has
-  another installed copy of the package than the command.
 - **The package check fails a bot whose `decide()` crashes** (#367). The SDK
   answers in place of such a bot, and `validate` called it "ready to upload". The
   check now fails and gives the reason. For an image with an older SDK, which does
@@ -46,6 +42,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `verifySeed(commitment, seed, nonce)` checks the seed and nonce revealed after
   the match. Pass a large seed as a string or a `bigint`: `JSON.parse` changes
   its last digits.
+
+## [0.8.1] — 2026-12-24
+
+Patch release: two fixes, nothing else. Upgrade with
+`npm install @chipzen-ai/bot@^0.8.1`.
+
+### Fixed
+
+- **`chipzen-sdk run-external` finds your bot** (#380). For every bot that imports
+  the installed package it stopped with "No Bot subclass found", in every release up
+  to 0.8.0. It now also runs a bot that uses `require()`, and one whose project has
+  another installed copy of the package than the command.
+- **A first frame that arrives together with the WebSocket upgrade is no longer lost**
+  (#383). It needs a server that speaks first; the Chipzen platform waits for the
+  bot's `authenticate`.
 
 ## [0.8.0] — 2026-12-24
 

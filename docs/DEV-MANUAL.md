@@ -1894,7 +1894,7 @@ What the class does for you:
   late, raises (under `safe_mode`, the default), or returns something that is
   not one of `valid_actions` (§10.3).
 
-**Checking the seed** (releases after Python 0.9.0 and JavaScript 0.8.0).
+**Checking the seed** (releases after Python 0.9.0 and JavaScript 0.8.1).
 `self.game_config.seed_commitment` is the server's commitment to the match seed
 and `self.game_config.engine_version` the engine release; each is `None` when the
 server does not send it. After the match, pass the revealed seed and nonce to
