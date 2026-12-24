@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`chipzen-sdk run-external` finds your bot** (#380). For every bot that imports
+  the installed package it stopped with "No Bot subclass found", in every release up
+  to 0.8.0. It now also runs a bot that uses `require()`, and one whose project has
+  another installed copy of the package than the command.
 - **The package check fails a bot whose `decide()` crashes** (#367). The SDK
   answers in place of such a bot, and `validate` called it "ready to upload". The
   check now fails and gives the reason. For an image with an older SDK, which does
