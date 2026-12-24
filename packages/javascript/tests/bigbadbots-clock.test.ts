@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -62,7 +63,7 @@ class Recorder extends BigBadBotsBot {
   left: number[] = [];
   private note(state: BigBadBotsTurnState): void {
     this.states.push(state);
-    this.left.push(state.timeLeftMs());
+    this.left.push(state.timeLeftMs!());
   }
   override chooseBody(state: Parameters<BigBadBotsBot["chooseBody"]>[0]): ActionType {
     this.note(state);
@@ -93,7 +94,7 @@ function learned(raw: Json, bot = new Recorder()): Recorder {
 
 function clockOf(bot: Recorder, timeoutMs: number): FightClock | null {
   bot.decide(parseBigBadBotsTurnRequest(request("fight", timeoutMs)));
-  return bot.states.at(-1)!.clock;
+  return bot.states.at(-1)!.clock ?? null;
 }
 
 async function play(bot: Recorder, frames: Json[], arrivedAt?: () => number): Promise<void> {
@@ -225,14 +226,14 @@ describe("state.timeLeftMs()", () => {
   it.each(PHASES)("counts down in %s and never goes below 0", (phase) => {
     const pass = fakeTime();
     const state = parseBigBadBotsTurnRequest(request(phase, 1000));
-    expect(state.timeLeftMs()).toBe(1000);
+    expect(state.timeLeftMs!()).toBe(1000);
     pass(250);
-    expect(state.timeLeftMs()).toBe(750);
-    expect(withRules(state, null).timeLeftMs()).toBe(750);
+    expect(state.timeLeftMs!()).toBe(750);
+    expect(withRules(state, null).timeLeftMs!()).toBe(750);
     pass(749.5);
-    expect(state.timeLeftMs()).toBe(0);
+    expect(state.timeLeftMs!()).toBe(0);
     pass(60_000);
-    expect(state.timeLeftMs()).toBe(0);
+    expect(state.timeLeftMs!()).toBe(0);
   });
 
   it("does not stop a state from being compared or cloned", () => {
@@ -271,3 +272,29 @@ describe("state.timeLeftMs()", () => {
     expect(bot.left[1]).toBeLessThanOrEqual(900);
   });
 });
+
+it("a state or config written by hand without the clock members still compiles", () => {
+  const file = path.join(HERE, "by-hand.ts");
+  const source = `
+    import type { BigBadBotsGameConfig, FightState } from "../src/bigbadbots.js";
+    declare const state: Omit<FightState, "clock" | "timeLeftMs">;
+    declare const config: Omit<BigBadBotsGameConfig, "responseClock">;
+    export const used: [FightState, BigBadBotsGameConfig] = [state, config];
+  `;
+  const options: ts.CompilerOptions = {
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  };
+  const host = ts.createCompilerHost(options);
+  const { fileExists, getSourceFile } = host;
+  host.fileExists = (name) => name === file || fileExists(name);
+  host.getSourceFile = (name, version) =>
+    name === file ? ts.createSourceFile(name, source, version) : getSourceFile(name, version);
+  const program = ts.createProgram([file], options, host);
+  const problems = program.getSemanticDiagnostics(program.getSourceFile(file));
+  expect(problems.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"))).toEqual([]);
+}, 30_000);

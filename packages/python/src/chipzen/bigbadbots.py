@@ -480,7 +480,6 @@ class BigBadBotsGameConfig(_WireModel):
         response_clock: The clock the fight ticks run on
             (:class:`ResponseClock`). ``None`` from a server that does not
             send it; the rule set's own ``deadline`` section applies then.
-            :meth:`to_dict` leaves it out.
     """
 
     variant: str
@@ -518,14 +517,10 @@ class BigBadBotsGameConfig(_WireModel):
         return cls.from_dict(_object(message, "game_config", "match_start"))
 
     def to_dict(self) -> dict[str, Any]:
-        """Return this object as its wire JSON object, without the keys the server did not send.
-
-        ``response_clock`` is left out too; it has its own ``to_dict()``.
-        """
+        """Return this object as its wire JSON object, without the keys the server did not send."""
         # Not super(): slots=True builds a new class, which breaks it on 3.10.
         wire = _WireModel.to_dict(self)
-        del wire["response_clock"]
-        for key in ("engine_version", "seed_commitment"):
+        for key in ("engine_version", "seed_commitment", "response_clock"):
             if wire[key] is None:
                 del wire[key]
         return wire

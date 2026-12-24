@@ -443,9 +443,11 @@ export interface BigBadBotsGameConfig {
   readonly seedCommitment: string | null;
   /**
    * The clock the fight ticks run on. `null` from a server that does not send
-   * it; the rule set's own `deadline` section applies then.
+   * it; the rule set's own `deadline` section applies then. A config from the
+   * SDK always has the key; it is optional so that one written by hand can
+   * leave it out.
    */
-  readonly responseClock: ResponseClock | null;
+  readonly responseClock?: ResponseClock | null;
 }
 
 function parseResponseClock(data: Json, where: string): ResponseClock {
@@ -735,9 +737,10 @@ export interface BigBadBotsState {
    * In the fight, the response window and what is left of this seat's bank.
    * Filled in like `rules`, from `game_config.response_clock`, or from
    * `rules.deadline.deadlineMs` when the server does not send that. `null` in
-   * gear-up, and when neither is known.
+   * gear-up, and when neither is known. A state from the SDK always has the
+   * key; it is optional so that one written by hand can leave it out.
    */
-  readonly clock: FightClock | null;
+  readonly clock?: FightClock | null;
   /**
    * How much of `timeoutMs` is left now, in whole milliseconds, never below 0.
    *
@@ -751,8 +754,11 @@ export interface BigBadBotsState {
    * enumerable, so a state can still be cloned or turned into JSON; a copy
    * made with `{ ...state }` does not have it until it goes through
    * `BigBadBotsBot.decide()`, and counts from then.
+   *
+   * A state from the SDK always has it; it is optional so that one written by
+   * hand can leave it out. In TypeScript, call it as `state.timeLeftMs!()`.
    */
-  timeLeftMs(): number;
+  timeLeftMs?(): number;
 }
 
 /** What the three gear-up calls share (sections 4.3.1 to 4.3.3). */

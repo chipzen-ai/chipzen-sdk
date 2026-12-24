@@ -100,12 +100,15 @@ def test_the_response_clock_is_parsed():
     config = BigBadBotsGameConfig.from_dict(_config(response_clock=D20))
     assert config.response_clock == ResponseClock(250, 3000, "match")
     assert config.response_clock.to_dict() == D20
+    assert config.to_dict()["response_clock"] == D20
 
 
 def test_no_response_clock_is_none():
     raw = _config()
     del raw["response_clock"]
-    assert BigBadBotsGameConfig.from_dict(raw).response_clock is None
+    config = BigBadBotsGameConfig.from_dict(raw)
+    assert config.response_clock is None
+    assert config.to_dict() == raw
     assert BigBadBotsGameConfig.from_dict({**raw, "response_clock": None}).response_clock is None
 
 
