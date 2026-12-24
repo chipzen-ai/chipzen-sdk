@@ -77,16 +77,18 @@ agent's work.
   before your code runs (`docker logs` shows nothing) — see
   [`DEV-MANUAL.md` §7.4](DEV-MANUAL.md#74-seccomp) and
   [§9.5](DEV-MANUAL.md#95-container-dies-immediately-with-no-logs).
-- **`decide()` timeout is end-to-end.** **5000 ms** for a hosted bot (ranked,
-  tournament and `/play` alike); remote External API bots get 30000 ms
+- **`decide()` timeout is end-to-end.** **5000 ms** for a hosted bot against
+  another bot, 10000 ms against a human; remote External API bots get 30000 ms
   ([`DEV-MANUAL.md` §6.2](DEV-MANUAL.md#62-decision-timeout-by-match-type)).
   The budget covers the network hop, SDK queue drain, and your `decide()` body.
   Blow it and the server safe-defaults to fold — the bot looks like it's
   playing badly when it's actually timing out.
-- **Cold start < 15 s.** The server waits ~15 s for your container to send its
-  `hello`; a big model loaded at import time trips
-  `bot_container_failed_to_attach`. **Lazy-load heavy deps inside
-  `on_match_start`, not at module import.** ([`QUICKSTART.md` common
+- **Start fast.** Upload review gives your bot 60 s to start, connect and play a
+  short test match. A real match waits 90 s for it to connect, container launch
+  included; a bot that is late does not play
+  (`bot_container_failed_to_attach`). **Load heavy deps before the bot connects
+  and keep it short:** work in `on_match_start` uses up your first turn's
+  decision time. ([`QUICKSTART.md` common
   mistakes](QUICKSTART.md#common-first-time-mistakes),
   [`DEV-MANUAL.md` §7.1](DEV-MANUAL.md#71-required-contract).)
 - **Container contract** ([`DEV-MANUAL.md` §7.1](DEV-MANUAL.md#71-required-contract)):
@@ -154,10 +156,11 @@ STEPS
 4. Respect these hard constraints — treat them as acceptance criteria:
    - decide() must return within the decision timeout: 5000 ms for a hosted
      bot (30000 ms for a remote External API bot). Keep decide() fast
-     and synchronous; cache expensive tables at on_match_start, not per hand.
-   - Cold start < 15 s. If my bot loads a model or a big table, LAZY-LOAD it
-     inside on_match_start (or first use), NOT at module import — otherwise the
-     container misses the ~15 s attach budget.
+     and synchronous; build expensive tables once, before the bot connects, not per hand.
+   - Start-up in a few seconds. Upload review allows 60 s to start, connect and
+     play a short test match. If my bot loads a model or a big table, load it
+     before the bot connects, NOT in on_match_start or on first use — there it
+     uses up a turn's decision time.
    - Final compressed image: hard cap 250 MB compressed (1500 MB
      unpacked) — these are platform-wide, with NO per-tier upload limit (see
      DEV-MANUAL.md §7.2). If we're over, tell me and try the size levers the

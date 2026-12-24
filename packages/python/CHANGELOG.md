@@ -10,6 +10,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`chipzen-sdk chess-pack ./my-engine` packages a UCI chess engine for upload
+  in one command.** It writes a bot folder from the `chess-uci` template with
+  your engine in it, builds the linux/amd64 image, runs the engine inside that
+  image on `validate`'s chess requests, runs the package check and writes
+  `my-engine.tar.gz`. `--with` adds a network or an opening book, `--option
+  Name=Value` sets a UCI option, `--name` and `--out` choose the name and the
+  folder, `--no-build` stops at the bot folder and `--force` replaces what an
+  earlier run wrote. It needs Docker, and works in any Windows terminal. No
+  engine is bundled. See `docs/CHESS-BOTS.md` section 5.
+
+## [0.9.0] — 2026-12-24
+
+Minor release. `validate` can test the finished package, a remote bot comes back
+after an outage of the platform, and one connection can serve a different bot per
+game. Bots written for 0.8 keep working without changes; `run_external_bot` now
+raises when it gives up for good, where it used to return. Upgrade with
+`pip install -U chipzen-bot`.
+
+### Added
+
 - **`validate` can test the finished package.** As its last step it offers to
   build your Docker image, start it the way the platform does and play one
   recorded hand to it. It reports a bot that stops, does not connect, answers too
@@ -878,6 +898,7 @@ debugging at the wire level:
 Apache-2.0 (changed from MIT in earlier internal builds — aligns with
 the chipzen-sdk repo's root LICENSE).
 
+[0.9.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.9.0
 [0.8.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.8.1
 [0.8.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.8.0
 [0.7.2]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.7.2

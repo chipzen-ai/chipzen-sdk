@@ -116,6 +116,7 @@ The `chipzen-sdk` CLI (aliased as `chipzen`) is installed alongside the package:
 |---|---|
 | `chipzen-sdk init <name>` | Scaffold a new bot project from a starter template. |
 | `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs (size, imports, sandbox-blocked modules, decide() timeout sniff). At the end it offers to build your image, start it the way the platform does and play one recorded hand to it. |
+| `chipzen-sdk chess-pack <engine>` | Package your UCI chess engine into an image ready to upload. See [`docs/CHESS-BOTS.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/CHESS-BOTS.md#5-the-starters). |
 | `chipzen run-external <bot.py>` | Run a bot on the external-API remote-play path (lobby → matched → play). |
 
 Run `chipzen-sdk <command> --help` for the full option list per command.

@@ -209,7 +209,44 @@ What the Python SDK does for you:
 
 ## 5. The starters
 
-Both are in [`packages/python/starters/chess/`](../packages/python/starters/chess/).
+**Have a UCI engine? Plug it in as is.** With Docker running:
+
+```
+chipzen-sdk chess-pack ./my-engine
+```
+
+This writes `my-engine.tar.gz`, ready to upload. The engine must be a Linux
+x86-64 program (section 7 says what else a seat gives it); the computer you
+package it on can also run Windows or macOS. The command:
+
+1. writes the bot folder `my-engine-bot`: the UCI bridge starter below, with
+   your engine as `engine/engine`;
+2. builds the linux/amd64 image;
+3. runs the engine inside that image, with a chess seat's processor and memory,
+   on the requests `validate` uses (section 6). This also finds a shared
+   library the image does not have;
+4. runs `validate`'s
+   [package check](DEV-MANUAL.md#43-the-package-check), then writes the file,
+   and warns when it is over an upload size limit.
+
+An engine with a network file and options:
+
+```
+chipzen-sdk chess-pack ./my-engine --with net.nnue --option EvalFile=/bot/engine/net.nnue --option Hash=256
+```
+
+| Option | Meaning |
+|---|---|
+| `--with <path>` | A file or folder the engine loads. In the image it is `/bot/engine/<name>`. Repeatable. |
+| `--option Name=Value` | A UCI option, sent at start-up. Repeatable. `Threads=1` and `Hash=64` are set unless you change them. |
+| `--name <name>` | The package's name, in place of the engine file's. |
+| `--out <folder>` | Where the bot folder and the file go. Default: the current folder. |
+| `--no-build` | Stop when the bot folder is ready, to change `bot.py` first. Needs no Docker, and does not run the engine. |
+| `--force` | Replace the files an earlier `chess-pack` wrote, with any changes you made to them. Your other files stay. |
+
+`chess-pack` is in `chipzen-bot` releases after 0.9.0.
+
+Both starters are in [`packages/python/starters/chess/`](../packages/python/starters/chess/).
 
 | Starter | Create it | What it does |
 |---|---|---|

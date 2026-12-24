@@ -29,8 +29,7 @@ export abstract class Bot {
    * (chipzen-ai/chipzen-sdk#313). If the bot returns
    * an illegal action, the SDK's safe-fallback substitutes `check`
    * (or `fold` if check is illegal; a stand pat on a 2-7 Triple Draw
-   * draw turn; the protocol's default placement on a Pineapple OFC turn)
-   * and the platform sends a `bot_error` event to the human's UI.
+   * draw turn; the protocol's default placement on a Pineapple OFC turn).
    */
   abstract decide(state: GameState): Action;
 

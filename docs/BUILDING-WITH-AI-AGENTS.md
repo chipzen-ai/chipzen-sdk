@@ -115,8 +115,9 @@ STEPS
      only legal raise is the all-in, Action.raise_to(state.max_raise).
    - decide() must be fast and synchronous. The end-to-end budget is 5000 ms
      for a hosted bot (30000 ms for a remote External API bot).
-   - Do not load anything heavy at module import. Cold start budget is ~15 s.
-     If you need a table or a model, build it in on_match_start.
+   - Keep start-up to a few seconds. Upload review allows 60 s to start, connect
+     and play a short test match. If you need a table or a model, load it before
+     the bot connects: work in on_match_start uses up the first turn's time.
 4. Write a local test that drives decide() through the situations it branches
    on, constructing GameState directly. Cover at minimum: a free check, a cheap
    call, an expensive fold, and a turn where "check" is absent from
@@ -285,9 +286,10 @@ because all four produce a bot that validates and then plays badly:
    `state.position`, and `Action.bet()` do not exist. The real field list is in
    the `GameState` docstring in
    [`packages/python/src/chipzen/models.py`](../packages/python/src/chipzen/models.py).
-4. **Is anything heavy at module scope?** An import-time table build or model
-   load can blow the ~15 s cold-start budget, and the failure looks like the
-   platform rejecting your container rather than anything about your code.
+4. **Is start-up slow?** An import-time table build or model load can use up the
+   60 s that upload review allows for start, connect and a short test match, and
+   the failure looks like the platform rejecting your container rather than
+   anything about your code.
 
 Then run the gate yourself rather than trusting the transcript:
 

@@ -2,6 +2,12 @@
 
 This starter needs `chipzen-bot` 0.8.0 or later, the first release with chess.
 
+**One command does all of it.** `chipzen-sdk chess-pack ./my-engine` (in
+`chipzen-bot` releases after 0.9.0) makes this folder with your engine in it,
+builds the image, runs the engine inside it and writes the file to upload. See
+[`docs/CHESS-BOTS.md` section 5](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/CHESS-BOTS.md#5-the-starters).
+Read on to do the steps yourself or to change the bridge.
+
 A chess seat may run your engine as a child process: that is what this starter
 does. The seat is **1 vCPU** (Linux x86-64, no arm64) and **2 GB** for the
 whole container, with **no network** during a match, so the engine binary and

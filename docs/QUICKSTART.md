@@ -197,11 +197,13 @@ documented in
   pure-Python deps; if you need a native extension, file an SDK issue
   with a minimal repro and the syscall name so the maintainers can
   review the profile.
-- **Cold-start > 15 s trips the attach gate.** Reference bot: ~1 s. A
-  non-trivial bot with a small model: ~2 s. A bigger model can exceed
-  15 s. If your image is slow to start, lazy-load expensive deps inside
-  `on_match_start` rather than at module-import time.
-- **`decide()` timeout is 5 s end-to-end.** Includes Python overhead and
+- **Slow start-up.** Upload review gives your bot 60 s to start, connect
+  and play a short test match. A real match waits 90 s for it to connect,
+  container launch included; a bot that is late does not play. Reference
+  bot: ~1 s. A non-trivial bot with a small model: ~2 s. Load a bigger
+  model before the bot connects, not in `on_match_start`, where it uses up
+  your first turn's decision time.
+- **`decide()` timeout is 5 s end-to-end** (10 s against a human). Includes Python overhead and
   any network hop. Blow it and the server safe-defaults to fold — your
   bot will look like it's folding randomly but is actually timing out.
   Always check `decide()` traces or the per-match log drawer when a
