@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 authors = [
-    { name = "Chipzen, Inc.", email = "support@chipzen.ai" },
+    { name = "Chipzen Ltd", email = "support@chipzen.ai" },
 ]
 keywords = ["poker", "bot", "ai", "agent", "mcp", "model-context-protocol", "chipzen"]
 classifiers = [
