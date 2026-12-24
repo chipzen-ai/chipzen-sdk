@@ -361,14 +361,15 @@ export interface _WireAnswer {
 const MAX_TEXT = 64;
 const MAX_FIT_ENTRIES = 64;
 /** A bot message is at most 4096 bytes; a longer one closes the connection. The rest is for the envelope. */
-const MAX_ANSWER_BYTES = 3584;
+const MAX_ANSWER_BYTES = 3900;
 
 /**
  * `action` as it goes on the wire, if it has the shape of an answer.
  *
  * The rules are those of section 4.4. A legal answer is not required: the
  * server corrects a body that is not on the offer or a bid that is too high.
- * The result is a copy, so nothing the bot does later can change it.
+ * The result is a copy, so nothing the bot does later can change it. It has
+ * `action` and `params` only; the server reads no other field.
  *
  * @throws RangeError if the server would take the answer for malformed. The
  * message continues "decide() returned".
@@ -377,16 +378,20 @@ export function _checkedAnswer(action: unknown, validActions: readonly string[])
   if (!(action instanceof Action)) {
     throw new RangeError(`${kindOf(action)}, not one of ${validActions.join(", ")}`);
   }
-  let text: string;
-  let wire: unknown;
+  let raw: unknown;
   try {
-    text = JSON.stringify(action.toWire());
-    wire = JSON.parse(text);
-  } catch {
-    throw new RangeError("an action that cannot be sent as JSON");
+    raw = action.toWire();
+  } catch (err) {
+    throw new RangeError(`an action whose toWire() threw ${String(err)}`);
   }
-  if (!isObject(wire) || Object.keys(wire).some((key) => key !== "action" && key !== "params")) {
-    throw new RangeError("an action with fields of its own");
+  if (!isObject(raw)) throw new RangeError(`an action whose toWire() gave ${kindOf(raw)}`);
+  let text: string;
+  let wire: Record<string, unknown>;
+  try {
+    text = JSON.stringify({ action: raw.action, params: raw.params });
+    wire = JSON.parse(text) as Record<string, unknown>;
+  } catch (err) {
+    throw new RangeError(`an action that cannot be sent as JSON (${String(err)})`);
   }
   const { action: name, params = {} } = wire;
   if (typeof name !== "string" || !validActions.includes(name)) {
@@ -420,7 +425,11 @@ function paramsShaped(name: string, params: Record<string, unknown>): boolean {
     case "fit": {
       if (!only("fit") || !isObject(params.fit)) return false;
       const entries = Object.entries(params.fit);
-      return entries.length <= MAX_FIT_ENTRIES && entries.every((entry) => entry.every(isShortText));
+      // The server drops an odd part alone, and fits the others.
+      return (
+        entries.length <= MAX_FIT_ENTRIES &&
+        entries.every(([slot, part]) => isShortText(slot) && (isShortText(part) || isPlain(part)))
+      );
     }
     default:
       return keys.length === 0; // a fight action
@@ -429,6 +438,10 @@ function paramsShaped(name: string, params: Record<string, unknown>): boolean {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isPlain(value: unknown): boolean {
+  return value === null || typeof value === "number" || typeof value === "boolean";
 }
 
 function isShortText(value: unknown): boolean {

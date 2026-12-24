@@ -87,8 +87,9 @@ class BigBadBotsBot(ChipzenBot):
     protocol's default for the call (see :func:`fallback_action`) and logs a
     warning. The same default is sent when a method raises (under
     ``safe_mode``) or returns something that does not have the shape of an
-    answer to the call (see :func:`checked_answer`). While a timed-out call is still running, later
-    requests are answered with the default without calling your method again.
+    answer to the call (see :func:`checked_answer`). While a timed-out call is
+    still running, later requests are answered with the default without calling
+    your method again.
 
     The lifecycle hooks of :class:`chipzen.Bot` (``on_match_start``,
     ``on_round_start``, ``on_turn_result``, ``on_round_result``,
@@ -344,7 +345,7 @@ def is_answer_shaped(action: object, valid_actions: list[str]) -> bool:
 _MAX_TEXT = _MAX_FIT_ENTRIES = 64
 #: A bot message is at most 4096 bytes; a longer one closes the connection. The
 #: rest is for the envelope.
-_MAX_ANSWER_BYTES = 3584
+_MAX_ANSWER_BYTES = 3900
 
 
 def checked_answer(action: object, valid_actions: list[str]) -> Action:
@@ -353,6 +354,7 @@ def checked_answer(action: object, valid_actions: list[str]) -> Action:
     The rules are those of section 4.4. A legal answer is not required: the
     server corrects a body that is not on the offer or a bid that is too high.
     The copy is the SDK's own, so nothing the bot does later can change it.
+    It has ``action`` and ``params`` only; the server reads no other field.
 
     Raises:
         ValueError: the server would take the answer for malformed. The message
@@ -361,12 +363,18 @@ def checked_answer(action: object, valid_actions: list[str]) -> Action:
     if not isinstance(action, Action):
         raise ValueError(f"{type(action).__name__}, not one of {', '.join(valid_actions)}")
     try:
-        text = json.dumps(action.to_wire(), allow_nan=False)
+        raw = action.to_wire()
+    except Exception as exc:  # noqa: BLE001 - a bot may have its own to_wire
+        raise ValueError(f"an action whose to_wire() raised {type(exc).__name__}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"an action whose to_wire() gave {type(raw).__name__}")
+    try:
+        text = json.dumps(
+            {key: raw[key] for key in ("action", "params") if key in raw}, allow_nan=False
+        )
         wire = json.loads(text)
     except Exception as exc:  # noqa: BLE001 - what is in it is the bot's own
         raise ValueError(f"an action that cannot be sent as JSON ({type(exc).__name__})") from exc
-    if not isinstance(wire, dict) or not set(wire) <= {"action", "params"}:
-        raise ValueError("an action with fields of its own")
     name, params = wire.get("action"), wire.get("params", {})
     if name not in valid_actions:
         raise ValueError(f"{str(name)[:_MAX_TEXT]}, not one of {', '.join(valid_actions)}")
@@ -393,13 +401,21 @@ def _params_shaped(name: str, params: Any) -> bool:
             set(params) == {"fit"}
             and isinstance(fit, dict)
             and len(fit) <= _MAX_FIT_ENTRIES
-            and all(_is_short_text(slot) and _is_short_text(part) for slot, part in fit.items())
+            # The server drops an odd part alone, and fits the others.
+            and all(
+                _is_short_text(slot) and (_is_short_text(part) or _is_plain(part))
+                for slot, part in fit.items()
+            )
         )
     return not params  # a fight action
 
 
 def _is_short_text(value: Any) -> bool:
     return isinstance(value, str) and len(value) <= _MAX_TEXT
+
+
+def _is_plain(value: Any) -> bool:
+    return value is None or isinstance(value, bool | int | float)
 
 
 __all__ = [

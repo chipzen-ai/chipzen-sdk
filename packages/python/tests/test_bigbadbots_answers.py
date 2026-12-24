@@ -84,7 +84,6 @@ MALFORMED = {
     "act params changed later": ("act", lambda: _changed(Action.act("punch_high"), power=2)),
     "act params a string": ("act", _params("punch_high", "abc")),
     "act params a list": ("act", _params("punch_high", [1])),
-    "act an extra field": ("act", lambda: _OwnWire(action="punch_high")),
     "act to_wire raises": ("act", lambda: _BrokenWire(action="punch_high")),
     "bid None": ("bid", lambda: None),
     "bid a bare number": ("bid", lambda: 5),
@@ -120,7 +119,6 @@ MALFORMED = {
     "fit null": ("fit", _params("fit", {"fit": None})),
     "fit a list": ("fit", _params("fit", {"fit": ["capacitor"]})),
     "fit a nested value": ("fit", _params("fit", {"fit": {"0": {"id": "capacitor"}}})),
-    "fit a null part": ("fit", _params("fit", {"fit": {"0": None}})),
     "fit a tuple key": ("fit", _params("fit", {"fit": {(0, 1): "capacitor"}})),
     "fit 65 entries": ("fit", lambda: Action.fit({i: "a" for i in range(65)})),
     "fit past the message limit": ("fit", lambda: Action.fit({i: "a" * 64 for i in range(60)})),
@@ -130,6 +128,7 @@ MALFORMED = {
 KEPT = {
     "act by hand": ("act", lambda: Action(action="punch_high"), {}),
     "act an amount nobody reads": ("act", lambda: Action(action="punch_high", amount=3), {}),
+    "act an extra field, left out": ("act", lambda: _OwnWire(action="punch_high"), {}),
     "act a string enum": ("act", lambda: Action.act(_Move.THROW), {}),
     "bid too high": ("bid", lambda: Action.bid(10**9), {"amount": 10**9}),
     "bid below zero": ("bid", lambda: Action.bid(-5), {"amount": -5}),
@@ -158,6 +157,19 @@ KEPT = {
         "fit",
         lambda: Action.fit({0: "capacitor", 1: None}),
         {"fit": {"0": "capacitor", "1": "None"}},
+    ),
+    **{
+        f"fit a good part beside {part}": (
+            "fit",
+            _params("fit", {"fit": {"0": "capacitor", "1": part}}),
+            {"fit": {"0": "capacitor", "1": part}},
+        )
+        for part in (None, True, 7, 1.5)
+    },
+    "fit close to the message limit": (
+        "fit",
+        lambda: Action.fit({i: "a" * 64 for i in range(50)}),
+        {"fit": {str(i): "a" * 64 for i in range(50)}},
     ),
     "fit a leading zero": (
         "fit",
@@ -190,6 +202,7 @@ async def test_an_answer_the_platform_reads_goes_out_as_it_is(name, capsys):
     ws, _ = await _play(Answers(make), _bbb_session(*_turns(call)))
     answer = ws.of_type("turn_action")[-1]
     assert answer["params"] == params
+    assert "speed" not in answer
     assert answer["action"] == (make().action if call == "act" else call)
     assert "was replaced" not in capsys.readouterr().err
 
@@ -199,6 +212,12 @@ async def test_a_malformed_answer_is_terminal_without_safe_mode(name):
     call, make = MALFORMED[name]
     with pytest.raises(BotDecisionError, match="returned"):
         await _play(Answers(make), _bbb_session(*_turns(call)), safe_mode=False)
+
+
+async def test_a_to_wire_that_raises_is_named_in_the_log(capsys):
+    call, make = MALFORMED["act to_wire raises"]
+    await _play(Answers(make), _bbb_session(*_turns(call)))
+    assert "to_wire() raised RuntimeError: bug" in capsys.readouterr().err
 
 
 async def test_an_action_the_bot_changes_after_it_answered_stays_as_it_was():

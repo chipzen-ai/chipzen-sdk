@@ -113,7 +113,6 @@ const MALFORMED: Record<string, [string, () => unknown]> = {
   "act extra params": ["act", () => byHand("punch_high", { power: 2 })],
   "act params a string": ["act", () => byHand("punch_high", "abc")],
   "act params a list": ["act", () => byHand("punch_high", [1])],
-  "act an extra field": ["act", () => withWire(() => ({ action: "punch_high", params: {}, speed: 2 }))],
   "act params null on the wire": ["act", () => withWire(() => ({ action: "punch_high", params: null }))],
   "act toWire throws": ["act", () => withWire(() => { throw new Error("bug"); })],
   "act toWire gives nothing": ["act", () => withWire(() => undefined)],
@@ -149,7 +148,6 @@ const MALFORMED: Record<string, [string, () => unknown]> = {
   "fit null": ["fit", () => byHand("fit", { fit: null })],
   "fit a list": ["fit", () => byHand("fit", { fit: ["capacitor"] })],
   "fit a nested value": ["fit", () => byHand("fit", { fit: { 0: { id: "capacitor" } } })],
-  "fit a null part": ["fit", () => byHand("fit", { fit: { 0: null } })],
   "fit 65 entries": ["fit", () => Action.fit(slots(65, "a"))],
   "fit past the message limit": ["fit", () => Action.fit(slots(60, "a".repeat(64)))],
 };
@@ -157,6 +155,11 @@ const MALFORMED: Record<string, [string, () => unknown]> = {
 /** Well-shaped, or read by today's server, and what goes out. */
 const KEPT: Record<string, [string, () => Action, Json]> = {
   "act by hand": ["act", () => byHand("punch_high"), {}],
+  "act an extra field, left out": [
+    "act",
+    () => withWire(() => ({ action: "punch_high", params: {}, speed: 2 })),
+    {},
+  ],
   // JavaScript writes 12.0 as 12.
   "bid 12.0": ["bid", () => byHand("bid", { amount: 12.0 }), { amount: 12 }],
   "bid too high": ["bid", () => Action.bid(1e9), { amount: 1e9 }],
@@ -177,6 +180,17 @@ const KEPT: Record<string, [string, () => Action, Json]> = {
     "fit",
     () => Action.fit({ 0: "capacitor", 1: any(undefined) }),
     { fit: { "0": "capacitor", "1": "undefined" } },
+  ],
+  ...Object.fromEntries(
+    [null, true, 7, 1.5].map((part) => [
+      `fit a good part beside ${part}`,
+      ["fit", () => byHand("fit", { fit: { 0: "capacitor", 1: part } }), { fit: { "0": "capacitor", "1": part } }],
+    ]),
+  ),
+  "fit close to the message limit": [
+    "fit",
+    () => Action.fit(slots(50, "a".repeat(64))),
+    { fit: slots(50, "a".repeat(64)) },
   ],
   "fit a leading zero": ["fit", () => byHand("fit", { fit: { "00": "capacitor" } }), { fit: { "00": "capacitor" } }],
 };
@@ -206,6 +220,12 @@ describe("an answer of the wrong shape", () => {
     expect(errors()).toContain("your bot's answer was replaced: decide() ");
   });
 
+  it("names the error of a toWire that throws", async () => {
+    const [call, make] = MALFORMED["act toWire throws"]!;
+    await play(make, [...turns(call), matchEnd]);
+    expect(errors()).toContain("toWire() threw Error: bug");
+  });
+
   it.each(["bid 12.5", "bid NaN", "act extra params", "act toWire throws"])(
     "%s is terminal without safeMode",
     async (name) => {
@@ -221,6 +241,7 @@ describe("an answer the platform reads", () => {
     const [call, make, params] = KEPT[name]!;
     const answer = (await play(make, [...turns(call), matchEnd])).at(-1)!;
     expect(answer.params).toEqual(params);
+    expect(answer).not.toHaveProperty("speed");
     expect(answer.action).toBe(make().action);
     expect(errors()).toBe("");
   });
