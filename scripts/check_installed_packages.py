@@ -290,14 +290,15 @@ def legal(request: dict[str, Any], answer: dict[str, Any]) -> bool:
     return answer["action"] in request["valid_actions"]
 
 
-async def play(args: list[Any], cwd: Path, match: Any, toml: Path) -> None:
+async def play(
+    args: list[Any], cwd: Path, match: Any, toml: Path, bot_id: bool = True
+) -> None:
     """``args`` plays ``match`` as a remote bot, and every answer is the bot's own."""
     from fake_remote_platform import TOKEN, FakeRemotePlatform
 
     async with FakeRemotePlatform([match]) as platform:
-        toml.write_text(
-            f'[external_api]\nurl = "{platform.lobby_url}"\nbot_id = "b1"\ntoken = "{TOKEN}"\n'
-        )
+        settings = f'[external_api]\nurl = "{platform.lobby_url}"\ntoken = "{TOKEN}"\n'
+        toml.write_text(settings + ('bot_id = "b1"\n' if bot_id else ""))
         output = await command(
             [*args, "--max-matches", "1"], cwd, timeout=MATCH_TIMEOUT_S
         )
@@ -422,6 +423,10 @@ async def mcp_client(work: Path, **env: str) -> Any:
 
 async def check_rust(work: Path) -> None:
     rust, target = work / "rust", work / "target"
+    license = (REPO / "LICENSE").read_bytes()
+    for crate in rust.glob("chipzen-*"):
+        file = crate / "LICENSE"
+        assert file.is_file() and file.read_bytes() == license, f"no LICENSE in {crate}"
     sdk = target / "debug" / "chipzen-sdk"
     env = {"CARGO_TARGET_DIR": str(target)}
     await command([sdk, "init", "my_bot"], rust)
@@ -443,11 +448,19 @@ async def check_rust(work: Path) -> None:
     assert "Action::Check\n" in code, (
         "the new project's bot no longer checks: change this test"
     )
+    source.write_text(code.replace("Action::Check\n", "Action::Draw(vec![])\n"))
+    try:
+        await command(["cargo", "test", "--quiet"], project, **env)
+    except AssertionError as exc:
+        assert "decide() returned draw, not one of" in str(exc), exc
+    else:
+        raise AssertionError("cargo test passes a bot whose action is not on offer")
     source.write_text(code.replace("Action::Check\n", "Action::Raise(400)\n"))
     await command(["cargo", "build", "--quiet"], project, **env)
     match = poker_match()
     args = [target / "debug" / "bot", "run-external"]
-    await play(args, project, match, project / "chipzen.toml")
+    # The url is enough: no bot_id.
+    await play(args, project, match, project / "chipzen.toml", bot_id=False)
     assert [a["action"] for a in match.answers] == ["raise"] * 3, match.answers
 
 

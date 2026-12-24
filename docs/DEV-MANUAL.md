@@ -860,15 +860,18 @@ exits non-zero on any failure. Categories:
   `from bot import main; main()`, or an `if __name__ == "__main__":`
   block for `python bot.py`. A folder without these passes every other
   check and then never plays after upload (issue #260).
-- **Complete image** (Python SDK): every local file and every installed
-  package the bot imports, and every file it opens while the checks run, is
-  one the `Dockerfile` puts in the image. Your computer has them all; the
-  image has only what the `Dockerfile` copies and installs. Any package may be
-  used: the platform runs your image as it is and installs nothing.
-  These checks (`image_files`, `image_packages`, `image_data`) only read the
-  `Dockerfile`, and cannot follow everything it can do. They warn and never fail,
-  and a warning may be a false alarm. The package check (§4.3) starts the image
-  and decides: `chipzen-sdk validate . --package-check`.
+- **Complete image** (Python and JavaScript SDKs): every local file the bot
+  imports, and every file it opens while the checks run, is one the
+  `Dockerfile` puts in the image. The Python SDK also checks every installed
+  package the bot imports. Your computer has them all; the image has only what
+  the `Dockerfile` copies and installs. Any package may be used: the platform
+  runs your image as it is and installs nothing.
+  These checks (`image_files`, `image_data` and in Python `image_packages`) only
+  read the `Dockerfile`, and cannot follow everything it can do. They warn and
+  never fail, and a warning may be a false alarm. The package check (§4.3) starts
+  the image and decides: `chipzen-sdk validate . --package-check`. The JavaScript
+  SDK follows relative `import` lines and `import("./x.js")` with a plain string,
+  not `require()` or a path that is put together at run time.
 - **Imports** — your bot module imports cleanly under the same Python
   version the platform uses, with only the SDK + your stated deps on the
   path.

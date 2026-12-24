@@ -153,6 +153,9 @@ def _package_json_pin(path: Path) -> str | None:
 
 
 def _cargo_pin(path: Path) -> str | None:
+    if path.suffix != ".toml":  # a manifest inside other text: the template of `init`, a README
+        match = re.search(r'^chipzen-bot = "(.*)"$', path.read_text(encoding="utf-8"), re.MULTILINE)
+        return match.group(1) if match else None
     dependencies = tomllib.loads(path.read_text(encoding="utf-8")).get("dependencies", {})
     dependency = dependencies.get("chipzen-bot")
     return dependency.get("version") if isinstance(dependency, dict) else dependency
@@ -170,12 +173,17 @@ def _cargo_workspace_version(path: Path) -> str:
     return tomllib.loads(path.read_text(encoding="utf-8"))["workspace"]["package"]["version"]
 
 
-# Manifests outside a starters dir that also pin a package from its registry,
+# Files outside a starters dir that also pin a package from its registry,
 # checked whenever they exist (issue #239: the JavaScript reference bot sat on
 # ^0.3.0). The Rust reference bot is not listed yet: it pins 0.3 and the Rust
 # package is at 0.4.0, which is its own change.
 EXTRA_MANIFESTS = {
     NPM_NAME: ("examples/reference-bot-js/package.json",),
+    "chipzen-bot (crates.io)": (
+        "packages/rust/chipzen-sdk/Cargo.toml",
+        "packages/rust/chipzen-sdk/src/scaffold.rs",
+        "packages/rust/README.md",
+    ),
 }
 
 # (package, manifest holding its version, reader of that version, starters dir,
