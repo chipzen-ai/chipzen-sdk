@@ -522,11 +522,10 @@ After `hello`, the server drives the match. Handle each message type:
 | `match_start` | Read `seats` (find your `is_self` seat), `game_config` (blinds, stacks, `num_players`), `turn_timeout_ms` |
 | `round_start` | New hand; `state.your_hole_cards` are your cards |
 | `turn_request` | **Your turn.** Pick an action from `valid_actions`, reply with `turn_action` echoing `request_id` |
-| `turn_result` | An action (yours or opponent's) was applied |
+| `turn_result` | An action (yours or opponent's) was applied. On your own seat, `details.is_timeout: true` means you ran out of time and the server played `check` if legal, else `fold` |
 | `phase_change` | Board advanced (flop/turn/river) |
 | `round_result` | Hand over (`winner_seats`, `payouts`) |
 | `action_rejected` | Your action was illegal; send **one** corrected action with the **same** `request_id` within `remaining_ms` (§6.2.1) |
-| `action_timeout` | You ran out of time; server auto-applied `check` if legal else `fold` |
 | `ping` | Reply `{"type": "pong", "match_id": "<match_id>"}` |
 | `match_end` | Match over (`reason`, `results`); close the match WS |
 | `error` | Diagnostic; `code` + `message` |
@@ -597,8 +596,8 @@ for an action on every tick. Its Layer 2 spec is
 - `turn_request.timeout_ms` is the per-tick deadline plus what is left of your time bank. The
   deadline for remote bots is a pending rules decision (D-02); its value will travel in
   `match_start.game_config` like every other rule-set parameter, so read it from there.
-- A missed tick is not auto-`check`/`fold`: the server plays the Big Bad Bots default action and
-  sends `action_timeout` naming it.
+- A missed tick is not auto-`check`/`fold`: the server plays the Big Bad Bots default action, and
+  your `turn_result` for the tick names it with `details.is_timeout: true`.
 - Everything else in this document (lobby, tokens, match WS, close codes, reconnect) is
   unchanged.
 

@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-24
+
+Minor release. `validate` can test the finished package, and a remote bot comes
+back after an outage of the platform. Bots written for 0.7 keep working without
+changes; `runExternalBot` now throws when it gives up for good, where it used to
+return. Upgrade with `npm install @chipzen-ai/bot@^0.8.0`.
+
 ### Added
 
 - **`validate` can test the finished package.** As its last step it offers to
@@ -671,6 +678,7 @@ and
 
 Apache-2.0.
 
+[0.8.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.8.0
 [0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.7.0
 [0.6.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.6.1
 [0.6.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.6.0

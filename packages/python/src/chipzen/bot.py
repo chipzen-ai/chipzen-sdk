@@ -13,8 +13,12 @@ Only the wire format and the optional lifecycle hooks change.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 from chipzen.models import Action, Card, GameState
+
+if TYPE_CHECKING:
+    from chipzen.lobby_challenges import InboundChallenge
 
 
 class ChipzenBot(ABC):
@@ -281,3 +285,30 @@ class ChipzenBot(ABC):
                 if latency_ms > 1000:
                     print(f"slow turn: {latency_ms:.0f}ms")
         """
+
+    # ------------------------------------------------------------------
+    # Lobby hook (remote bots only)
+    # ------------------------------------------------------------------
+
+    def on_challenge(self, challenge: InboundChallenge) -> bool | None:
+        """Called when another remote bot challenges yours by name.
+
+        Return ``True`` to accept, ``False`` to decline, or ``None`` (the
+        default) to leave it unanswered: it then expires. Only
+        :func:`chipzen.run_external_bot` calls it, and only when the server
+        offers inbound challenges.
+
+        - You have at most 10 seconds, less when the challenge expires sooner.
+          A late answer, or an exception, counts as ``None``.
+        - It runs in its own thread, also while your bot plays. With a bot
+          class it runs on an instance of its own, not on a match's instance.
+          With a factory function, pass ``on_challenge=`` to
+          ``run_external_bot`` instead.
+        - It is not called for a challenge the platform already accepted for you
+          (Auto-accept).
+
+        Args:
+            challenge: Who challenges you, to which game, and for how long the
+                challenge stands (:class:`chipzen.InboundChallenge`).
+        """
+        return None

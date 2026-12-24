@@ -69,6 +69,12 @@ from chipzen.client import (
 from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError
 from chipzen.config import ChipzenConfig, load_chipzen_config, resolve_token
 from chipzen.connect import EnvName, connect_to_chipzen
+from chipzen.lobby_challenges import (
+    INBOUND_CHALLENGES,
+    ChallengeDesk,
+    ChallengeHook,
+    challenge_hook_for,
+)
 from chipzen.lobby_retry import Cause, LobbyClose, LobbyRetry, cause_of_error
 from chipzen.lobby_state import (
     LOBBY_STATE,
@@ -524,6 +530,7 @@ async def _run_lobby_once(
     close: LobbyClose | None = None,
     lobby: LobbyControl | None = None,
     on_lobby_state: LobbyStateCallback | None = None,
+    challenges: ChallengeDesk | None = None,
 ) -> str:
     """Hold ONE lobby connection and dispatch every ``matched`` it delivers.
 
@@ -566,6 +573,8 @@ async def _run_lobby_once(
     ``lobby`` (caller-owned) can send on this connection once the server's
     ``hello`` has offered lobby states. The caller detaches it afterwards.
     ``None`` when the bot does not use it: then the capability is not declared.
+    ``challenges`` (caller-owned) answers inbound challenges. ``None`` when the
+    bot has no hook for them: then the capability is not declared.
 
     ``factory`` is one bot factory for every match, or a ``{game_type:
     factory}`` mapping: then the ``matched`` push's ``game_type`` picks it.
@@ -639,6 +648,7 @@ async def _run_lobby_once(
         liveness = _LobbyLiveness(silence_timeout)
         hello_sent = False  # one client hello per lobby connection
         has_states = False  # this connection opted in to lobby states
+        takes_challenges = False  # this connection opted in to inbound challenges
         while not stop.is_set():
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=_LOBBY_RECV_TIMEOUT_S)
@@ -689,9 +699,11 @@ async def _run_lobby_once(
                     # declare this back in the lobby, and leaves one that did
                     # to ask for it.
                     has_states = lobby is not None and _offers(msg, LOBBY_STATE)
-                    await _send_lobby_client_hello(
-                        ws, client_name, client_version, [LOBBY_STATE] if has_states else []
-                    )
+                    takes_challenges = challenges is not None and _offers(msg, INBOUND_CHALLENGES)
+                    declared = [LOBBY_STATE] if has_states else []
+                    if takes_challenges:
+                        declared.append(INBOUND_CHALLENGES)
+                    await _send_lobby_client_hello(ws, client_name, client_version, declared)
                     if lobby is not None:
                         lobby._attach(ws, offered=has_states)
                     if has_states:
@@ -783,6 +795,8 @@ async def _run_lobby_once(
                 return "evicted"
             elif mtype == LOBBY_STATE and has_states and isinstance(msg.get("state"), str):
                 report_state(on_lobby_state, msg["state"], str(msg.get("reason") or ""))
+            elif takes_challenges and challenges is not None and challenges.handle(ws, msg):
+                pass  # the hook runs beside this loop, so the pongs keep going
             else:
                 logger.debug("lobby: ignoring frame type=%s", mtype)
     return "stopped" if stop.is_set() else "closed"
@@ -884,6 +898,8 @@ async def run_external_bot(
     lobby_silence_timeout: float | None = DEFAULT_LOBBY_SILENCE_TIMEOUT_S,
     lobby: LobbyControl | None = None,
     on_lobby_state: LobbyStateCallback | None = None,
+    on_challenge: ChallengeHook | None = None,
+    on_challenge_update: Callable[[dict], None] | None = None,
 ) -> list[dict]:
     """Run a bot on the Chipzen external-API remote-play path.
 
@@ -970,6 +986,18 @@ async def run_external_bot(
             changes the state itself (another reason; more may be added). Not
             called on a server that does not offer lobby states. It runs on the
             event loop, so keep it short. Only with a ``lobby``.
+        on_challenge: Answers direct challenges from other bots: called with a
+            :class:`chipzen.InboundChallenge`, returns ``True`` to accept,
+            ``False`` to decline or ``None`` to leave it unanswered. Wins over
+            the bot's own :meth:`chipzen.Bot.on_challenge`, which describes the
+            rules. Needed here when ``bot`` is a factory function, because its
+            bot is not known before a match. Without a hook, or on a server
+            that does not offer ``inbound_challenges``, nothing changes on the
+            wire.
+        on_challenge_update: Called with each ``challenge_update`` message: the
+            outcome (``status``, ``detail``) of a challenge this bot sent. Runs
+            in its own thread. Only with an ``on_challenge`` hook, because the
+            server offers both under one capability.
 
     Returns:
         A list of per-match result dicts (``{"match_id", "end"}``), one per
@@ -986,7 +1014,8 @@ async def run_external_bot(
     Raises:
         ValueError: If no token can be resolved, or neither ``url`` nor a
             ``bot_id`` is available to build the lobby URL, or
-            ``on_lobby_state`` is given without a ``lobby``.
+            ``on_lobby_state`` is given without a ``lobby``, or
+            ``on_challenge_update`` without an ``on_challenge`` hook.
         ConnectionRefusedError: If the lobby refused this process for good:
             every attempt was closed before the server's ``hello`` (an invalid
             or revoked token) until the retry budget ran out, or the server
@@ -1034,6 +1063,13 @@ async def run_external_bot(
     ua = user_agent or f"chipzen-sdk-python/{client_version}"
     factory: Callable[[], ChipzenBot] | dict[str, Callable[[], ChipzenBot]]
     factory = _as_game_factories(bot) if isinstance(bot, Mapping) else _as_factory(bot)
+    hook = on_challenge if on_challenge is not None else challenge_hook_for(bot)
+    if hook is None and on_challenge_update is not None:
+        raise ValueError(
+            "run_external_bot(on_challenge_update=...) needs an on_challenge hook too: pass "
+            "on_challenge=..., or override Bot.on_challenge"
+        )
+    challenges = None if hook is None else ChallengeDesk(hook, on_challenge_update)
     results: list[dict] = []
     stop = asyncio.Event()
     fatal: list[BaseException] = []
@@ -1076,6 +1112,7 @@ async def run_external_bot(
                 close=close,
                 lobby=lobby,
                 on_lobby_state=on_lobby_state,
+                challenges=challenges,
             )
         except (OSError, websockets.WebSocketException) as exc:
             # connect() itself failed, or a send did.
@@ -1126,6 +1163,8 @@ async def run_external_bot(
         match_tasks[:] = [t for t in match_tasks if not t.done()]
 
     # --- Teardown: never orphan an in-flight match task --------------------
+    if challenges is not None:
+        await challenges.close()
     await _drain_and_cancel(match_tasks)
     if fatal:
         # A bot.decide() error under safe_mode=False — re-raise so the process

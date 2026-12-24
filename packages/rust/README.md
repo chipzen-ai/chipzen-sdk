@@ -65,7 +65,7 @@ Add the dep:
 
 ```toml
 [dependencies]
-chipzen-bot = "0.6"
+chipzen-bot = "0.7"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 

@@ -148,7 +148,7 @@ A seat **misses** a tick when no acceptable answer arrives within `timeout_ms`. 
 - **The late answer is dropped.** It is never applied to a later tick. A `turn_action` carrying the `request_id` of a tick that has already resolved is dropped silently, as any unsolicited action is (Layer 1 §12.2).
 - **The bank is spent**, on a disconnect too: the server waits out the full `timeout_ms` either way.
 - **The tick plays the default action (provisional, D-01):** the seat's previous tick's action if that was `block`, `move_in` or `move_out`, otherwise `idle`. So a seat that was holding a block keeps blocking, and a seat that was walking keeps walking, rather than dropping its guard for one tick of network jitter.
-- The server sends `action_timeout` with `auto_action` set to the action it applied, and the seat's `turn_result` for the tick carries `details.is_timeout: true` (§4.5).
+- No separate frame reports the miss (Layer 1 §8.12). The seat's `turn_result` for the tick names the action the server applied and carries `details.is_timeout: true` (§4.5).
 - A miss is not a rules violation. It does count toward the disconnect forfeit (§3.9).
 
 Gear-up calls default too, when no acceptable answer arrives in time: the **first body on the offer**, a **bid of 0**, and an **empty fitting**.
@@ -190,7 +190,7 @@ The next `turn_request.state` is authoritative. `turn_result` is a convenience f
 - **Any answer resets the count**, including one that is rejected or corrected. The check runs after each tick and only while both fighters are standing, so a KO on the same tick takes precedence.
 - **Match forfeit: 2 forfeited rounds (provisional, D-03).** A seat that has forfeited that many rounds forfeits the match, and the opponent wins it however many rounds either had won.
 - If both seats run out of grace on the same tick, the round has no winner and both are charged a forfeit. If both forfeit the match at once, the match is a **no-contest**: it has no winner and no coin flip. How `match_end` encodes a no-contest is open (§4.8).
-- **Reconnecting** follows Layer 1 §11 unchanged: the seat reconnects, receives `reconnected`, and if a tick is in flight, `reconnected.pending_request` is that tick's `turn_request` with the time remaining. Play resumes on the next tick. Gear-up calls have no grace rule; a disconnected seat's gear-up calls are held to their timeout, then take their defaults.
+- **Reconnecting** follows Layer 1 §11 and is for remote bots; an uploaded bot's reconnect is refused. No `reconnected` frame is sent (Layer 1 §8.15). If a tick is in flight, its `turn_request` is sent again with the same `request_id` and `timeout_ms` set to the time remaining. Otherwise play resumes on the next tick. Gear-up calls have no grace rule; a disconnected seat's gear-up calls are held to their timeout, then take their defaults.
 
 ### 3.10 `session_control` pause and resume
 
