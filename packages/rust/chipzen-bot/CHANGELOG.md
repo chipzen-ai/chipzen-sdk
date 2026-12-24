@@ -14,10 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Some(true)` to accept, `Some(false)` to decline, `None` to let it expire. Return
   `true` from the new `Bot::answers_challenges` as well: Rust cannot see that a
   default method was replaced. `Bot::on_challenge_update` gets the outcome of the
-  challenges your bot sent. See DEV-MANUAL section 2.7.
+  challenges your bot sent. See DEV-MANUAL section 2.7. For a game with its own
+  clock, such as chess, `challenge.decision_timeout_ms` is `None` and `rule_set_id`,
+  `window_ms`, `bank_ms` and `ply_cap` describe the clock.
 - **The lobby is told which client is connected** (#282): `run_external_bot` sends one
   `hello` with the client's name, version and the lobby capabilities it uses, after
   the server's.
+- **The lobby is told which games the bot plays**: `run_external_bot` sends
+  `supported_games` in that `hello` too, when you set it. Without it the platform
+  refuses a challenge to a game with its own clock.
 
 ### Changed
 
@@ -32,6 +37,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After 5 replaced answers on a connection, Rust's own message for a panic inside
   `decide()` is no longer printed. For that the SDK wraps the panic hook at that
   moment. Panics elsewhere are still printed.
+
+### Fixed
+
+- **`run_external_bot` uses `[external_api].url` from `chipzen.toml` without a
+  `bot_id`.** It stopped with an error that asked for that same url.
+- **`run_conformance_checks` fails a bot that returns an action that is not on
+  offer**, and names the action and the offer. It passed, because the SDK sends a
+  safe action instead. `cargo test` can now fail for a bot that passed before.
+  The questions are poker hands, so a bot for another game must answer those too.
+- The published crate contains the LICENSE file.
 
 ## [0.7.0] — 2026-12-24
 

@@ -135,7 +135,9 @@ installs `chipzen-bot` from PyPI.
 
 **Added a file?** The image holds only what the `Dockerfile` copies. If your bot
 needs another file (a second module, a table, a model), check that a `COPY` line
-covers it, or the bot fails on the platform and not on your computer.
+covers it, or the bot fails on the platform and not on your computer. In Python,
+`chipzen-sdk validate .` warns about a file that seems to be missing, and
+`chipzen-sdk validate . --package-check` starts the image to find out.
 
 The image must run as a non-root user, or review rejects it. The starter's
 Dockerfile already sets one. Check it:

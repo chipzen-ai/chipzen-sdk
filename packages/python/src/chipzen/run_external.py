@@ -1,8 +1,6 @@
 """``chipzen run-external`` CLI wrapper for external-API bots.
 
-Implements the External-API Issue 25 spec
-(``management/ophir-track/external-api-issue-breakdown.md`` §25,
-chipzen-ai/chipzen-sdk#44). Wraps the boilerplate of "load config,
+Implements chipzen-ai/chipzen-sdk#44 (External-API Issue 25). Wraps the boilerplate of "load config,
 connect, run bot" so a dev's main loop is just::
 
     chipzen run-external my_bot.py
@@ -16,7 +14,8 @@ The wrapper:
    chipzen-ai/chipzen-sdk#43) when no explicit ``url`` is set in
    ``chipzen.toml``.
 3. Dynamically imports the user's bot module from a filesystem path
-   using :func:`importlib.util.spec_from_file_location` — the dev
+   using :func:`importlib.util.spec_from_file_location`, with the bot's
+   folder first on ``sys.path``, as ``python bot.py`` has it. The dev
    doesn't have to fight ``PYTHONPATH`` or build a package.
 4. Discovers the :class:`chipzen.Bot` subclass defined in that file
    (single subclass auto-selected; multiple subclasses require
@@ -65,6 +64,7 @@ from typing import Iterable
 from urllib.parse import urlsplit
 
 from chipzen.bot import ChipzenBot
+from chipzen.client import own_games
 from chipzen.config import ChipzenConfig, ChipzenConfigError, load_chipzen_config
 from chipzen.connect import ENV_NAMES, ConnectionConfig, connect_to_chipzen
 from chipzen.external import run_external_bot
@@ -86,10 +86,13 @@ _SYNTHETIC_MODULE_PREFIX = "chipzen_user_bot_"
 
 
 def _load_bot_module(bot_file: Path) -> object:
-    """Load a Python file as a module without putting it on ``sys.path``.
+    """Load a Python file as a module, with its folder on ``sys.path``.
 
-    Uses ``importlib.util.spec_from_file_location`` so the bot file
-    works regardless of cwd / ``PYTHONPATH``. The module is registered
+    So the bot can import the files and packages beside it, whatever the
+    current directory is. The folder stays on the path, because ``decide()``
+    may import too. It comes last, unlike with ``python bot.py``: a file beside
+    the bot must not replace a module that the bot or the SDK imports later,
+    such as python-chess for a bot named ``chess.py``. The module is registered
     under a synthetic name in :data:`sys.modules` so repeated calls
     (e.g. in tests) don't trip ``importlib``'s dedupe logic.
 
@@ -125,6 +128,7 @@ def _load_bot_module(bot_file: Path) -> object:
             "Ensure the file ends in .py and is readable."
         )
 
+    sys.path.append(str(bot_file.resolve().parent))
     module = importlib.util.module_from_spec(spec)
     # Register BEFORE exec so the module can reference itself by name
     # (e.g. via ``sys.modules[__name__]`` patterns or by importing
@@ -632,8 +636,9 @@ def run_external_cli(args: list[str] | None = None) -> None:
                 config=config,
                 safe_mode=parsed.safe_mode,
                 max_matches=parsed.max_matches,
-                # A factory hides the bot's own hook, so hand it over.
+                # A factory hides the bot's own hook and its game, so hand them over.
                 on_challenge=own_challenge_hook(bot_instance),
+                supported_games=own_games(bot_instance),
             )
         )
     except KeyboardInterrupt:

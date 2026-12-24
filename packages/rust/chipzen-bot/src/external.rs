@@ -46,8 +46,8 @@ use crate::client::{
 };
 use crate::close_codes::protocol_close_log;
 use crate::config::{
-    _flag_file_or_env, load_chipzen_config, resolve_token, ChipzenConfig, BOT_ID_ENV_VAR,
-    TOKEN_ENV_VAR,
+    _flag_file_or_env, load_chipzen_config, resolve_token, resolve_url, ChipzenConfig,
+    BOT_ID_ENV_VAR, TOKEN_ENV_VAR,
 };
 use crate::connect::{connect_to_chipzen, EnvName};
 use crate::error::Error;
@@ -225,10 +225,11 @@ pub struct RunExternalOptions {
     pub max_matches: Option<u64>,
     /// Override the WS `User-Agent`. Defaults to `chipzen-sdk-rust/<version>`.
     pub user_agent: Option<String>,
-    /// The games this client can actually play, declared in each per-match
-    /// `hello` as `supported_games`. `None` (the default) omits the field,
-    /// which the platform reads as "poker only", so the default `hello` is
-    /// unchanged; an empty list is sent as is. See
+    /// The games this client can actually play, declared in the lobby `hello`
+    /// and in each per-match `hello` as `supported_games`. `None` (the default)
+    /// omits the field, which the platform reads as "poker only", so the default
+    /// `hello` is unchanged. An empty list is left out in the lobby and sent as
+    /// is to a match. See
     /// [`crate::RunBotOptions::supported_games`].
     pub supported_games: Option<Vec<String>>,
     /// How long the lobby may go without receiving any frame before the SDK
@@ -273,8 +274,8 @@ pub struct RunExternalArgs {
     /// `--no-safe-mode` sets this to `false` (let a `decide()` panic crash
     /// the process). Defaults to `true`.
     pub safe_mode: bool,
-    /// The games this bot can actually play, declared in each per-match
-    /// `hello` as `supported_games`. Unlike the flags above this is usually
+    /// The games this bot can actually play, declared in the lobby `hello` and in
+    /// each per-match `hello` as `supported_games`. Unlike the flags above this is usually
     /// fixed in your bot's code rather than read from the command line.
     /// `None` (the default) omits the field ("poker only"). See
     /// [`RunExternalOptions::supported_games`].
@@ -425,8 +426,8 @@ impl LobbyTransport for WsTransport {
 ///
 /// # Errors
 ///
-/// * [`Error::Protocol`] if no token can be resolved, neither `url` nor a
-///   `bot_id` is available to build the lobby URL, or `lobby_silence_timeout`
+/// * [`Error::Protocol`] if no token can be resolved, neither a `url` nor a
+///   `bot_id` is given or in `chipzen.toml`, or `lobby_silence_timeout`
 ///   is `After(Duration::ZERO)`.
 /// * [`Error::RetriesExhausted`] if the lobby refused every try, for example
 ///   because the token is not valid, until the retry budget ran out. A lobby
@@ -467,16 +468,23 @@ where
     };
 
     // --- Resolve lobby URL + token + retry policy --------------------------
-    let (lobby_url, policy, resolved_token) = if let Some(url) = options.url {
+    let bot_id = options
+        .bot_id
+        .clone()
+        .or_else(|| config.as_ref().and_then(|c| c.bot_id.clone()))
+        .filter(|s| !s.is_empty());
+    // A url in chipzen.toml is complete, so it needs no bot_id. With a bot_id,
+    // connect_to_chipzen() below prefers that url too.
+    let url = options.url.or_else(|| match bot_id {
+        Some(_) => None,
+        None => resolve_url(None, config.as_ref()).filter(|s| !s.is_empty()),
+    });
+    let (lobby_url, policy, resolved_token) = if let Some(url) = url {
         let policy = options.retry_policy.unwrap_or_default();
         let token = resolve_token(options.token.as_deref(), config.as_ref());
         (url, policy, token)
     } else {
-        let bot_id = options
-            .bot_id
-            .clone()
-            .or_else(|| config.as_ref().and_then(|c| c.bot_id.clone()));
-        let Some(bot_id) = bot_id.filter(|s| !s.is_empty()) else {
+        let Some(bot_id) = bot_id else {
             return Err(Error::Protocol(
                 "run_external_bot() needs a lobby URL. Set url, or bot_id (or \
                  [external_api].bot_id / url in chipzen.toml)."
@@ -803,12 +811,17 @@ where
                     };
                     // Declare only what this session handles. A failed send means
                     // the socket is closed: read on, as for the pong.
-                    let hello = json!({
+                    let mut hello = json!({
                         "type": "hello",
                         "client_name": session.client_name,
                         "client_version": session.client_version,
                         "capabilities": declared,
                     });
+                    // Left out when empty: the server reads that as "poker only".
+                    if let Some(games) = session.supported_games.as_ref().filter(|g| !g.is_empty())
+                    {
+                        hello["supported_games"] = json!(games);
+                    }
                     let _ = writer.send(hello.to_string()).await;
                 }
             }

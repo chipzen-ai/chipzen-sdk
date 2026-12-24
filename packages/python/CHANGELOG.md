@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`run-external` finds the files beside your bot.** A bot that imports a helper file
+  or a package from its own folder stopped with "No module named ...", although
+  `validate` and `python bot.py` ran it. It also works from another directory. An installed or
+  standard module with the same name wins over the file.
+- **`chipzen.toml` works on Python 3.10 after a plain install.** `tomli`, which reads
+  it there, is now installed with the package.
+- **The package contains its licence**, the repo's `LICENSE` file.
 - **The package check fails a bot whose `decide()` crashes** (#367). The SDK
   answers in place of such a bot, and `validate` called it "ready to upload". The
   check now fails and gives the reason, also for an image with an older SDK.
@@ -20,9 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`validate --package-check` ends with exit code 1 when the check cannot run**
   (#372), for example without Docker, and says so. It ended with 0, which a script
   reads as passed. Without the option it is still a skip.
+- **`validate` looks at where the Dockerfile copies the bot's own modules**, so it also notices a
+  module copied to a folder the bot does not import from. It reads quoted names, simple
+  variables, renames and heredocs, and a `COPY` it cannot read no longer stops it.
 
 ### Changed
 
+- **`image_files`, `image_packages` and `image_data` warn and never fail.** 0.10.0 failed a bot
+  when its Dockerfile seemed to leave out a file or a package, and refused some that work. The
+  warning names what may be missing and the likely fix; `validate . --package-check` starts the
+  image and decides.
 - **`validate` also asks a poker bot a question at a table of three players** (#369),
   in the folder checks and in the package check, which starts the bot a second time
   for it. A bot that crashes with more than one opponent now fails.
@@ -41,6 +55,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`run_external_bot` tells the lobby which games the bot plays**
+  (`supported_games` in the lobby client `hello`), so the platform can refuse a
+  match your client cannot play before it starts. A `ChessBot`, `FogOfWarBot` or
+  `BigBadBotsBot`, a `{game_type: bot}` mapping and `chipzen run-external` do this
+  by themselves. A factory function is called once before connecting, to see which
+  game its bots play; the first match gets that bot. A poker bot sends the same
+  frames as before.
+- **`chipzen-sdk --version`** prints the installed version of the package.
 - **`init --template bigbadbots` starts a Big Bad Bots bot** (#328). It writes the
   Rusher starter, ready for `validate`, with the log-cap wrapper as the image's
   ENTRYPOINT. The links in that starter's README work in a new project.
@@ -50,7 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `on_challenge_update=` for the outcome of challenges your bot sent. A bot
   without a hook sends and receives exactly what it did before, and so does any
   bot on a server that does not offer `inbound_challenges`. See DEV-MANUAL
-  section 2.7.
+  section 2.7. For a game with its own clock, such as chess,
+  `challenge.decision_timeout_ms` is `None` and `rule_set_id`, `window_ms`,
+  `bank_ms` and `ply_cap` describe the clock.
 - **`LobbyControl`: stay connected without being in the lobby** (#284).
   `run_external_bot(..., lobby=LobbyControl())` gives your code `enter_lobby()`
   and `leave_lobby()`, and `on_lobby_state=` is called with each state. A bot

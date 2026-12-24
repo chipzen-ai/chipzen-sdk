@@ -7,10 +7,8 @@ fully-populated :class:`ConnectionConfig` containing the resolved
 ``url``, ``token``, and ``retry_policy``, ready to hand off to
 :func:`chipzen.external.run_external_bot`.
 
-External-API issue breakdown reference:
-``management/ophir-track/external-api-issue-breakdown.md`` (Issue 24,
-chipzen-ai/chipzen-sdk#43). Depends on Issue 23
-(chipzen-ai/chipzen-sdk#42) for the ``chipzen.toml`` discovery /
+Implements chipzen-ai/chipzen-sdk#43 (External-API Issue 24). Depends on
+Issue 23 (chipzen-ai/chipzen-sdk#42) for the ``chipzen.toml`` discovery /
 precedence pattern this helper extends.
 
 Environment → URL mapping

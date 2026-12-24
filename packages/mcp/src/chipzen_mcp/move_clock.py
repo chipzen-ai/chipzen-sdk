@@ -22,6 +22,9 @@ can work out every deadline of the game.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 #: The own moves a game is planned for.
 PLANNED_MOVES = 40
 
@@ -47,3 +50,31 @@ def move_budget_ms(
     spent = max(0, window_ms + bank_ms - timeout_ms)
     budget = max(soft - spent, window_ms - margin_ms)
     return max(0, min(budget, timeout_ms - margin_ms))
+
+
+#: What a rule set's clock is on the wire: beside a challenge, in place of
+#: ``decision_timeout_ms``.
+RULE_SET_FIELDS = ("rule_set_id", "window_ms", "bank_ms", "ply_cap")
+
+
+def rule_set_clock(fields: Mapping[str, Any]) -> dict[str, Any]:
+    """The rule set named in ``fields``, with a sentence about its clock in ``clock``.
+
+    Empty when ``fields`` has none of it. A field of another type is left out.
+    """
+    shown: dict[str, Any] = {}
+    for name in RULE_SET_FIELDS:
+        value = fields.get(name)
+        kind = str if name == "rule_set_id" else int
+        if isinstance(value, kind) and not isinstance(value, bool):
+            shown[name] = value
+    parts = []
+    if "window_ms" in shown:
+        parts.append(f"{shown['window_ms'] / 1000:g} s free for each move")
+    if "bank_ms" in shown:
+        parts.append(f"{shown['bank_ms'] / 1000:g} s in reserve for the whole game")
+    if "ply_cap" in shown:
+        parts.append(f"at most {shown['ply_cap']} moves, both players counted")
+    if parts:
+        shown["clock"] = ", ".join(parts)
+    return shown

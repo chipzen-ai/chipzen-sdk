@@ -93,7 +93,7 @@ describe("scaffoldBot", () => {
     expect(source).toMatch(/class\s+MyBot\s+extends\s+Bot\b/);
     expect(source).toMatch(/decide\s*\(/);
     expect(source).toMatch(/export\s+async\s+function\s+main\s*\(/);
-    expect(source).toMatch(/if \(import\.meta\.main[^)]*\) \{\s*await main\(\);/);
+    expect(source).toMatch(/if \(isProgram\) \{\s*await main\(\);/);
   });
 
   it("scaffolded Dockerfile is the IP-protected Bun-compile multi-stage build", async () => {

@@ -96,10 +96,14 @@ def test_a_poker_agents_instructions_do_not_mention_chess() -> None:
 
 
 async def test_the_readme_lists_every_tool() -> None:
-    names = {tool.name for tool in await build_server(TurnRegistry()).list_tools()}
+    config = McpConfig(token="cz_extbot_x", bot_id="b1", supported_games=("poker", "chess"))
+    poker = {tool.name for tool in await build_server(TurnRegistry()).list_tools()}
+    names = {tool.name for tool in await build_server(TurnRegistry(), None, config).list_tools()}
     readme = (PACKAGE_DIR / "README.md").read_text(encoding="utf-8")
     assert set(re.findall(r"^\| `(\w+)` \| (?:read|write) \|", readme, flags=re.MULTILINE)) == names
-    assert len(names) == 16 and _prose("README.md").count("sixteen") == 2
+    assert names - poker == {"check_my_bot"} and len(poker) == 16
+    prose = _prose("README.md")
+    assert (prose.count("sixteen"), prose.count("seventeen")) == (2, 1)
 
 
 def test_the_readme_names_the_sdk_version_that_is_installed() -> None:

@@ -39,7 +39,9 @@ docker save my-bot:v1 | gzip > my-bot.tar.gz
 
 Added a `.py` file next to `bot.py`? The `Dockerfile` takes it along. Any other
 file (a table, a model, a subfolder) needs its own `COPY` line in the last stage
-of the `Dockerfile`: a file that is not copied is not in the image.
+of the `Dockerfile`: a file that is not copied is not in the image. `validate`
+warns when a file seems to be missing; that can be a false alarm, and
+`chipzen-sdk validate . --package-check` starts the image to find out.
 
 5. Upload `my-bot.tar.gz` through the Chipzen web UI. The platform runs a
    short automatic review (a scripted mini-match), and the bot becomes

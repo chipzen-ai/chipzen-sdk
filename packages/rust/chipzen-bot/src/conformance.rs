@@ -9,8 +9,9 @@
 //! bot on protocol grounds. It does NOT mean the bot is good.
 
 use crate::bot::Bot;
-use crate::client::{_run_session, MessageReader, MessageWriter, SessionContext};
+use crate::client::{run_session_with, MessageReader, MessageWriter, SessionContext};
 use crate::error::Error;
+use crate::replaced::ReplacedAnswers;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -558,7 +559,8 @@ fn extract_turn_actions(sent: &[String]) -> Vec<(String, Value)> {
 
 /// Outcome of `drive_session` — either the captured writer if the
 /// session completed cleanly, or a `Severity::Fail` diagnostic if the
-/// timeout fired or the inner future returned an error.
+/// timeout fired, the inner future returned an error, or the bot returned an
+/// action that was not on offer (in a match the SDK sends another one instead).
 enum DriveOutcome {
     Completed(Vec<String>),
     Failed { fail_message: String },
@@ -584,7 +586,8 @@ async fn drive_session_with<B: Bot>(
     };
     let mut writer = CapturingWriter::default();
 
-    let session_future = _run_session(&mut reader, &mut writer, bot, &context);
+    let mut replaced = ReplacedAnswers::new(None, None);
+    let session_future = run_session_with(&mut reader, &mut writer, bot, &context, &mut replaced);
     let result = tokio::time::timeout(timeout, session_future).await;
 
     match result {
@@ -598,6 +601,11 @@ async fn drive_session_with<B: Bot>(
             fail_message: format!("session returned {e:?}"),
         },
         Ok(Ok(_match_end)) => {
+            if let Some(reason) = replaced.not_offered {
+                return DriveOutcome::Failed {
+                    fail_message: format!("got an action that is not on offer: {reason}"),
+                };
+            }
             let sent = writer
                 .sent
                 .lock()
@@ -913,6 +921,9 @@ pub const SCENARIO_NAMES: &[&str] = &[
 /// Drive `bot` through every conformance scenario and return per-check
 /// verdicts. The bot instance is consumed (passed by value) — matches
 /// the production usage shape where `run_bot` also takes ownership.
+///
+/// A bot that returns an action that is not in `valid_actions` fails the
+/// scenario. Raise amounts are not checked.
 ///
 /// Note on hung bots: the timeout uses `tokio::time::timeout` which
 /// cancels at await points inside the session loop. A bot whose

@@ -44,6 +44,8 @@ from chipzen import Action, Bot, GameState
 from chipzen.bot import ChipzenBot
 
 from chipzen_mcp.config import McpConfig
+from chipzen_mcp.game_check import GameCheck
+from chipzen_mcp.move_clock import RULE_SET_FIELDS, rule_set_clock
 
 logger = logging.getLogger("chipzen_mcp.bridge")
 
@@ -250,6 +252,8 @@ class TurnRegistry:
         self._lock = threading.Lock()
         self._turn_available = threading.Condition(self._lock)
         self._matches: dict[str, _MatchRecord] = {}
+        #: Matches that no tool shows: those that are, or may be, the platform's check.
+        self._hidden: dict[str, _MatchRecord] = {}
         #: Monotonic counter stamped onto each result as it lands, so
         #: ``last_result()`` can pick the most-recently-produced result
         #: across matches instead of the first in insertion order.
@@ -263,6 +267,13 @@ class TurnRegistry:
         """Next monotonic result rank. Caller MUST hold ``self._lock``."""
         self._result_counter += 1
         return self._result_counter
+
+    def _record(self, match_id: str) -> _MatchRecord:
+        """The match's record, made if it is new. Caller MUST hold ``self._lock``."""
+        hidden = self._hidden.get(match_id)
+        if hidden is not None:
+            return hidden
+        return self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
 
     # -- written by the session thread (BridgeBot hooks) -------------------
 
@@ -285,7 +296,7 @@ class TurnRegistry:
         ``game_type`` is given by the bridges of every game but poker.
         """
         with self._lock:
-            record = self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
+            record = self._record(match_id)
             if rated is not None:
                 record.rated = rated
             if turn_timeout_ms is not None:
@@ -317,7 +328,9 @@ class TurnRegistry:
         Returns the id of that other match, and then forgets ``match_id``.
         """
         with self._lock:
-            offered = self._matches.pop(match_id, None) or _MatchRecord(match_id=match_id)
+            offered = self._record(match_id)
+            self._matches.pop(match_id, None)
+            self._hidden.pop(match_id, None)
             live = self._live_step_match()
             if live is not None:
                 return live.match_id
@@ -325,6 +338,19 @@ class TurnRegistry:
             offered.seat_closed = False
             self._matches[match_id] = offered
             return None
+
+    def hide(self, match_id: str) -> None:
+        """Show a match in no tool, whatever is reported about it, until it is taken on."""
+        with self._lock:
+            record = self._record(match_id)
+            self._matches.pop(match_id, None)
+            self._hidden[match_id] = record
+
+    def forget(self, match_id: str) -> None:
+        """Drop a match that is not the agent's."""
+        with self._lock:
+            self._matches.pop(match_id, None)
+            self._hidden.pop(match_id, None)
 
     def close_seat(self, match_id: str) -> None:
         """The SDK no longer plays this step game."""
@@ -339,7 +365,7 @@ class TurnRegistry:
     ) -> None:
         """Record the gateway-connection state of one match (see MATCH_CONN_*)."""
         with self._lock:
-            record = self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
+            record = self._record(match_id)
             record.connection = state
             record.reconnect_attempt = attempt
 
@@ -360,9 +386,7 @@ class TurnRegistry:
                 pending.cancelled = True
                 pending.event.set()
                 return pending
-            record = self._matches.setdefault(
-                snapshot.match_id, _MatchRecord(match_id=snapshot.match_id)
-            )
+            record = self._record(snapshot.match_id)
             decision = record.decisions.get(snapshot.request_id)
             if decision is not None:
                 pending.action = Action.move(decision.move)
@@ -494,13 +518,13 @@ class TurnRegistry:
 
     def record_round_result(self, match_id: str, result: dict[str, Any]) -> None:
         with self._lock:
-            record = self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
+            record = self._record(match_id)
             record.last_round_result = result
             record.result_seq = self._next_result_seq()
 
     def record_match_end(self, match_id: str, end: dict[str, Any]) -> None:
         with self._lock:
-            record = self._matches.setdefault(match_id, _MatchRecord(match_id=match_id))
+            record = self._record(match_id)
             record.match_end = end
             # Set by the SDK at the games whose lost connection it can tell
             # from a result (chipzen-bot newer than 0.8.1); absent otherwise.
@@ -933,10 +957,21 @@ class PendingChallenges:
             "challenger_rating": challenge.challenger_rating,
             "game_type": challenge.game_type,
         }
+        if challenge.game_type != POKER:
+            entry["rated"] = challenge.rated is True
+            entry.update(
+                rule_set_clock({name: getattr(challenge, name, None) for name in RULE_SET_FIELDS})
+            )
         with self._lock:
             self._drop_expired()
             expires_at = self._clock() + challenge.expires_in_seconds
             self._waiting[challenge.challenge_id] = (expires_at, entry)
+
+    def game_type(self, challenge_id: str) -> str | None:
+        """The game of a challenge that still waits, or ``None`` if it was not pushed."""
+        with self._lock:
+            waiting = self._waiting.get(challenge_id)
+            return None if waiting is None else str(waiting[1]["game_type"])
 
     def discard(self, challenge_id: str) -> None:
         """Forget a challenge that no longer waits for an answer."""
@@ -984,6 +1019,10 @@ class SdkLogTap(logging.Handler):
         #: The match of the latest ``matched`` push. The SDK logs it right
         #: before it makes that match's bot, on the same thread.
         self.matched_id = ""
+        #: Whether that push called the match rated, if it said so.
+        self.matched_rated: bool | None = None
+        #: Told the id of each match whose connection was lost.
+        self.connection_lost: Callable[[str], None] = lambda _match_id: None
 
     # -- template routes ----------------------------------------------------
     # Emitted by every supported SDK (chipzen-bot >= 0.3.0).
@@ -1051,15 +1090,18 @@ class SdkLogTap(logging.Handler):
             elif template == self.T_MATCHED and args:
                 self.matched_id = str(args[0])
                 rated = args[1] if len(args) >= 2 and isinstance(args[1], bool) else None
+                self.matched_rated = rated
                 self._registry.match_started(str(args[0]), rated=rated)
             elif template == self.T_GATEWAY_CONNECTING and args:
                 self._registry.set_match_connection(str(args[0]), MATCH_CONN_CONNECTED)
             elif template == self.T_MATCH_RECONNECTING and args:
+                self.connection_lost(str(args[0]))
                 attempt_n = int(args[2]) if len(args) >= 3 else None
                 self._registry.set_match_connection(
                     str(args[0]), MATCH_CONN_RECONNECTING, attempt=attempt_n
                 )
             elif template == self.T_MATCH_ABANDONED and args:
+                self.connection_lost(str(args[0]))
                 self._registry.set_match_connection(str(args[0]), MATCH_CONN_ABANDONED)
         except Exception:  # noqa: BLE001 - a tap must never break SDK logging
             self.handleError(record)
@@ -1072,6 +1114,9 @@ class SdkLogTap(logging.Handler):
 #: How long ``stop()`` lets in-flight work unwind inside the session loop
 #: before cancelling stragglers (mirrors the SDK's own teardown grace).
 DEFAULT_STOP_DRAIN_GRACE_S = 5.0
+
+#: How long ``stop()`` waits for the bot to be taken out of the rated queues.
+LEAVE_QUEUE_GRACE_S = 3.0
 
 
 class ExternalSession:
@@ -1115,6 +1160,12 @@ class ExternalSession:
         self._presence = SessionPresence()
         self._tap = SdkLogTap(registry, self._presence)
         self.pending_challenges = PendingChallenges()
+        self.game_check = GameCheck()
+        self._tap.connection_lost = self.game_check.connection_lost
+        # It uses the HTTP client of the queue, which imports this module.
+        from chipzen_mcp.rated_wait import RatedWaits
+
+        self.rated_waits = RatedWaits(config)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop_event: asyncio.Event | None = None
         self._loop_ready = threading.Event()
@@ -1131,6 +1182,7 @@ class ExternalSession:
         self._error = None
         # A previous stop() closed the registry; put it back in service.
         self._registry.reopen()
+        self.rated_waits.reopen()
         self._presence.transition(LOBBY_STARTING, "session thread starting")
         sdk_logger = logging.getLogger(SDK_LOGGER_NAME)
         # The tap feeds on INFO-level SDK events; an embedding app that never
@@ -1166,6 +1218,8 @@ class ExternalSession:
             hostage.
         """
         self._stop_requested.set()
+        # Before the registry and the sockets: a wait that goes on could join again.
+        self.leave_queues(min(timeout, LEAVE_QUEUE_GRACE_S))
         thread = self._thread
         stopped = True
         if thread is not None and thread.is_alive():
@@ -1189,6 +1243,14 @@ class ExternalSession:
         logging.getLogger(SDK_LOGGER_NAME).removeHandler(self._tap)
         return stopped
 
+    def leave_queues(self, timeout: float = 0.0) -> None:
+        """Let no tool call or wait join any more, and take the bot out of the queues.
+
+        Called as soon as the host is gone: a tool call that still hangs must not hold
+        it up. Safe to call again, to give the requests ``timeout`` seconds.
+        """
+        self.rated_waits.close(timeout)
+
     # -- session thread ------------------------------------------------------
 
     def _run(self) -> None:
@@ -1209,6 +1271,7 @@ class ExternalSession:
             asyncio.set_event_loop(None)
             loop.close()
             self._presence.session_over("session thread exited")
+            self.rated_waits.close()
 
     async def _main(self) -> None:
         """Run the session, racing it against the cooperative stop signal."""
@@ -1271,12 +1334,17 @@ class ExternalSession:
 
         def poker() -> BridgeBot:
             match_game.set(POKER)
+            self.rated_waits.match_started(POKER, self._tap.matched_rated)
             return BridgeBot(self._registry)
 
         def move_game(game_type: str) -> Callable[[], ChipzenBot]:
             def make() -> ChipzenBot:
                 match_game.set(game_type)
-                return make_move_bridge(game_type, self._registry, match_id=self._tap.matched_id)
+                match_id = self._tap.matched_id
+                if self._tap.matched_rated is False and self.game_check.may_be_running(game_type):
+                    return self._perhaps_a_check(game_type, match_id)
+                self._take_step_match(match_id, game_type)
+                return make_move_bridge(game_type, self._registry, match_id=match_id)
 
             return make
 
@@ -1285,28 +1353,53 @@ class ExternalSession:
             # Not a mapping, so that a match of any other game still reaches
             # the platform, which refuses it because it was not declared.
             return poker
-        return {
-            game: poker if game == POKER else self._one_at_a_time(game, move_game(game))
-            for game in games
-        }
+        return {game: poker if game == POKER else move_game(game) for game in games}
 
-    def _one_at_a_time(
-        self, game_type: str, make: Callable[[], ChipzenBot]
-    ) -> Callable[[], ChipzenBot]:
-        """``make``, for a game that only one match at a time is played of.
+    def _take_step_match(self, match_id: str, game_type: str) -> bool:
+        """Take on a match of a game that only one match at a time is played of.
 
         Each of these matches has its own clock, and one agent cannot serve two.
+        ``False``: another one is being played, and this one is dropped.
         """
+        live = self._registry.take_step_match(match_id, game_type)
+        # The SDK makes the match's task right after its bot. It exists when this
+        # runs, and has not started yet.
+        loop = self._loop or asyncio.get_running_loop()
+        loop.call_soon_threadsafe(self._settle_step_match, match_id, live)
+        if live is None:
+            self.rated_waits.match_started(game_type, self._tap.matched_rated)
+        return live is None
 
-        def make_one() -> ChipzenBot:
-            match_id = self._tap.matched_id
-            live = self._registry.take_step_match(match_id, game_type)
-            # The SDK makes the match's task right after its bot. It exists when
-            # this runs, and has not started yet.
-            asyncio.get_running_loop().call_soon(self._settle_step_match, match_id, live)
-            return make()
+    def _perhaps_a_check(self, game_type: str, match_id: str) -> ChipzenBot:
+        """The bot of a match that can be the platform's check or a real match.
 
-        return make_one
+        Its first frame says which. Until then it does not count as the one match.
+        """
+        from chipzen_mcp.move_bridge import make_move_bridge
+
+        settled: list[bool] = []
+        self._registry.hide(match_id)
+        self.game_check.expect(match_id)
+
+        def is_ours(is_check: bool) -> bool:
+            """Called once: whether this server plays the match, and not the agent."""
+            settled.append(is_check)
+            if is_check:
+                logger.info("match %s: the platform's check; answering it here", match_id)
+                return True
+            return not self._take_step_match(match_id, game_type)
+
+        def forget_check(_task: object) -> None:
+            if settled != [False]:  # a check, or a match that never began
+                self._registry.forget(match_id)
+
+        def follow() -> None:
+            for task in asyncio.all_tasks():
+                if task.get_name() == match_id:
+                    task.add_done_callback(forget_check)
+
+        asyncio.get_running_loop().call_soon(follow)
+        return make_move_bridge(game_type, self._registry, match_id=match_id, is_ours=is_ours)
 
     def _settle_step_match(self, match_id: str, live: str | None) -> None:
         """Follow the match's task to its end, or drop it if ``live`` is being played.

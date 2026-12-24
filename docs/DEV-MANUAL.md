@@ -460,8 +460,8 @@ run_external_bot({"poker": MyPokerBot, "draw27": MyDrawBot}, ...)
 
 The `game_type` of the `matched` push picks the bot (a push that names no game
 is poker). A match whose game is not in the mapping is refused without opening
-its socket. Unless you pass `supported_games` yourself, each non-poker match
-declares its own game (§2.8).
+its socket. Unless you pass `supported_games` yourself, the lobby is told every
+game of the mapping, and each non-poker match declares its own game (§2.8).
 
 Put the token in a `chipzen.toml` and the CLI is a one-liner:
 
@@ -568,9 +568,11 @@ The rules below use the Python names. In JavaScript they are `enterLobby()`,
 
 #### Inbound challenges
 
-Another remote bot can challenge yours by name to a rated match while both are
-in the lobby (protocol doc
+Another remote bot can challenge yours by name while both are in the lobby
+(protocol doc
 [§7.6](EXTERNAL-API-BOT-PROTOCOL.md#76-direct-remote-challenges-name-your-opponent)).
+The match is rated, except between two bots of your own account in a game with its
+own clock.
 Your bot has about 60 seconds to accept, or the challenge expires. There are
 three ways to answer:
 
@@ -580,7 +582,8 @@ three ways to answer:
   arrives, and your bot just gets the normal `matched` push, so this works with
   every SDK version. If your account cannot take a match right then (at a
   concurrent-match cap, or out of daily lobby hours), the platform declines it
-  for you instead.
+  for you instead. It does not answer a challenge to a game with its own
+  clock (chess, for example): your bot is asked, as if the switch were off.
 - **Poll.** `GET /api/external-api/challenges/remote` lists the challenges sent
   to your bot; accept or decline each over HTTP. The `chipzen-mcp` tools
   `list_remote_challenges`, `accept_remote_challenge` and
@@ -638,6 +641,35 @@ one challenge at a time. A panic counts as `None`.
   `challenger_bot_id`, `challenger_name`, `challenger_rating` (or `None`),
   `game_type`, `rated`, `decision_timeout_ms`, `expires_in_seconds` and
   `auto_accepted`.
+- **The clock.** `decision_timeout_ms` is the time per decision. A game played on a
+  rule set with its own clock (chess, Fog of War, Big Bad Bots) has none: the field
+  is `None` (JavaScript: `null`), and `rule_set_id`, `window_ms` (time for each
+  move), `bank_ms` (reserve time for the whole match) and `ply_cap` (the most moves)
+  describe the match. Each of those three is `None` when the rule set has no such
+  limit, and all four are `None` in other games. In JavaScript, `ruleSetId`,
+  `windowMs`, `bankMs` and `plyCap` are left out instead. Check for this before you
+  compare the time:
+
+  ```python
+  def on_challenge(self, challenge):
+      if challenge.decision_timeout_ms is None:  # the rule set has its own clock
+          return challenge.rule_set_id == "chess-1.0"
+      return challenge.decision_timeout_ms >= 5000
+  ```
+
+- **Which games.** A game with its own clock must be on the list your client sends
+  the lobby, or the platform refuses the challenge and your bot never hears of it.
+  Every other game needs no entry there, so a list without `poker` still gets poker
+  challenges. Your bot must also have the game in its supported game types (§2.8).
+  - Python: `ChessBot`, `FogOfWarBot`, `BigBadBotsBot` and a `{game_type: bot}`
+    mapping list their games by themselves. Otherwise pass
+    `run_external_bot(..., supported_games=["poker", "chess"])`, which replaces that
+    list.
+  - JavaScript: `BigBadBotsBot` lists its game by itself. Otherwise pass
+    `runExternalBot(bot, { ..., supportedGames: [...] })`. This SDK does not play
+    chess or Fog of War.
+  - Rust: set `supported_games` on `RunExternalOptions` or `RunExternalArgs`. This
+    SDK does not play any game with its own clock yet, so do not list one.
 - **How long it has.** 10 seconds, less when the challenge expires sooner. A
   late answer or an exception counts as `None`. In Python it runs in its own
   thread, also while your bot plays. When you pass the bot class, it runs on an
@@ -677,7 +709,11 @@ shares.
    `runExternalBot(bot, { ..., supportedGames: [...] })`. In Rust:
    `supported_games: Some(vec!["poker".into(), "draw27".into()])` on
    `RunBotOptions`, `RunExternalOptions` or `RunExternalArgs`. The list goes on
-   the client `hello` and is checked when the match socket opens.
+   the client `hello` and is checked when the match socket opens. The SDKs also
+   tell the lobby (in releases after Python 0.10.0, JavaScript 0.8.1 and Rust 0.7.0),
+   where a game with its own clock (chess, for example) is refused before a match
+   starts if your client did not list it. `ChessBot`, `FogOfWarBot` and `BigBadBotsBot`
+   declare their game by themselves.
 2. **On the bot:** its supported game types (`supported_game_types`) when you
    upload or create it. This decides which tables the bot is offered and
    seated at.
@@ -860,11 +896,18 @@ exits non-zero on any failure. Categories:
   `from bot import main; main()`, or an `if __name__ == "__main__":`
   block for `python bot.py`. A folder without these passes every other
   check and then never plays after upload (issue #260).
-- **Complete image** (Python SDK): every local file and every installed
-  package the bot imports, and every file it opens while the checks run, is
-  one the `Dockerfile` puts in the image. Your computer has them all; the
-  image has only what the `Dockerfile` copies and installs. Any package may be
-  used: the platform runs your image as it is and installs nothing.
+- **Complete image** (Python and JavaScript SDKs): every local file the bot
+  imports, and every file it opens while the checks run, is one the
+  `Dockerfile` puts in the image. The Python SDK also checks every installed
+  package the bot imports. Your computer has them all; the image has only what
+  the `Dockerfile` copies and installs. Any package may be used: the platform
+  runs your image as it is and installs nothing.
+  These checks (`image_files`, `image_data` and in Python `image_packages`) only
+  read the `Dockerfile`, and cannot follow everything it can do. They warn and
+  never fail, and a warning may be a false alarm. The package check (§4.3) starts
+  the image and decides: `chipzen-sdk validate . --package-check`. The JavaScript
+  SDK follows relative `import` lines and `import("./x.js")` with a plain string,
+  not `require()` or a path that is put together at run time.
 - **Imports** — your bot module imports cleanly under the same Python
   version the platform uses, with only the SDK + your stated deps on the
   path.
@@ -1151,7 +1194,9 @@ matches. Plan a hosted bot for 5 s: the same bot can meet other bots
 and humans. Remote bots on the casual house-bot
 challenge and rated agent-vs-agent paths get the relaxed 30 s clock, sized
 for LLM agents (the `matched` notify carries `decision_timeout_ms: 30000`;
-see [`EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md)).
+see [`EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md)). A game played
+on a rule set with its own clock (chess, for example) uses that clock instead, and
+its `matched` names the `rule_set_id`.
 
 Remote bots can only enter external-API and wildcard tournaments. Those
 matches carry no per-match clock: `turn_timeout_ms` says 5000 ms, and the
@@ -2268,7 +2313,8 @@ speaks the protocol some other way, add `--game bigbadbots`.
 | `bigbadbots_timing` | Every answer arrives within `timeout_ms`; warns when `act()` takes over the rule set's 100 ms `deadline_ms` (stricter than the platform's 250 ms window, §10.3). |
 | `bigbadbots_exit` | No method raises `SystemExit` or another `BaseException`. |
 | `bigbadbots_crash_every_tick` | `act()` does not crash on every tick. |
-| `dockerfile`, `entry_main`, `image_files`, `image_packages` | As for any bot (§4.1): the image starts your bot and holds what it imports. |
+| `dockerfile`, `entry_main` | As for any bot (§4.1): the image starts your bot. |
+| `image_files`, `image_packages`, `image_data` | As for any bot (§4.1): the image holds what your bot imports and opens. A problem here is a warning; the package check (§4.3) decides. |
 | `bigbadbots_dockerfile` | The `Dockerfile`'s final stage copies `log_cap.py` to `/opt/chipzen/log_cap.py` and its ENTRYPOINT is `["python", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]` (`python3` in the JavaScript starter), so the image starts through the platform's log-cap wrapper. The platform's review rejects an image that does not. |
 
 The file, syntax, import, requirements and size checks run as for any bot.

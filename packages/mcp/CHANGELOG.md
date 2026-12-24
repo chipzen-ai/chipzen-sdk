@@ -16,6 +16,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A bot that has not passed the platform's check for a game is checked by itself.**
+  When the platform refuses `join_rated_queue` or `accept_remote_challenge` for that
+  reason, the server has the platform run the check, answers it without the agent, and
+  tries once more. If the check takes longer than about half a minute, the reply is
+  `check_running`: the check goes on, and nothing is joined or accepted without a new
+  call. Nor is it after a cancel or `leave_rated_queue`. A failed check is told with the
+  platform's reason and is not run again by these tools for 15 minutes. A pass says
+  that the program can play the game, and nothing about how the agent plays. Needs
+  `CHIPZEN_BOT_ID`.
+- **`check_my_bot(game_type)`** runs that check and joins nothing, for example before
+  `challenge_remote` or after a failed check. It asks the platform every time, unless a
+  check is running or the platform has said when to ask again. It is listed only if the
+  server plays a game besides poker, so a poker-only server keeps its tools.
+- **`join_rated_queue` takes `wait_minutes`, the longest wait (at most 60).** The server
+  renews the queue entry until then, and removes it at the end, on
+  `leave_rated_queue`, when a match starts that takes its place, and, if the platform
+  can be reached, when it stops. When the platform has no room it goes on waiting; any
+  other refusal ends the wait, and so do three failed requests in a row.
+  `rated_queue_status` shows `waited_seconds` and `wait_minutes`. The default is 10
+  minutes at a game other than poker. At poker nothing changes without the argument.
+- **The rated queue and direct challenges in a game other than poker.**
+  `join_rated_queue`, `rated_queue_status`, `leave_rated_queue` and
+  `challenge_remote` take an optional `game_type`. Without one they are poker, with
+  the same requests as before. `list_remote_challenges` and accept read the game from
+  the challenge. If the server plays a game other than poker and the challenge was not
+  pushed to it, accept first reads the list of challenges, for poker too.
+  - `rated_queue_status` reports `refused`, with the reason and a next step, at every
+    game. The platform says it only once, and it was lost at poker.
+  - While a chess or Fog of War match is running, joining, challenging or accepting
+    for another one is refused here (`error: "match_running"`).
+  - Two bots of one owner can play each other at such a game, only by direct
+    challenge and always unrated. Replies say `rated` only when the platform does.
+  - Every refusal has one next step in `note`; the platform's sentence is in
+    `detail`. `retry_after_s`, `rated_matches_needed` and `message` are passed on.
+  - A waiting challenge for such a game shows `rated` and, if the platform sent it,
+    the rule set's clock, also in words (`clock`).
 - **`get_status` shows waiting challenges** (#281). `pending_challenges` lists the
   direct challenges pushed to this session that still wait for an answer:
   `challenge_id`, `challenger_name`, `challenger_rating`, `game_type` and
@@ -75,6 +111,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The lobby is told which games the server plays** (`CHIPZEN_SUPPORTED_GAMES`),
+  as each match already is. This needs a `chipzen-bot` newer than 0.8.1.
 - **`chipzen-bot` dependency floor raised to `>=0.8.1`.**
 - **`get_last_result` can say that the connection was lost.** When the SDK
   reports that a match's connection was lost for good, it answers `status:

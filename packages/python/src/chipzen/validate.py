@@ -587,15 +587,13 @@ def _bot_folder_importable(bot_dir: Path, entry_point: Path) -> Iterator[None]:
     ``sys.modules`` again, so the next check, or the next bot, imports its own.
     """
     bot_dir_str = str(bot_dir)
-    added_to_path = bot_dir_str not in sys.path
-    if added_to_path:
-        sys.path.insert(0, bot_dir_str)
+    sys.path.insert(0, bot_dir_str)
     sys.modules.pop(entry_point.stem, None)
     before = set(sys.modules)
     try:
         yield
     finally:
-        if added_to_path and bot_dir_str in sys.path:
+        if bot_dir_str in sys.path:
             sys.path.remove(bot_dir_str)
         root = bot_dir.resolve()
         for name in set(sys.modules) - before:
@@ -862,6 +860,9 @@ def validate_cli(args: list[str] | None = None) -> None:
             "                         imports\n"
             "  image_data             The Dockerfile copies every file the bot opened\n"
             "                         during the checks (shown only on a problem)\n"
+            "                         These three only read the Dockerfile, so they\n"
+            f"                         warn and never fail; {ON_FLAG}\n"
+            "                         starts the image and decides\n"
             "  smoke_test             Bot can be instantiated and returns an Action\n"
             "                         preflop, on the flop, turn and river, and at a\n"
             "                         table of three players\n"
