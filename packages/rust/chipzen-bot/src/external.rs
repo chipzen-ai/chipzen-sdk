@@ -12,6 +12,7 @@
 //!
 //! ```text
 //! lobby WS  /ws/external/bot/{bot_id}      (token in authenticate frame)
+//!     -> client "hello" after the server's (client_name, client_version, capabilities)
 //!     -> "matched" notify (carries match_id + gateway_ws_url)
 //!     -> per-match gateway WS  /ws/external/match/{mid}/{pid}
 //!                               (token in Sec-WebSocket-Protocol header)
@@ -50,10 +51,12 @@ use crate::config::{
 };
 use crate::connect::{connect_to_chipzen, EnvName};
 use crate::error::Error;
+use crate::lobby_challenges::{ChallengeDesk, INBOUND_CHALLENGES};
 use crate::lobby_liveness::{lobby_silence_log, LobbyLiveness, LobbySilenceTimeout};
 use crate::lobby_retry::{cause_of_error, Cause, LobbyClose, LobbyRetry};
 use crate::retry::RetryPolicy;
 use async_trait::async_trait;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -164,6 +167,13 @@ fn loads(raw: &str) -> Value {
     }
 }
 
+/// Whether the server's lobby `hello` lists `capability`.
+fn offers(server_hello: &Value, capability: &str) -> bool {
+    server_hello["capabilities"]
+        .as_array()
+        .is_some_and(|list| list.iter().any(|item| item == capability))
+}
+
 /// One per-match result collected during a session.
 #[derive(Debug, Clone)]
 pub struct MatchResult {
@@ -201,10 +211,10 @@ pub struct RunExternalOptions {
     /// turns reconnecting off. Lobby waits are shortened at random by up to a
     /// quarter.
     pub retry_policy: Option<RetryPolicy>,
-    /// Sent in the per-match `hello` handshake. Defaults to
+    /// Sent in the lobby and per-match `hello`. Defaults to
     /// `chipzen-sdk-rust`.
     pub client_name: Option<String>,
-    /// Sent in the per-match `hello` handshake. Defaults to the crate
+    /// Sent in the lobby and per-match `hello`. Defaults to the crate
     /// version.
     pub client_version: Option<String>,
     /// When `true` (default), a panic in `decide()` is folded; `false`
@@ -529,6 +539,8 @@ where
     // the same reason as `match_tasks`: it must outlive a lobby reconnect.
     let live: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
     let mut match_tasks: JoinSet<()> = JoinSet::new();
+    // The bot that answers challenges, if it wants to. Also outlives a reconnect.
+    let challenges = B::answers_challenges().then(|| ChallengeDesk::new(factory()));
 
     // --- Lobby session loop with reconnect/backoff -------------------------
     let mut retry = LobbyRetry::new(session.policy);
@@ -548,6 +560,7 @@ where
             &replaced,
             &live,
             &mut match_tasks,
+            challenges.as_ref(),
             &mut close,
             retry.failures > 0,
         )
@@ -680,6 +693,9 @@ enum LobbyStatus {
 /// connection of this bot) is ignored: playing it would take the seat back
 /// from the connection that holds it.
 ///
+/// `challenges` is `None` when the bot does not answer challenges: the capability
+/// is then not declared.
+///
 /// `close` takes whether the lobby let us in and how the socket closed.
 #[allow(clippy::too_many_arguments)]
 async fn run_lobby_once<B, F, T>(
@@ -694,6 +710,7 @@ async fn run_lobby_once<B, F, T>(
     replaced: &Arc<Mutex<HashSet<String>>>,
     live: &Arc<Mutex<HashSet<String>>>,
     match_tasks: &mut JoinSet<()>,
+    challenges: Option<&ChallengeDesk>,
     close: &mut LobbyClose,
     after_failure: bool,
 ) -> Result<LobbyStatus, Error>
@@ -712,8 +729,28 @@ where
         .await?;
 
     let mut liveness = LobbyLiveness::new(session.silence_timeout);
+    // Set once this connection opted in to inbound challenges.
+    let mut desk: Option<&ChallengeDesk> = None;
+    // Challenges the bot is still thinking about. An answer goes out on the
+    // connection that delivered the challenge, so they end with it.
+    let mut answers = FuturesUnordered::new();
     while !stop.load(Ordering::SeqCst) {
-        let recv = tokio::time::timeout(lobby_recv_timeout(), reader.next()).await;
+        let recv = tokio::select! {
+            recv = tokio::time::timeout(lobby_recv_timeout(), reader.next()) => recv,
+            Some(answer) = answers.next() => {
+                if let Some(answer) = answer {
+                    let answer: Value = answer;
+                    if writer.send(answer.to_string()).await.is_err() {
+                        eprintln!(
+                            "chipzen-sdk: lobby: challenge {}: the connection closed before \
+                             the answer was sent",
+                            answer["challenge_id"]
+                        );
+                    }
+                }
+                continue;
+            }
+        };
         let raw = match recv {
             // Periodic wake to re-check the stop signal and the lobby's
             // liveness. The server pings every 15s; total silence for the
@@ -753,12 +790,26 @@ where
                 let _ = writer.send(json!({ "type": "pong" }).to_string()).await;
             }
             Some("hello") => {
-                // The lobby let us in; no client hello on the lobby leg.
+                // The lobby let us in. Only the first hello is answered.
                 if close.established.is_none() {
                     close.established = Some(tokio::time::Instant::now());
                     if after_failure {
                         eprintln!("chipzen-sdk: lobby: connected again");
                     }
+                    desk = challenges.filter(|_| offers(&msg, INBOUND_CHALLENGES));
+                    let declared: &[&str] = match desk {
+                        Some(_) => &[INBOUND_CHALLENGES],
+                        None => &[],
+                    };
+                    // Declare only what this session handles. A failed send means
+                    // the socket is closed: read on, as for the pong.
+                    let hello = json!({
+                        "type": "hello",
+                        "client_name": session.client_name,
+                        "client_version": session.client_version,
+                        "capabilities": declared,
+                    });
+                    let _ = writer.send(hello.to_string()).await;
                 }
             }
             Some("matched") => {
@@ -824,7 +875,10 @@ where
             }
             Some("evict") => return Ok(LobbyStatus::Evicted),
             _ => {
-                // Ignore unknown lobby frame types.
+                // Challenge frames; unknown lobby frame types are ignored.
+                if let Some(answer) = desk.and_then(|desk| desk.handle(msg)) {
+                    answers.push(answer);
+                }
             }
         }
     }
