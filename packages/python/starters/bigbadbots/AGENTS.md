@@ -19,7 +19,7 @@ Links below are absolute so they still work after you copy the file.
 
 ## The task in one paragraph
 
-Copy one starter folder, change its strategy, make `chipzen validate .` pass,
+Create a starter project, change its strategy, make `chipzen validate .` pass,
 build the Docker image, and export it as `<name>.tar.gz`. The human uploads
 the tarball on chipzen.ai, then challenges the platform bots and reads the
 replays. **There is no local simulator and no way to get one: the game engine
@@ -29,6 +29,8 @@ fetch an engine, or measure win rate locally. Your local gate is
 
 ## Setup
 
+Already in a folder that `init` created? Install the SDK and skip the rest.
+
 ```bash
 # The SDK. Big Bad Bots support is in chipzen-bot 0.5.0 and later; the
 # Dockerfile check in `chipzen validate` needs 0.6.0.
@@ -36,14 +38,23 @@ python3 -m venv .venv          # Windows: py -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install "chipzen-bot~=0.6"
 
-# A starter to build on (pick rusher, zoner or turtle).
+# The Rusher starter. In chipzen-bot from the release after 0.10.0.
+chipzen-sdk init my-bot --template bigbadbots
+cd my-bot
+```
+
+If `init` stops with an error about `--template`, or to start from Zoner or
+Turtle, copy the folder instead:
+
+```bash
 git clone https://github.com/chipzen-ai/chipzen-sdk.git
-cp -r chipzen-sdk/packages/python/starters/bigbadbots/rusher my-bot
+cp -r chipzen-sdk/packages/python/starters/bigbadbots/rusher my-bot    # or zoner, or turtle
 cd my-bot
 ```
 
 Each starter folder holds `bot.py`, `requirements.txt`, `Dockerfile`,
-`.dockerignore`, `log_cap.py` and `README.md`. Keep that layout.
+`.dockerignore`, `log_cap.py` and `README.md`. Rusher also has a `.gitignore`.
+Keep that layout.
 
 ## Commands
 

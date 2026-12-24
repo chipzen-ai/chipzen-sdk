@@ -1,8 +1,9 @@
 """A local fake of the remote-play lobby and match gateway, for tests.
 
 It speaks the wire protocol over real sockets and nothing else: it has no game
-rules. A match replays recorded frames, or the one recorded chess game in
-``data/recorded_chess_game.json``, and the fake only checks that the client
+rules. A match replays recorded frames, or a recorded game (chess in
+``data/recorded_chess_game.json``, Fog of War in
+``data/recorded_fog_game.json``), and the fake only checks that the client
 answers as the protocol says:
 
 * the lobby: ``authenticate``, server ``hello``, client ``hello``, a ``ping``
@@ -22,6 +23,7 @@ What the client did wrong is collected in :attr:`FakeRemotePlatform.problems`.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import time
 from collections import deque
@@ -48,19 +50,28 @@ HANDSHAKE_FIELDS = {
     "supported_games",
 }
 
-_GAME = json.loads(
-    (Path(__file__).parent / "data" / "recorded_chess_game.json").read_text(encoding="utf-8")
-)
+
+def _recorded(name: str) -> dict[str, Any]:
+    path = Path(__file__).parent / "data" / name
+    game: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return game
+
+
+def _public_game_config(game: str) -> dict[str, Any]:
+    path = Path(__file__).parents[1] / "src" / "chipzen" / "fixtures" / game / "move.json"
+    config: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))["match_start"][
+        "game_config"
+    ]
+    return config
+
+
+_GAME = _recorded("recorded_chess_game.json")
 #: The recorded game: one ``{"fen", "legal_moves", "move"}`` per ply.
 CHESS_PLIES: list[dict[str, str]] = _GAME["plies"]
 CHESS_MOVES: list[str] = [ply["move"] for ply in CHESS_PLIES]
 
-_CHESS_FIXTURE = Path(__file__).parents[1] / "src" / "chipzen" / "fixtures" / "chess" / "move.json"
 #: The public ``chess-1.0`` ``match_start.game_config``.
-CHESS_GAME_CONFIG: dict[str, Any] = json.loads(_CHESS_FIXTURE.read_text(encoding="utf-8"))[
-    "match_start"
-]["game_config"]
-
+CHESS_GAME_CONFIG = _public_game_config("chess")
 
 #: The additive ``game`` block of a chess ``hello`` and ``matched``.
 CHESS_DESCRIPTOR = {
@@ -69,6 +80,22 @@ CHESS_DESCRIPTOR = {
     "actions": ["move"],
     "phases": ["move"],
     "state_shape": "chess",
+}
+
+#: The recorded Fog of War game, one entry per ply: what the seat to move is
+#: shown (``legal_moves``, ``visible``, ``pieces``, ``castling``), its ``move``,
+#: and ``fen``, the whole position, which :class:`FogMatch` never sends.
+FOG_PLIES: list[dict[str, str]] = _recorded("recorded_fog_game.json")["plies"]
+FOG_MOVES: list[str] = [ply["move"] for ply in FOG_PLIES]
+#: The public ``fogofwar-1.0`` ``match_start.game_config``.
+FOG_GAME_CONFIG = _public_game_config("fogofwar")
+#: The ``game`` block of a Fog of War ``hello`` and ``matched``.
+FOG_DESCRIPTOR = {
+    "game_type": "fogofwar",
+    "variant": "fogofwar",
+    "actions": ["move"],
+    "phases": ["move"],
+    "state_shape": "fogofwar",
 }
 
 
@@ -91,6 +118,8 @@ class Match:
         self.client_hello: dict[str, Any] = {}
         #: Every text frame the client sent on the match socket, as sent.
         self.sent: list[str] = []
+        #: Every frame the client was sent on the match socket, one list per connection.
+        self.told: list[list[dict[str, Any]]] = []
         self.answers: list[dict[str, Any]] = []
         self.over = asyncio.Event()
         #: The connections after this many are refused, as a seat that is not given back.
@@ -162,6 +191,11 @@ class ChessMatch(Match):
     """
 
     game_type = "chess"
+    #: The recorded game, and what the client is told about it.
+    plies = CHESS_PLIES
+    moves = CHESS_MOVES
+    game_config = CHESS_GAME_CONFIG
+    descriptor = CHESS_DESCRIPTOR
 
     def __init__(
         self,
@@ -189,21 +223,21 @@ class ChessMatch(Match):
         # Where the match is, whatever connection the client has.
         self._started = False
         self._ply = 0
-        self._banks = [CHESS_GAME_CONFIG["rule_set"]["bank_ms"]] * 2
+        self._banks = [self.game_config["rule_set"]["bank_ms"]] * 2
         self._asked_at: float | None = None
-        rules = CHESS_GAME_CONFIG["rule_set"]
+        rules = self.game_config["rule_set"]
         self.matched_extra = {
-            "game_type": "chess",
-            "game": CHESS_DESCRIPTOR,
-            "rule_set_id": CHESS_GAME_CONFIG["rule_set_id"],
+            "game_type": self.game_type,
+            "game": self.descriptor,
+            "rule_set_id": self.game_config["rule_set_id"],
             "window_ms": rules["window_ms"],
             "bank_ms": rules["bank_ms"],
             "ply_cap": rules["ply_cap"],
         }
-        self.hello_extra = {"game": CHESS_DESCRIPTOR}
+        self.hello_extra = {"game": self.descriptor}
 
     def _request(self, ply: int, banks: list[int]) -> dict[str, Any]:
-        window = CHESS_GAME_CONFIG["rule_set"]["window_ms"]
+        window = self.game_config["rule_set"]["window_ms"]
         seat = ply % 2
         return {
             "type": "turn_request",
@@ -225,10 +259,10 @@ class ChessMatch(Match):
                 "side": "white" if seat == 0 else "black",
                 "variant": "standard",
                 "ply": ply,
-                "start_fen": CHESS_PLIES[0]["fen"],
-                "moves": CHESS_MOVES[:ply],
-                "fen": CHESS_PLIES[ply]["fen"],
-                "legal_moves": CHESS_PLIES[ply]["legal_moves"].split(),
+                "start_fen": self.plies[0]["fen"],
+                "moves": self.moves[:ply],
+                "fen": self.plies[ply]["fen"],
+                "legal_moves": self.plies[ply]["legal_moves"].split(),
                 "clock": {
                     "window_ms": window,
                     "my_bank_ms": banks[seat],
@@ -238,7 +272,7 @@ class ChessMatch(Match):
         }
 
     async def play(self, seat: _Seat) -> None:
-        rules = CHESS_GAME_CONFIG["rule_set"]
+        rules = self.game_config["rule_set"]
         seats = [
             {"seat": s, "participant_id": f"p-{s}", "display_name": f"seat {s}"} for s in (0, 1)
         ]
@@ -248,13 +282,13 @@ class ChessMatch(Match):
                 {
                     "type": "match_start",
                     "seats": [{**s, "is_self": s["seat"] == self.bot_seat} for s in seats],
-                    "game_config": {**CHESS_GAME_CONFIG, "seed_commitment": "0" * 64},
+                    "game_config": {**self.game_config, "seed_commitment": "0" * 64},
                     "turn_timeout_ms": 1000,
                     "your_seat": self.bot_seat,
                 }
             )
-        while self._ply < len(CHESS_MOVES):
-            ply, expected = self._ply, CHESS_MOVES[self._ply]
+        while self._ply < len(self.moves):
+            ply, expected = self._ply, self.moves[self._ply]
             if ply % 2 != self.bot_seat:
                 self._ply += 1
                 continue  # the recorded opponent's move; the client is sent nothing
@@ -282,7 +316,7 @@ class ChessMatch(Match):
                 seat.problem(f"ply {ply}: expected {expected}, got {answer}")
             if ply in self._repeat_at:
                 await seat.send(request)
-        winner = (len(CHESS_MOVES) - 1) % 2
+        winner = (len(self.moves) - 1) % 2
         await seat.send(
             {
                 "type": "match_end",
@@ -298,6 +332,27 @@ class ChessMatch(Match):
                 ],
             }
         )
+
+
+class FogMatch(ChessMatch):
+    """The recorded Fog of War game: :class:`ChessMatch`, each request masked as recorded."""
+
+    game_type = "fogofwar"
+    plies = FOG_PLIES
+    moves = FOG_MOVES
+    game_config = FOG_GAME_CONFIG
+    descriptor = FOG_DESCRIPTOR
+
+    def _request(self, ply: int, banks: list[int]) -> dict[str, Any]:
+        request = super()._request(ply, banks)
+        state, shown = request["state"], self.plies[ply]
+        del state["fen"], state["moves"]
+        state["variant"] = "fog"
+        state["my_moves"] = self.moves[ply % 2 : ply : 2]
+        state["visible"] = shown["visible"].split()
+        state["pieces"] = {piece[1:]: piece[0] for piece in shown["pieces"].split()}
+        state["castling"] = shown["castling"]
+        return request
 
 
 class _Seat:
@@ -322,6 +377,7 @@ class _Seat:
             "seq": self._seq,
             "server_ts": "2026-01-01T00:00:00.000Z",
         }
+        self._match.told[-1].append(copy.deepcopy({**frame, **envelope}))
         await self._ws.send(json.dumps({**frame, **envelope}))
 
     async def ping(self) -> None:
@@ -537,6 +593,7 @@ class FakeRemotePlatform:
                 "capabilities": ["reconnect"],
                 **match.hello_extra,
             }
+            match.told.append([copy.deepcopy(hello)])
             await ws.send(json.dumps(hello))
             raw_hello = await ws.recv()
             match.sent += [raw_auth, raw_hello]

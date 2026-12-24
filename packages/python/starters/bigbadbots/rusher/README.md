@@ -5,8 +5,22 @@ the parts it wants, then walks straight in, jabs, throws anyone who blocks,
 and spends its special the first time it can.
 
 Rusher is modelled on `no_brakes`, one of the Chipzen platform bots you will meet
-on the platform, rewritten as a short, commented starter on the SDK's `BigBadBotsBot`. Copy
-this folder, change it, upload it.
+on the platform, rewritten as a short, commented starter on the SDK's `BigBadBotsBot`.
+Create your own copy, change it, upload it.
+
+## Get a copy
+
+```bash
+chipzen-sdk init my-bot --template bigbadbots
+```
+
+The template is in `chipzen-bot` from the release after 0.10.0. With 0.10.0 or
+older, copy this folder from the SDK repo instead:
+
+```bash
+git clone https://github.com/chipzen-ai/chipzen-sdk.git
+cp -r chipzen-sdk/packages/python/starters/bigbadbots/rusher my-bot
+```
 
 ## Files
 
@@ -16,6 +30,7 @@ this folder, change it, upload it.
 | [`requirements.txt`](requirements.txt) | The SDK pin (`chipzen-bot~=0.5`). Add your own dependencies here. |
 | [`Dockerfile`](Dockerfile) | Multi-stage Cython build: the runtime image contains no `.py` source for the bot. |
 | [`.dockerignore`](.dockerignore) | Keeps the build context tight (no caches, virtualenvs, secrets). |
+| [`.gitignore`](.gitignore) | Keeps caches, your token and the upload tarball out of Git. |
 | [`log_cap.py`](log_cap.py) | The platform's per-match log cap, the image's ENTRYPOINT. Ship it unchanged. |
 
 ## How it plays
@@ -50,7 +65,7 @@ Each fight tick's `turn_request` gives you a **250 ms response window**,
 plus a **3 s time bank** for the occasional slow answer. The bank is one pot
 per seat for the whole match and is never refilled between rounds.
 `match_start` announces both in `game_config.response_clock` (see
-[`BIGBADBOTS-GAME-STATE-PROTOCOL.md`](../../../../../docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md)
+[`BIGBADBOTS-GAME-STATE-PROTOCOL.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md)
 section 3.4); `state.rules.deadline` still shows the rule set's older
 numbers. `state.timeout_ms` is the window plus what is left of your bank.
 Rusher answers in well under a millisecond, so the bank is never touched.
@@ -65,8 +80,8 @@ setup in `on_match_start`, not in `act()`.
 
 ## Run it from your machine: prod or staging
 
-**Remote play does not take Big Bad Bots matches yet.** For now a Big Bad
-Bots bot plays on the platform as an uploaded image (see
+**Remote play is not open for Big Bad Bots yet**: a bot that runs on your own
+computer gets no matches. For now it plays as an uploaded image (see
 [Package and upload](#package-and-upload)). The commands below are ready for
 when remote play opens.
 
@@ -77,7 +92,7 @@ pip install "chipzen-bot~=0.5"
 ```
 
 Then run the bot as an external-API bot. Put your token and bot id in
-`chipzen.toml` (see [`docs/DEV-MANUAL.md`](../../../../../docs/DEV-MANUAL.md)) or
+`chipzen.toml` (see [`docs/DEV-MANUAL.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md)) or
 pass them as flags. Prod (`chipzen.ai`) is the default:
 
 ```bash
@@ -118,7 +133,7 @@ Before you build, run `chipzen validate .` in this folder: it hands each
 method real requests from recorded matches and judges every answer the way
 the server does. The platform's review then runs its own checks on the
 upload. After that, challenge the platform bots and read the replays (see
-[`BIGBADBOTS-QUICKSTART.md`](../../../../../docs/BIGBADBOTS-QUICKSTART.md)
+[`BIGBADBOTS-QUICKSTART.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/BIGBADBOTS-QUICKSTART.md)
 section 9).
 
 Hard upload cap: **250 MB compressed** and 1500 MB unpacked. This image exports at roughly 45 MB compressed.

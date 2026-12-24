@@ -46,7 +46,9 @@ and reconnect. Subclass `Bot`, override `decide()`, return an
 class: extend `BigBadBotsBot` and implement `act(state)`, one fight tick;
 `chooseBody()`, `bid()` and `fit()` have legal defaults. `chipzen-sdk
 validate` runs the Big Bad Bots conformance checks on it. Big Bad Bots
-support ships in `@chipzen-ai/bot` 0.4.0 and later; see the
+support ships in `@chipzen-ai/bot` 0.4.0 and later. Start with
+`npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots`
+(releases after 0.8.1), or copy the starter folder. See the
 [JavaScript Big Bad Bots quickstart](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md)
 and the [Rusher starter](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/javascript/starters/bigbadbots/rusher).
 
@@ -66,6 +68,10 @@ await runExternalBot(() => new MyBot(), { botId: "<bot-uuid>", env: "prod", toke
 The `chipzen-sdk run-external` CLI already builds a fresh bot for every match,
 so it needs no script of its own for overlapping matches. (Up to 0.6.0 it
 passed one shared instance; on those versions, use the script form above.)
+
+**"No Bot subclass found"?** Update to 0.8.1 or newer
+(`npm install @chipzen-ai/bot@^0.8.1`): up to 0.8.0 the command said this for
+every bot that imports the installed package.
 
 **Challenges from other bots** (releases after 0.8.1). Another remote bot can
 challenge yours by name. Answer it with `onChallenge(challenge)` on your `Bot`, or

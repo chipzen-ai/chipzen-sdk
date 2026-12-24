@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`init --template bigbadbots` starts a Big Bad Bots bot** (#328). It writes the
+  Rusher starter, ready for `validate`, with the log-cap wrapper as the image's
+  ENTRYPOINT. The links in that starter's README work in a new project.
 - **`Bot.on_challenge`: answer direct challenges over the lobby connection**
   (#280). Return `True` to accept, `False` to decline or `None` to let the
   challenge expire. `run_external_bot` also takes `on_challenge=`, and
