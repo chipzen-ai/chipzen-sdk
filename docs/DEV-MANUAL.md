@@ -571,7 +571,7 @@ three ways to answer:
   sent a `challenge_received` frame and can answer on the lobby socket (protocol
   doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
   Python and JavaScript bots answer with the hook below (releases after Python
-  0.10.0 and JavaScript 0.8.0). The Rust SDK does not declare it yet, so a Rust bot
+  0.10.0 and JavaScript 0.8.1). The Rust SDK does not declare it yet, so a Rust bot
   answers by auto-accept or by polling for now.
 
 ```python
