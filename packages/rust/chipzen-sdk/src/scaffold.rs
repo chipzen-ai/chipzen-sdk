@@ -184,6 +184,29 @@ async fn run_external_mode(flags: &[String]) -> Result<(), chipzen_bot::Error> {
     eprintln!("played {} match(es)", results.len());
     Ok(())
 }
+
+/// `cargo test` plays your bot through the SDK's test scenarios, without a
+/// server: a full match, several turns, rejected answers.
+#[cfg(test)]
+mod tests {
+    use super::MyBot;
+    use chipzen_bot::{run_conformance_checks, ConformanceSeverity, RunConformanceOptions};
+
+    #[tokio::test]
+    async fn my_bot_passes_every_conformance_scenario() {
+        let results = run_conformance_checks(MyBot, RunConformanceOptions::default()).await;
+        assert!(!results.is_empty(), "the SDK ran no conformance scenarios");
+        for check in &results {
+            assert_eq!(
+                check.severity,
+                ConformanceSeverity::Pass,
+                "conformance check {:?} failed: {}",
+                check.name,
+                check.message,
+            );
+        }
+    }
+}
 "#;
 
 const GITIGNORE_TEMPLATE: &str =
@@ -291,11 +314,20 @@ A poker bot for the [Chipzen](https://chipzen.ai) platform.
 
 ## Quick start
 
+On Debian and Ubuntu, first run
+`sudo apt install build-essential pkg-config libssl-dev`.
+
 ```bash
 cargo build
 ```
 
 Edit `src/main.rs` to implement your strategy in the `decide` method.
+
+Play it through the SDK's test hands (the test is at the end of `src/main.rs`):
+
+```bash
+cargo test
+```
 
 Validate before uploading:
 
@@ -303,7 +335,8 @@ Validate before uploading:
 chipzen-sdk validate .
 ```
 
-Build and export the upload tarball:
+Build and export the upload tarball (on Windows, run the `docker save` line in Git
+Bash or WSL: PowerShell corrupts the archive):
 
 ```bash
 docker build --platform linux/amd64 -t {name}:v1 .

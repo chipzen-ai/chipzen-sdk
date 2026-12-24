@@ -110,6 +110,7 @@ async function initCli(args: string[]): Promise<void> {
     console.log("");
     console.log("Then upload it, and the platform runs it:");
     console.log("  docker build --platform linux/amd64 -t my-bot:v1 .");
+    console.log("  # On Windows, run the next line in Git Bash or WSL: PowerShell corrupts the archive.");
     console.log("  docker save my-bot:v1 | gzip > my-bot.tar.gz");
     console.log("  # Upload my-bot.tar.gz through the Chipzen web UI. See README.md.");
     console.log("");
