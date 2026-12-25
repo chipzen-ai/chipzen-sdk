@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`runBot` connects again when the connection drops in the middle of a match**, as the
+  Python SDK does. It resolved with `null` and the bot's process ended. A normal close, a
+  seat taken over by another connection (`4000`) and the terminal codes still end the
+  match. When the retries are used up it rejects instead of resolving with `null`.
 - **Big Bad Bots: a remote match keeps its last answer over a reconnect.** A request
   that is sent again gets the same answer, and the bot is not asked twice. The default
   for a tick still repeats the last block or step; it was `idle` after a reconnect.

@@ -157,8 +157,9 @@ export const BIGBADBOTS_SEND_MARGIN_MS = 20;
  * Connect a bot to the Chipzen server and play until the match ends.
  *
  * Resolves on `match_end` (with the `match_end` payload, ignored by most
- * callers). Rejects if the connection cannot be established (after the
- * reconnect budget is exhausted) or if `safeMode` is `false` and
+ * callers). When the connection drops in the middle of a match it connects
+ * again and plays on. Rejects if the connection cannot be established (after
+ * the reconnect budget is exhausted) or if `safeMode` is `false` and
  * `bot.decide()` throws (a terminal {@link BotDecisionError}). Resolves
  * `null`, logging one line and without reconnecting, if another connection
  * of this bot takes the seat over (a `4000` close). Rejects at once, without
@@ -212,7 +213,14 @@ export async function runBot(
           progressed = true;
         },
       };
-      return await _runSession(ws, bot, context, reader);
+      const end = await _runSession(ws, bot, context, reader);
+      if (end === null && reader.dropped()) {
+        // As in Python, a normal close (1000 or 1001) ends the match quietly.
+        throw new Error(
+          `the connection was lost before match_end (close code ${reader.closeCode() ?? "none"})`,
+        );
+      }
+      return end;
     } catch (err) {
       if (err instanceof SeatReplacedError) {
         // Another connection of this bot holds the seat now; reconnecting
@@ -276,7 +284,7 @@ interface SessionContext {
   supportedGames?: readonly string[] | null;
   /**
    * Called once, on the first frame after the server `hello` that is not a
-   * `ping`: the session made real progress. `runBot` uses it to decide
+   * `ping` or an `error`: the session made real progress. `runBot` uses it to decide
    * whether a later drop gets a fresh retry budget.
    */
   onProgress?: () => void;
@@ -534,7 +542,8 @@ export async function _runSession(
     if (typeof msg.seq === "number") lastSeq = msg.seq;
 
     const type = msg.type as string | undefined;
-    if (onProgress && type !== "ping") {
+    // Not on an `error`: the server greets a client it then refuses.
+    if (onProgress && type !== "ping" && type !== "error") {
       onProgress();
       onProgress = undefined;
     }
@@ -1015,6 +1024,11 @@ export class _NodeWebSocketReader implements AsyncMessageReader {
 
   closeReason(): string | undefined {
     return this.reason;
+  }
+
+  /** Whether the socket closed other than normally (1000 or 1001). */
+  dropped(): boolean {
+    return this.closed && this.code !== 1000 && this.code !== 1001;
   }
 
   private _close(): void {
