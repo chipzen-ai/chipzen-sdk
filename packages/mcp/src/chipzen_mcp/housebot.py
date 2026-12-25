@@ -364,8 +364,7 @@ def _map_response(result: HttpResult, bot_name: str | None) -> dict[str, Any]:
             "endpoint_not_available",
             result,
             "This Chipzen environment does not expose agent-initiated "
-            "house-bot challenges yet (server side of "
-            "chipzen-ai/Chipzen#3750; staging gets it first). Fallback: "
+            "house-bot challenges. Fallback: "
             "keep this session connected and start an UNRANKED challenge "
             "against a house bot from the dashboard (/challenges) -- the "
             "match will be dispatched here automatically.",

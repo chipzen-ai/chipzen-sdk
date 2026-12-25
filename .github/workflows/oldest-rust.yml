@@ -1,0 +1,62 @@
+name: Oldest Rust
+
+# Builds what a Rust builder starts from with exactly the oldest version we
+# promise (`rust-version` in packages/rust/Cargo.toml). Nightly too: there is no
+# lock file, so a dependency can need a newer Rust without any change of ours.
+
+on:
+  pull_request:
+    paths:
+      - "packages/rust/**"
+      - "examples/reference-bot-rust/**"
+      - "scripts/check_rust_version.py"
+      - ".github/workflows/oldest-rust.yml"
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oldest-rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Builds with the oldest Rust we promise
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_TARGET_DIR: /tmp/target
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install exactly that version
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' packages/rust/Cargo.toml)
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          rustup default "$version"
+          cargo --version
+      - name: The SDK and the CLI
+        working-directory: packages/rust
+        run: cargo test --workspace --no-run
+      # Copied out of the repo, as a builder has them, with this commit's SDK.
+      - name: The starters, the reference bot and both projects from init
+        run: |
+          mkdir -p /tmp/bots/.cargo
+          printf '[patch.crates-io]\nchipzen-bot = { path = "%s" }\n' \
+            "$PWD/packages/rust/chipzen-bot" > /tmp/bots/.cargo/config.toml
+          cp -r packages/rust/starters/rust /tmp/bots/poker-starter
+          cp -r packages/rust/starters/bigbadbots/rusher /tmp/bots/rusher
+          cp -r examples/reference-bot-rust /tmp/bots/reference-bot
+          (cd packages/rust && cargo build -p chipzen-sdk)
+          cd /tmp/bots
+          /tmp/target/debug/chipzen-sdk init init-poker
+          /tmp/target/debug/chipzen-sdk init init-fight --template bigbadbots
+          for bot in */; do
+            echo "::group::$bot"
+            (cd "$bot" && cargo test --no-run)
+            # A pin that does not admit this SDK would silently build the released one.
+            (cd "$bot" && cargo tree -i chipzen-bot --depth 0 | grep -F "$GITHUB_WORKSPACE")
+            echo "::endgroup::"
+          done

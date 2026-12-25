@@ -10,6 +10,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`run_external_bot` no longer starts a match again that ended for this bot at the same
+  moment.** When the lobby repeated `matched` in the instant the bot lost its seat, the
+  bot connected again and could take the seat back from the connection that now holds it.
+- **Big Bad Bots: `validate` uses the platform's clock**: 250 ms per fight tick and one
+  3 s time bank for all its ticks. It warned above 100 ms, which the platform allows,
+  and gave every tick a full bank, so a bot that would run out of time passed.
+- **A bot that prints keeps its own answers when its output is closed**, for example
+  after `python bot.py 2>&1 | head`. Each `print` to it raised an error inside
+  `decide()`, so the SDK answered in the bot's place for the rest of the match. Such a
+  line is lost now, nothing else. Bots that use `logging` never had the problem.
+- **Big Bad Bots: a malformed answer is replaced by the protocol's default**, with the
+  usual line in the log: in a fight the block or step of the tick before, otherwise
+  `idle`. Examples are a bid of `12.0` and an extra parameter. The platform does not ask
+  again after such an answer, and in a fight it counts as `idle`. An answer that is
+  well-formed but not legal still goes out as it is.
+- **Big Bad Bots: the default sent after an `action_rejected` repeats the tick before**
+  the rejected one, not the rejected answer. The platform sends no `action_rejected` for
+  this game today.
+- **`run_external_bot` counts a match it has no bot for once.** The platform can send such a
+  match again in the same instant; it was refused twice and counted twice towards
+  `max_matches`, so the session could stop before the next match.
 - **`run-external` finds the files beside your bot.** A bot that imports a helper file
   or a package from its own folder stopped with "No module named ...", although
   `validate` and `python bot.py` ran it. It also works from another directory. An installed or
@@ -30,6 +51,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`validate` looks at where the Dockerfile copies the bot's own modules**, so it also notices a
   module copied to a folder the bot does not import from. It reads quoted names, simple
   variables, renames and heredocs, and a `COPY` it cannot read no longer stops it.
+- **`run_bot` gives up when the server keeps refusing its seat.** The `error` frame of a
+  refusal counted as progress, so the retries started again from zero each time and the
+  bot tried forever.
+- **A `go_command()` that returns the clock form gets the time it promises the engine**
+  (#370): the bridge stopped the search after the `movetime` it would have sent.
+- **An engine that hangs no longer costs the whole bank** on the move after it (#370).
+- **`init` no longer offers remote play for chess and Fog of War** (#371). It is not
+  open for these games yet. `init`, the starters' READMEs and `docs/CHESS-BOTS.md` now
+  say so.
+- **`validate` says plainly when it could not test your chess engine.** Windows
+  and macOS cannot run the Linux engine your image needs. That failed the check,
+  so the package check never ran. It is now one warning (`chess_engine`, exit code
+  0) that says what was not checked and what to do, and the last line says that
+  your engine was not tested. A missing, non-executable or crashing engine, or one
+  for another system or processor, still fails, each with its own reason.
+- **The package check runs a chess engine that `validate` did not run here** inside
+  the image, as `chess-pack` does. A bot with a dead engine passed it before,
+  because the SDK answered with its fallback moves.
+- `docs/CHESS-BOTS.md` says how to put its two example bots into the starter: the
+  class name in `main()` changes too.
+- `init --template chess-uci` says where the engine goes, and the links in the
+  chess and Fog of War starters' READMEs work in a new project.
+- **`chess-pack` says when Git Bash changed the path in `--option`** (#364). It
+  stops with the reason and the way around it. Before, the engine failed its check
+  without a word about the path.
 
 ### Changed
 
@@ -52,9 +98,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   long game** (#373), 80 moves. They warned whenever an answer used some of the bank,
   which every normal engine does. A bot that seems to spend too much is asked one more
   time with little bank left; if it slows down there, the check passes.
+- **`validate` and `chess-pack` fail a chess engine that gives no usable move on more
+  than half of the requests** (#370), and say what to change. It was a warning unless
+  the engine missed all of them.
+- **An engine that has not answered once after 3 moves is not asked again in that
+  match** (#370). One error in the log names `--clock-times`; before, each move waited
+  for the engine and logged a warning of its own.
 
 ### Added
 
+- **`state.time_left_ms()` for chess and Fog of War**: how much of this move's time (the
+  free window and your bank) is left right now, as in Big Bad Bots. The bot's
+  `send_margin_ms` is part of it, so a search has to stop above that. CHESS-BOTS.md
+  section 3 has an example.
 - **`run_external_bot` tells the lobby which games the bot plays**
   (`supported_games` in the lobby client `hello`), so the platform can refuse a
   match your client cannot play before it starts. A `ChessBot`, `FogOfWarBot` or
@@ -86,44 +142,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `seed_commitment` (`None` from a server that does not send them), and
   `chipzen.bigbadbots.verify_seed(commitment, seed, nonce)` checks the seed and
   nonce revealed after the match.
+- **Big Bad Bots: the clock, and the time you have left** (#150).
+  `state.clock.window_ms` is the response window of a fight tick and
+  `state.clock.my_bank_ms` what is left of your time bank, from the platform's
+  response clock (`BigBadBotsGameConfig.response_clock`). `state.time_left_ms()`
+  says how much of `timeout_ms` is left now. The docs told you to work out the bank
+  from `rules.deadline.deadline_ms`, which is 100 ms in rule sets 1.0 to 1.2 while
+  the platform's window is 250 ms. DEV-MANUAL section 10.3 has an example that
+  searches until the time is up. `dataclasses.asdict(state)` now includes `clock` and
+  the arrival time (`_arrived_at`); `state.to_state()` does not.
 - **`chess-pack --clock-times`, and `UciBridgeBot.clock_times`**, for a chess engine
   that reads only the clock (#370). The bridge then sends `go wtime ... btime ... winc
   ... binc ...` in place of `go movetime`, which such an engine never answers.
   `docs/CHESS-BOTS.md` section 5.2 says what an engine must support.
-
-### Changed
-
-- **`validate` and `chess-pack` fail a chess engine that gives no usable move on more
-  than half of the requests** (#370), and say what to change. It was a warning unless
-  the engine missed all of them.
-- **An engine that has not answered once after 3 moves is not asked again in that
-  match** (#370). One error in the log names `--clock-times`; before, each move waited
-  for the engine and logged a warning of its own.
-
-### Fixed
-
-- **A `go_command()` that returns the clock form gets the time it promises the engine**
-  (#370): the bridge stopped the search after the `movetime` it would have sent.
-- **An engine that hangs no longer costs the whole bank** on the move after it (#370).
-- **`init` no longer offers remote play for chess and Fog of War** (#371). It is not
-  open for these games yet. `init`, the starters' READMEs and `docs/CHESS-BOTS.md` now
-  say so.
-- **`validate` says plainly when it could not test your chess engine.** Windows
-  and macOS cannot run the Linux engine your image needs. That failed the check,
-  so the package check never ran. It is now one warning (`chess_engine`, exit code
-  0) that says what was not checked and what to do, and the last line says that
-  your engine was not tested. A missing, non-executable or crashing engine, or one
-  for another system or processor, still fails, each with its own reason.
-- **The package check runs a chess engine that `validate` did not run here** inside
-  the image, as `chess-pack` does. A bot with a dead engine passed it before,
-  because the SDK answered with its fallback moves.
-- `docs/CHESS-BOTS.md` says how to put its two example bots into the starter: the
-  class name in `main()` changes too.
-- `init --template chess-uci` says where the engine goes, and the links in the
-  chess and Fog of War starters' READMEs work in a new project.
-- **`chess-pack` says when Git Bash changed the path in `--option`** (#364). It
-  stops with the reason and the way around it. Before, the engine failed its check
-  without a word about the path.
 
 ## [0.10.0] — 2026-12-24
 

@@ -143,7 +143,7 @@ Every fight `turn_request` carries its time limit in the existing Layer 1 field 
 
 ### 3.5 Missed ticks and the default action (provisional)
 
-A seat **misses** a tick when no acceptable answer arrives within `timeout_ms`. A disconnected seat sends nothing, so its ticks are misses too (§3.9).
+A seat **misses** a tick when no answer arrives within `timeout_ms`. A malformed answer is an answer (§3.7). A disconnected seat sends nothing, so its ticks are misses too (§3.9).
 
 - **The late answer is dropped.** It is never applied to a later tick. A `turn_action` carrying the `request_id` of a tick that has already resolved is dropped silently, as any unsolicited action is (Layer 1 §12.2).
 - **The bank is spent**, on a disconnect too: the server waits out the full `timeout_ms` either way.
@@ -151,22 +151,34 @@ A seat **misses** a tick when no acceptable answer arrives within `timeout_ms`. 
 - No separate frame reports the miss (Layer 1 §8.12). The seat's `turn_result` for the tick names the action the server applied and carries `details.is_timeout: true` (§4.5).
 - A miss is not a rules violation. It does count toward the disconnect forfeit (§3.9).
 
-Gear-up calls default too, when no acceptable answer arrives in time: the **first body on the offer**, a **bid of 0**, and an **empty fitting**.
+Gear-up calls default too, when no answer arrives in time: the **first body on the offer**, a **bid of 0**, and an **empty fitting**.
 
 This replaces Layer 1 §8.12's "`check` if legal, otherwise `fold`", which names two actions Big Bad Bots does not have. The Pineapple OFC dialect set the precedent ([`OFC-GAME-STATE-PROTOCOL.md`](OFC-GAME-STATE-PROTOCOL.md) §5.9).
 
 ### 3.6 One answer per request
 
-A request is answered once. **The first acceptable `turn_action` carrying its `request_id` is final.** A second answer, or an answer for a stale or unknown `request_id`, is dropped (Layer 1 §12.2). In the fight this means one answer per seat per tick.
+A request is answered once. **The first `turn_action` carrying its `request_id` is final, malformed or not.** A second answer, or an answer for a stale or unknown `request_id`, is dropped (Layer 1 §12.2). In the fight this means one answer per seat per tick.
 
-### 3.7 Rejected answers and the retry
+### 3.7 Malformed and illegal answers
 
-- An answer whose `action` is not in `valid_actions`, or whose `params` do not have the call's shape (§4.4), is **rejected**: the server sends `action_rejected` with `remaining_ms` and `valid_actions`, exactly as Layer 1 §8.11 specifies.
-- **A retry is legal, but it must land inside the same deadline.** The seat stays in `awaiting_action`; it may resubmit with the **same** `request_id` before `remaining_ms` runs out. A rejection does not extend the deadline or refill the bank.
-- If no acceptable answer arrives in time, the call's default applies (§3.5) and the rejected answer is recorded as a rules violation. It does not count as a miss, because the seat did answer.
-- Every rejection counts toward Layer 1's invalid-action limit (§13.1). See §7.
+**A malformed answer is not rejected, and there is no second try.** An answer is malformed when it is not a JSON object, its `type` is not one a bot sends, its `action` is not in `valid_actions`, or its `params` do not have the call's shape (§4.4). The server sends no `action_rejected`; it plays this at once:
 
-**A well-shaped answer is never rejected for its content.** Big Bad Bots corrects instead:
+| Call | What a malformed answer means |
+|---|---|
+| `act` | `idle`. **A bot that was blocking drops its guard**, unlike on a missed tick, which keeps the block (§3.5). |
+| `choose_body` | the cheapest body on the offer |
+| `bid` | a bid of 0 |
+| `fit` | no parts fitted |
+
+It is recorded as a rules violation. It does not count as a missed tick, because the seat did answer. This replaces Layer 1 §8.12 and §12.3, where such a reply counts as a timeout.
+
+- **Without the open request's `request_id`,** a `turn_action` is dropped instead (§3.6), and the seat can still answer.
+- **Anything unreadable counts for the request that is open when it arrives,** because it has no `request_id` to go by. Sent late or twice, it spoils the next tick.
+- **A field the server does not know,** beside `action` and `params`, is ignored.
+
+**If your code fails, still answer the request:** in a fight with `block` or another fight action, in gear-up with a body from the offer, a bid of 0 or an empty fitting (`{"fit": {}}`). Silence is worse than it looks: the server waits out your whole time bank, and missed ticks count toward a forfeit (§3.9).
+
+**A well-shaped answer that is not legal is corrected:**
 
 | Call | Well-shaped but not legal | What is applied |
 |---|---|---|
@@ -187,7 +199,7 @@ The next `turn_request.state` is authoritative. `turn_result` is a convenience f
 
 - **A disconnect is silence.** The tick clock does not stop for a disconnected seat. Each of its ticks is held for the seat's full `timeout_ms` (the window plus the bank left), then counts as a miss (§3.5): it plays the default action and spends the bank, exactly as if the seat were connected and said nothing. The opponent's next tick waits for that hold, so a match with a disconnect runs about as long as one with a silent bot.
 - **Disconnect grace: 5 s (provisional, D-03).** A seat that misses **every tick for 5 s** of match time forfeits the round, and the opponent takes it. The grace is counted in ticks, `rule_set.forfeit.grace_seconds × rule_set.rounds.ticks_per_second` (50 ticks at 10 per second), so the same match replays the same way. It is match time, not wall-clock time: the platform does not pace ticks (§3.3).
-- **Any answer resets the count**, including one that is rejected or corrected. The check runs after each tick and only while both fighters are standing, so a KO on the same tick takes precedence.
+- **Any answer resets the count**, including one that is malformed or corrected. The check runs after each tick and only while both fighters are standing, so a KO on the same tick takes precedence.
 - **Match forfeit: 2 forfeited rounds (provisional, D-03).** A seat that has forfeited that many rounds forfeits the match, and the opponent wins it however many rounds either had won.
 - If both seats run out of grace on the same tick, the round has no winner and both are charged a forfeit. If both forfeit the match at once, the match is a **no-contest**: it has no winner and no coin flip. How `match_end` encodes a no-contest is open (§4.8).
 - **Reconnecting** follows Layer 1 §11 and is for remote bots; an uploaded bot's reconnect is refused. No `reconnected` frame is sent (Layer 1 §8.15). If a tick is in flight, its `turn_request` is sent again with the same `request_id` and `timeout_ms` set to the time remaining. Otherwise play resumes on the next tick. Gear-up calls have no grace rule; a disconnected seat's gear-up calls are held to their timeout, then take their defaults.
@@ -633,7 +645,7 @@ Here `timeout_ms` is 3250: the 250 ms response window plus an untouched 3000 ms 
 | `fit` | `"fit"` | `{"fit": {"<slot index>": "<part id>", ...}}` | Required. Slot indexes are **decimal strings**, because JSON object keys are strings. At most one part per slot, of the slot's type. `{}` fits nothing. |
 | `act` | one of the ten fight actions | omitted, or `{}` | No parameters. |
 
-`params` admits no other keys: an extra key makes the answer malformed, and it is rejected (§3.7).
+`params` admits no other keys: an extra key makes the answer malformed (§3.7).
 
 **Answer limits.** These are part of an answer's shape. An answer outside them is malformed (§3.7), whatever its content.
 
@@ -645,7 +657,7 @@ Here `timeout_ms` is 3250: the 250 ms response window plus an untouched 3000 ms 
 
 Every legal answer is far inside them: no released rule set (`bigbadbots-1.0` to `bigbadbots-1.3`) has an id longer than 11 characters or a body with more than 6 slots. The SDK's `chipzen validate` fails an answer that breaks one.
 
-Today's server is looser than this table. It takes any string of up to 64 characters as a well-shaped id or slot key, accepts up to 64 `fit` entries, and reads a slot key such as `"01"` as slot 1. Such an answer is not rejected: the engine judges its content as usual, and corrects what is not legal (§3.7). Do not rely on the looser bounds: a bot inside the table is well-shaped on every server.
+Today's server is looser than this table. It takes any string of up to 64 characters as a well-shaped id or slot key, accepts up to 64 `fit` entries, and reads a slot key such as `"01"` as slot 1. Such an answer is not malformed: the engine judges its content as usual, and corrects what is not legal (§3.7). Do not rely on the looser bounds: a bot inside the table is well-shaped on every server.
 
 **Example: choose a body.**
 
@@ -851,7 +863,7 @@ Big Bad Bots changes no Layer 1 message, field, sequencing rule or error code, a
 | §8.12: the auto-action is `check` if legal, otherwise `fold` | Big Bad Bots' default action (§3.5). Same shape of delta as OFC's legal auto-placement. | Delta, with precedent |
 | §10.3 / §14.4: 100–500 ms of random jitter before each `turn_result` | A 100–500 ms delay cannot fit a 100 ms tick (provisional). The jitter exists so that result timing never reveals an opponent's thinking time. Big Bad Bots meets that purpose by releasing both requests of a step together and fight results on the fixed tick boundary, which carry no timing information. | Review |
 | §11.2 / §12.4: the turn a seat was asked for when it dropped can be held for a short time | Holding one seat's turn would stall the opponent's fight. Big Bad Bots keeps the tick clock running and treats a disconnected seat as silent: each of its ticks is held for its full `timeout_ms`, takes the default action and spends its bank (§3.9). | Review |
-| §13.1: at most 10 messages per second per participant, and 5 invalid actions per round | At 10 ticks per second, a bot that answers every tick already sends 10 messages a second, before any `pong` or retry, and would be rate-limited in normal play. A fight round is up to `rounds.round_ticks` decisions, against a limit of 5 invalid actions. The server-side limits for `bigbadbots` tables must be set for the tick rate. | **Review, blocks the runner** |
+| §13.1: at most 10 messages per second per participant, and 5 invalid actions per round | At 10 ticks per second, a bot that answers every tick already sends 10 messages a second, before any `pong`, and would be rate-limited in normal play. A fight round is up to `rounds.round_ticks` decisions, against a limit of 5 invalid actions. The server-side limits for `bigbadbots` tables must be set for the tick rate. | **Review, blocks the runner** |
 
 ---
 

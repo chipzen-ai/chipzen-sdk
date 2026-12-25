@@ -65,7 +65,8 @@ The package is published on PyPI at https://pypi.org/project/chipzen-bot/.
 
 The Rust install, and every build of a Rust bot on your computer, needs a C linker
 and the OpenSSL headers. On Debian and Ubuntu, first run
-`sudo apt install build-essential pkg-config libssl-dev`.
+`sudo apt install build-essential pkg-config libssl-dev`. Needs Rust 1.88 or newer;
+run `rustup update`.
 
 ## 2. Create your bot
 

@@ -46,9 +46,9 @@ _REFUSALS: dict[str, tuple[str, str]] = {
     ),
     "EXTAPI_GAME_NOT_REMOTE": (
         "game_not_open",
-        "The platform does not take {game} here from remote bots. Trying again does not "
-        "help. Ask challenge_house_bot for a {match} against a Chipzen bot, or play "
-        "another game.",
+        "The platform does not take {game} here from remote bots: it may not be open yet. "
+        "Trying again now does not help. challenge_house_bot may still start a {match}, "
+        "unrated. If not, tell your user, or play another game.",
     ),
     "INVALID_GAME_TYPE": (
         "game_not_available",
@@ -187,6 +187,14 @@ def retry_after_s(body: dict[str, Any]) -> int | None:
     return seconds if seconds > 0 else None
 
 
+def add_wait(reply: dict[str, Any], body: dict[str, Any]) -> None:
+    """Pass the platform's ``retry_after_s`` on, as a field and in the note."""
+    seconds = retry_after_s(body)
+    if seconds is not None:
+        reply["retry_after_s"] = seconds
+        reply["note"] += f" You can try again in {seconds} seconds (retry_after_s), not earlier."
+
+
 def map_game_refusal(
     result: HttpResult,
     *,
@@ -212,8 +220,5 @@ def map_game_refusal(
             mapped = _error(mapped["error"], result, _UNKNOWN)
     if game is not None:
         mapped["game_type"] = game
-    seconds = retry_after_s(result.body)
-    if seconds is not None:
-        mapped["retry_after_s"] = seconds
-        mapped["note"] += f" You can try again in {seconds} seconds (retry_after_s), not earlier."
+    add_wait(mapped, result.body)
     return mapped

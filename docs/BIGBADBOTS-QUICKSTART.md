@@ -5,7 +5,8 @@ in about 20 minutes.
 
 This page uses Python. Writing your bot in JavaScript? Follow
 [`BIGBADBOTS-QUICKSTART-JAVASCRIPT.md`](BIGBADBOTS-QUICKSTART-JAVASCRIPT.md)
-instead.
+instead. In Rust, start with
+[`BIGBADBOTS-QUICKSTART-RUST.md`](BIGBADBOTS-QUICKSTART-RUST.md).
 
 **Big Bad Bots** (game type `bigbadbots`) is Chipzen's robot-fighting game, in
 beta. A match is one bot against one bot, in two stages:
@@ -56,16 +57,16 @@ root indexes the Big Bad Bots docs for tools that read that format.
 ## 2. Install the SDK
 
 Big Bad Bots support is in the Python SDK (`chipzen-bot`) from 0.5.0. The
-Dockerfile check that `chipzen validate` runs in step 6 needs 0.6.0, so
-install 0.6, in a virtual environment (Debian and Ubuntu need
+Dockerfile check that `chipzen validate` runs in step 6 needs 0.6.0. Install the
+newest release, in a virtual environment (Debian and Ubuntu need
 `sudo apt install python3-venv` for that; more in
 [`QUICKSTART.md` §1](QUICKSTART.md#1-prerequisites)):
 
 ```bash
 python3 -m venv .venv          # Windows: py -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install "chipzen-bot~=0.6"
-chipzen --help    # sanity check: lists init, validate, run-external
+pip install -U chipzen-bot
+chipzen --help    # sanity check: lists init, validate, chess-pack, run-external
 ```
 
 The CLI is installed under two names, `chipzen` and `chipzen-sdk`. They are
@@ -194,10 +195,11 @@ The last question needs Docker; see
 `validate` sees `BigBadBotsBot` and runs the Big Bad Bots checks: it hands
 each of your four methods real `turn_request`s from recorded matches and
 judges every answer the way the server does. A **malformed** answer (the
-server would reject it) fails; a **corrected** one (well-shaped but not
+server cannot use it) fails; a **corrected** one (well-shaped but not
 legal, such as a bid above your credits) warns. It also catches a method
 that changes the state it is handed, raises `SystemExit`, crashes on every
-tick, or is slow for the per-tick deadline.
+tick, or is too slow: the checks run on the platform's clock, 250 ms per fight
+tick and one 3 s time bank.
 
 Exit code 0 means go.
 
@@ -285,8 +287,10 @@ Each has a section in the dev manual chapter.
    match**, never refilled between rounds. The platform announces both in
    `match_start` as `game_config.response_clock` (`deadline_ms`,
    `time_bank_ms`, `bank_scope`), not in `state.rules.deadline`, which still
-   shows the rule set's older numbers. A slow `act()` spends the bank for the
-   rest of the match; an empty bank means defaults. See
+   shows the rule set's older numbers. In releases after `chipzen-bot` 0.10.0,
+   `state.clock` has the window and what is left of your bank, and
+   `state.time_left_ms()` the time left for this answer. A slow `act()` spends
+   the bank for the rest of the match; an empty bank means defaults. See
    [§10.3](DEV-MANUAL.md#103-the-per-tick-budget).
 2. **Send `block` again on every tick you want to block.** There is no
    "hold" action: each tick is a new question, and a tick you skip or miss

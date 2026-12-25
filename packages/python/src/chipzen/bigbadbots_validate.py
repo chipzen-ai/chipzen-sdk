@@ -11,12 +11,13 @@ the server does (protocol section 3.7):
 - ``corrected``: well-shaped but not legal (a body that is not on the offer, a
   bid outside ``0..me.credits``, a fitting entry that does not fit). The server
   applies the nearest legal answer and logs a violation;
-- ``malformed``: not the call's shape. The server rejects it and, unless a
-  retry lands in time, applies the call's default.
+- ``malformed``: not the call's shape. The server gives no second try and
+  plays the least in its place: ``idle``, the cheapest body, a bid of 0, no parts.
 
 It also reports a handler that raises (``SystemExit`` and other
 ``BaseException`` included), one that mutates the state it is handed, and one
-that is slow for the per-tick deadline.
+that is slow for the clock: the platform's response window and time bank, spent over
+the fight ticks as in one match.
 
 The fixtures (``chipzen/fixtures/bigbadbots/<call>.json``) hold wire messages
 only: each pairs a request with an example answer, as the Python client would
@@ -80,6 +81,10 @@ MAX_FIT_ENTRIES = 8
 _ENVELOPE = {"type", "match_id", "request_id", "action", "params"}
 _PARAM_KEY = {"choose_body": "body", "bid": "amount", "fit": "fit"}
 
+#: The clock of a platform match (section 3.4). The rule set's own ``deadline``
+#: does not set it.
+_CLOCK: dict[str, Any] = {"deadline_ms": 250, "time_bank_ms": 3000, "bank_scope": "match"}
+
 #: The ``match_start.game_config`` the checks open with: the protocol doc's
 #: published, abridged example (section 4.1). A bot must answer legally with
 #: only these sections; a real match sends the full table.
@@ -105,9 +110,10 @@ GAME_CONFIG: dict[str, Any] = {
             "miss_counts_toward_forfeit": True,
         },
     },
+    "response_clock": _CLOCK,
 }
 
-#: What the server applies when a call gets no acceptable answer (section 3.5).
+#: What the server applies when a call gets no answer (section 3.5).
 _DEFAULT_OF_CALL = {
     "choose_body": "the first body on the offer",
     "bid": "a bid of 0",
@@ -360,7 +366,7 @@ class _CallReport:
     malformed: list[str] | None = None
     corrected: list[str] | None = None
     slowest_ms: float = 0.0
-    over_deadline: int = 0
+    over_window: int = 0
     over_timeout: int = 0
 
     def add(self, kind: str, text: str) -> None:
@@ -386,7 +392,10 @@ def run_bigbadbots_checks(
     The bot first gets a ``match_start`` carrying :data:`GAME_CONFIG`, then
     each request in match order, through ``bot.decide`` (which a
     :class:`chipzen.BigBadBotsBot` routes to ``choose_body``, ``bid``, ``fit``
-    or ``act``). Nothing a handler does escapes, except ``KeyboardInterrupt``.
+    or ``act``). The fight ticks run on one clock, as in a match: each has the
+    response window plus what the ticks before left of the time bank, whatever
+    ``timeout_ms`` an ``act`` request in ``fixtures`` names. Nothing a
+    handler does escapes, except ``KeyboardInterrupt``.
 
     Returns ``(severity, check_name, message)`` tuples: one
     ``bigbadbots_<call>`` per call, plus ``bigbadbots_state_mutation``,
@@ -395,7 +404,7 @@ def run_bigbadbots_checks(
     """
     pairs = load_fixtures() if fixtures is None else fixtures
     results: list[tuple[Severity, str, str]] = []
-    deadline_ms = GAME_CONFIG["rule_set"]["deadline"]["deadline_ms"]
+    window_ms, bank_ms = _CLOCK["deadline_ms"], _CLOCK["time_bank_ms"]
 
     match_start = {
         "type": "match_start",
@@ -419,6 +428,8 @@ def run_bigbadbots_checks(
         request = pair["request"]
         call = call_of(request)
         report = reports[call]
+        if call == "act":
+            request = {**request, "timeout_ms": window_ms + bank_ms}
         try:
             state = parse_bigbadbots_turn_request(request)
         except StateParseError as exc:  # pragma: no cover - the fixtures all parse (tested)
@@ -440,10 +451,11 @@ def run_bigbadbots_checks(
         finally:
             elapsed_ms = (time.perf_counter() - start) * 1000
             report.slowest_ms = max(report.slowest_ms, elapsed_ms)
-            if elapsed_ms > request.get("timeout_ms", math.inf):
-                report.over_timeout += 1
-            elif call == "act" and elapsed_ms > deadline_ms:
-                report.over_deadline += 1
+            late = math.ceil(elapsed_ms) > request.get("timeout_ms", math.inf)
+            report.over_timeout += late
+            if call == "act" and (over_ms := math.ceil(elapsed_ms) - window_ms) > 0:
+                report.over_window += 1
+                bank_ms = 0 if late else bank_ms - over_ms
         if _snapshot(state) != before:
             mutated.append(f"{call}() at {where}")
         verdict = check_answer(request, answer)
@@ -472,8 +484,8 @@ def run_bigbadbots_checks(
                     "fail",
                     name,
                     f"{len(report.malformed)} of {report.asked} answers are malformed "
-                    f"({_examples(report.malformed)}). The server rejects them and applies "
-                    f"{_DEFAULT_OF_CALL[call]}.",
+                    f"({_examples(report.malformed)}). The SDK sends the protocol default "
+                    f"({_DEFAULT_OF_CALL[call]}) instead.",
                 )
             )
         if report.corrected:
@@ -533,17 +545,21 @@ def run_bigbadbots_checks(
                     f"(slowest {r.slowest_ms:.0f}ms)"
                     for c, r in slow
                 )
-                + ". A late answer is dropped and the call's default applies.",
+                + ". A late answer is dropped and the call's default applies. "
+                f"A fight tick has {window_ms}ms, plus what is left of a time bank of "
+                f"{_CLOCK['time_bank_ms']}ms for the whole match; act() took longer than "
+                f"{window_ms}ms on {act.over_window} of {act.asked} ticks.",
             )
         )
-    elif act.over_deadline:
+    elif act.over_window:
         results.append(
             (
                 "warn",
                 "bigbadbots_timing",
-                f"act() took over the {deadline_ms}ms per-tick deadline {act.over_deadline} times "
-                f"(slowest {act.slowest_ms:.0f}ms). Each one spends your time bank, "
-                "which is per match and never refills between rounds.",
+                f"act() took over the {window_ms}ms response window {act.over_window} times in "
+                f"{act.asked} ticks (slowest {act.slowest_ms:.0f}ms) and left {bank_ms} of the "
+                f"{_CLOCK['time_bank_ms']}ms time bank. The bank is per match and never refills; "
+                "once it is gone, every slower tick is missed.",
             )
         )
     else:

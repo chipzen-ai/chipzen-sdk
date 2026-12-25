@@ -49,6 +49,7 @@ import type { Bot } from "./bot.js";
 import {
   _ownGames,
   _NodeWebSocketReader,
+  _BigBadBotsSeat,
   _runSession,
   _seatReplacedLog,
   type AsyncMessageReader,
@@ -56,6 +57,7 @@ import {
   SeatReplacedError,
 } from "./client.js";
 import { _protocolCloseLog, ProtocolCloseError } from "./close_codes.js";
+import { _surviveClosedOutput } from "./closed_output.js";
 import {
   type ChipzenConfig,
   loadChipzenConfig,
@@ -468,6 +470,7 @@ interface PlayMatchParams {
 async function playOneMatch(params: PlayMatchParams): Promise<Record<string, unknown> | null> {
   const { gatewayUrl, matchId, token, bot, policy, transport } = params;
   let attempt = 0;
+  const bigBadBots = new _BigBadBotsSeat();
   for (;;) {
     let conn: ExternalConnection | null = null;
     let reason: string;
@@ -491,6 +494,7 @@ async function playOneMatch(params: PlayMatchParams): Promise<Record<string, unk
           clientVersion: params.clientVersion,
           safeMode: params.safeMode,
           supportedGames: params.supportedGames,
+          bigBadBots,
         },
         conn.reader,
       );
@@ -921,6 +925,7 @@ export async function runExternalBot(
   bot: Bot | BotFactory,
   options: RunExternalBotOptions = {},
 ): Promise<MatchResult[]> {
+  _surviveClosedOutput();
   const config = options.config !== undefined ? options.config : loadChipzenConfig();
   const transport = options.transport ?? defaultTransport;
   const clientName = options.clientName ?? "chipzen-sdk-js";

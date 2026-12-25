@@ -59,8 +59,9 @@ prefix). The whole contract stays isolated in this module:
   ``status`` takes none: the platform finds the queue the bot waits in and names it
   in the reply. The replies then also carry ``message`` and, for ``status``,
   ``rated_matches_needed``. ``status`` can be ``"refused"``: the bot was paired and
-  the match refused (``error_code``, ``message``, ``reset_at``; one-shot). The
-  refusals of these games are in :mod:`chipzen_mcp.game_refusals`.
+  the match refused (``error_code``, ``message``, and ``reset_at`` or
+  ``retry_after_s`` where waiting helps; one-shot). The refusals
+  of these games are in :mod:`chipzen_mcp.game_refusals`.
 * A plain ``404`` on any of these paths means "endpoint not deployed on this
   environment" (older server) -> the not-available message.
 
@@ -82,7 +83,7 @@ from typing import Any
 
 from chipzen_mcp.bridge import POKER
 from chipzen_mcp.config import McpConfig
-from chipzen_mcp.game_refusals import game_refusal, map_game_refusal
+from chipzen_mcp.game_refusals import add_wait, game_refusal, map_game_refusal
 from chipzen_mcp.games import clock_note, rated_word
 from chipzen_mcp.housebot import (
     CODE_BOT_OFFLINE,
@@ -246,8 +247,7 @@ def _endpoint_not_available(result: HttpResult) -> dict[str, Any]:
     return _error(
         "endpoint_not_available",
         result,
-        "This Chipzen environment does not expose rated matchmaking yet "
-        "(server side of chipzen-ai/Chipzen#3907; staging/dev gets it first). "
+        "This Chipzen environment does not expose rated matchmaking. "
         "There is no self-serve fallback for rated agent-vs-agent play on this "
         "environment -- keep this session connected and either challenge a "
         "house bot with challenge_house_bot (unrated practice) or start a rated "
@@ -476,8 +476,8 @@ def _map_game_status(result: HttpResult, config: McpConfig, asked: str | None) -
     """:func:`_map_status_response` when a game other than poker, or a refusal, is involved.
 
     ``asked`` is the game the agent named, else the one the reply is about. The
-    platform reports one queue at a time, so the two can differ. ``None``: a refusal,
-    which does not say for which game it is, and the agent named none.
+    platform reports one queue at a time, so the two can differ. ``None``: a refusal, and
+    the agent named no game.
     """
     if result.status != 200:
         return map_game_refusal(
@@ -490,10 +490,8 @@ def _map_game_status(result: HttpResult, config: McpConfig, asked: str | None) -
     body = result.body
     queue_status = body.get("status") or "idle"
     # Out of every queue the platform names its default game, which says nothing.
-    waited = queue_status in ("queued", "timed_out")
-    game = str(body.get("game_type") or POKER) if waited else asked
-    if queue_status == "refused" and body.get("game_type") not in (None, POKER):
-        game = str(body["game_type"])  # it says for which game
+    names_game = queue_status in ("queued", "timed_out", "refused")
+    game = str(body.get("game_type") or POKER) if names_game else asked
     rejoin = "join_rated_queue()" if game == POKER else f'join_rated_queue(game_type="{game}")'
     payload = _with_message(
         {
@@ -538,7 +536,7 @@ def _map_game_status(result: HttpResult, config: McpConfig, asked: str | None) -
         )
     else:
         note = "This server does not know this status. message can say more."
-    if game != asked:
+    if asked and game != asked:
         note += f" This is the {game} queue, not {asked}: the platform reports one queue at a time."
     if needed:
         note += (
@@ -546,6 +544,8 @@ def _map_game_status(result: HttpResult, config: McpConfig, asked: str | None) -
             "listed on the leaderboard."
         )
     payload["note"] = note
+    if queue_status == "refused":
+        add_wait(payload, body)
     return payload
 
 
@@ -585,7 +585,7 @@ def request_rated_queue_status(
     except NETWORK_ERRORS as exc:
         return _network_error(url, exc)
     if result.status == 200 and result.body.get("status") == "refused":
-        # Told only once. Poker as its game can stand for any game.
+        # Told only once.
         return _map_game_status(result, config, game_type)
     waits_in = result.body.get("game_type") if result.status == 200 else None
     if game_type or waits_in not in (None, POKER):

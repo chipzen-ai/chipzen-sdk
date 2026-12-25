@@ -49,6 +49,15 @@ Walkthrough:
 Coding agents:
 [`../packages/javascript/starters/bigbadbots/AGENTS.md`](../packages/javascript/starters/bigbadbots/AGENTS.md).
 
+## Big Bad Bots (Rust)
+
+[Rusher](../packages/rust/starters/bigbadbots/rusher/) again, as a `BigBadBotsBot`
+from the `chipzen-bot` crate. `chipzen-sdk init my-bot --template bigbadbots` writes it
+into a new folder (releases after 0.7.0). Walkthrough:
+[`../docs/BIGBADBOTS-QUICKSTART-RUST.md`](../docs/BIGBADBOTS-QUICKSTART-RUST.md).
+Coding agents:
+[`../packages/rust/starters/bigbadbots/AGENTS.md`](../packages/rust/starters/bigbadbots/AGENTS.md).
+
 ## Quick Start (poker)
 
 ### Python
@@ -82,6 +91,7 @@ The Rust starter has moved to
 now that the Rust SDK ships on crates.io. Use it via:
 
 ```bash
+# Needs Rust 1.88 or newer; run `rustup update`
 # Debian and Ubuntu first need: sudo apt install build-essential pkg-config libssl-dev
 cargo install chipzen-sdk
 chipzen-sdk init my-bot   # scaffold a project that uses the SDK

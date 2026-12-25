@@ -41,6 +41,11 @@ class _Queue:
         self.now = 0.0
         self.ttl = 60
         self.entries: dict[str, float] = {}
+        #: The first join of each entry. Outside poker ``waiting_seconds`` counts from it.
+        self.first: dict[str, float] = {}
+        #: Whether a renewed entry keeps its place. Never at poker, and at no game on an
+        #: older platform.
+        self.keeps_place = True
         self.sent: list[tuple[str, str, float]] = []
         #: Answers that replace the queue's own, by request, until used up.
         self.instead: dict[str, list[Any]] = {}
@@ -63,6 +68,8 @@ class _Queue:
         if what == "join":
             if self.on_join is not None:
                 self.on_join()
+            if game == "poker" or not self.keeps_place or game not in self.entries:
+                self.first[game] = self.now
             self.entries[game] = self.now
             return HttpResult(
                 200, {"status": "queued", "queue_ttl_seconds": self.ttl, "game_type": game}
@@ -73,9 +80,9 @@ class _Queue:
         if not self.entries:
             return HttpResult(200, {"status": "idle", "game_type": "poker"})
         game, since = next(iter(self.entries.items()))
-        waiting = int(self.now - since)
+        waiting = int(self.now - self.first[game])
         status = "queued"
-        if waiting >= self.ttl:
+        if self.now - since >= self.ttl:
             status = "timed_out"
             del self.entries[game]
         return HttpResult(200, {"status": status, "waiting_seconds": waiting, "game_type": game})
@@ -204,16 +211,31 @@ def test_poker_without_the_argument_is_the_one_request_of_today(
 # ---------------------------------------------------------------------------
 
 
-def test_the_entry_is_renewed_before_it_ends(session: ExternalSession, queue: _Queue) -> None:
+def test_an_entry_at_poker_is_renewed_shortly_before_it_ends(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    """There each renewal costs the bot its place."""
+    join(session, queue, game_type="poker", wait_minutes=5)
+    event = _pausing(session, "poker")
+    for _ in range(3):
+        event.go()
+    assert [at for what, _, at in queue.sent if what == "join"] == [0, 50, 100, 150]
+
+
+@pytest.mark.parametrize("keeps_place", [True, False])
+def test_the_entry_is_renewed_before_it_ends(
+    session: ExternalSession, queue: _Queue, keeps_place: bool
+) -> None:
+    queue.keeps_place = keeps_place
     reply = join(session, queue)
     assert (reply["status"], reply["wait_minutes"]) == ("queued", 10)
     event = _pausing(session)
     for _ in range(3):
         event.go()
-    assert [at for what, _, at in queue.sent if what == "join"] == [0, 50, 100, 150]
+    assert [at for what, _, at in queue.sent if what == "join"] == [0, 30, 60, 90]
     queue.now += 7
     told = status(session, queue)
-    assert (told["status"], told["waited_seconds"], told["wait_minutes"]) == ("queued", 157, 10)
+    assert (told["status"], told["waited_seconds"], told["wait_minutes"]) == ("queued", 97, 10)
     assert "don't join again" in told["note"]
 
 
@@ -222,8 +244,8 @@ def test_at_the_end_of_the_longest_wait_the_bot_leaves(
 ) -> None:
     join(session, queue, wait_minutes=2)
     event = _pausing(session)
-    event.go()
-    event.go()
+    for _ in range(3):
+        event.go()
     _last_pause(event)
     _over(session)
     assert queue.now == 120
@@ -232,7 +254,7 @@ def test_at_the_end_of_the_longest_wait_the_bot_leaves(
     assert (told["status"], told["waited_seconds"], told["wait_minutes"]) == ("timed_out", 120, 2)
     assert "longest wait you asked for" in told["note"]
     assert status(session, queue)["status"] == "idle"  # told once
-    assert queue.count("join") == 3
+    assert queue.count("join") == 4
 
 
 def test_joining_again_replaces_the_wait(session: ExternalSession, queue: _Queue) -> None:
@@ -267,7 +289,7 @@ def test_a_paired_bot_is_not_joined_again_at_once(session: ExternalSession, queu
     told = status(session, queue)
     assert told["status"] == "idle"
     assert "wait_for_turn" in told["note"]
-    while queue.now < 155:
+    while queue.now < 135:
         event.go()
     assert queue.count("join") == 1
     event.go()
@@ -285,17 +307,67 @@ def test_failed_renewals_are_tried_again_soon(session: ExternalSession, queue: _
     queue.instead["join"] = [HttpResult(500, {}), HttpResult(500, {})]
     event.go()
     event.go()
+    assert status(session, queue)["status"] == "queued"  # the entry has not ended yet
+    queue.now = 61
     told = status(session, queue)
     assert told["status"] == "idle"
     assert "could not renew" in told["note"] and "found" not in told["note"]
     event.go()
-    assert [at for what, _, at in queue.sent if what == "join"] == [0, 50, 65, 95]
+    assert [at for what, _, at in queue.sent if what == "join"] == [0, 30, 45, 91]
     assert status(session, queue)["status"] == "queued"
     # That one worked, so the next failure is the first again.
     queue.instead["join"] = [HttpResult(500, {}), HttpResult(500, {})]
     for _ in range(3):
         event.go()
     assert not event.is_set() and "chess" in queue.entries
+
+
+def test_a_bot_paired_after_a_failed_renewal_is_not_joined_again(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    join(session, queue)
+    event = _pausing(session)
+    queue.instead["join"] = [HttpResult(500, {})]
+    event.go()
+    queue.entries.clear()  # paired: its match is being set up
+    event.go()
+    assert queue.count("join") == 2
+    assert "an opponent may have been found" in status(session, queue)["note"]
+
+
+@pytest.mark.parametrize(
+    ("game", "failures", "joins"), [("poker", 1, [0, 50, 65]), ("chess", 2, [0, 30, 45, 75])]
+)
+def test_an_entry_that_ended_after_failed_renewals_is_not_taken_for_a_pairing(
+    session: ExternalSession, queue: _Queue, game: str, failures: int, joins: list[int]
+) -> None:
+    join(session, queue, game_type=game, wait_minutes=5)
+    event = _pausing(session, game)
+    queue.instead["join"] = [HttpResult(500, {}) for _ in range(failures)]
+    for _ in range(failures):
+        event.go()
+    queue.entries.clear()  # another bot's join removed the ended entry: "idle", not "timed_out"
+    event.go()
+    assert [at for what, _, at in queue.sent if what == "join"] == joins
+    assert status(session, queue, game)["status"] == "queued"
+
+
+def test_refusals_about_other_games_do_not_hide_this_ones_state(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    join(session, queue)
+    event = _pausing(session)
+    queue.entries.clear()  # paired
+    queue.instead["status"] = [
+        HttpResult(200, {"status": "refused", "game_type": game, "error_code": "EXT_BOT_OFFLINE"})
+        for game in ("poker", "fogofwar")
+    ]
+    event.go()
+    assert (queue.count("status"), queue.count("join")) == (3, 1)
+    assert not event.is_set()
+    # The platform tells each only once, so they are kept.
+    assert status(session, queue, "fogofwar")["error"] == "bot_offline"
+    assert status(session, queue, "poker")["error"] == "bot_offline"
 
 
 def test_renewals_that_go_on_failing_end_after_three(
@@ -308,7 +380,7 @@ def test_renewals_that_go_on_failing_end_after_three(
     event.go()
     _last_pause(event)
     _over(session)
-    assert [at for what, _, at in queue.sent if what == "join"] == [0, 50, 65, 95]
+    assert [at for what, _, at in queue.sent if what == "join"] == [0, 30, 45, 75]
     assert "stopped waiting" in status(session, queue)["note"]
 
 
@@ -345,7 +417,7 @@ def test_the_status_joins_no_earlier_than_the_platform_says(
     queue.now = 100
     told = [status(session, queue) for _ in range(2)]
     assert queue.count("join") == 2
-    assert [(t["status"], t["retry_after_s"]) for t in told] == [("idle", 70), ("idle", 70)]
+    assert [(t["status"], t["retry_after_s"]) for t in told] == [("idle", 50), ("idle", 50)]
     assert "don't join again" in told[1]["note"]
 
 
@@ -360,7 +432,7 @@ def test_a_renewal_that_finds_an_opponent_waits_for_the_match(
     event.go()
     queue.entries.clear()
     assert event.pauses[-1] == rated_wait.PAIRED_POLL_S
-    while queue.now < 155:
+    while queue.now < 135:
         event.go()
     assert queue.count("join") == 2
 
@@ -449,7 +521,7 @@ def test_a_refusal_ends_the_wait_and_is_told_once(
     event = _pausing(session)
     body = {"error_code": "FREE_TIER_LIMIT_EXCEEDED", "message": "Used up."}
     if where == "status":
-        body = {**body, "status": "refused", "game_type": "poker"}
+        body = {**body, "status": "refused", "game_type": "chess"}
         queue.entries.clear()
     queue.instead[where] = [HttpResult(200 if where == "status" else 429, body)]
     _last_pause(event)

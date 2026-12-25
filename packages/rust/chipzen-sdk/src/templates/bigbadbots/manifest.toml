@@ -1,0 +1,28 @@
+[package]
+name = "chipzen-rusher"
+version = "0.1.0"
+edition = "2021"
+# Needs Rust 1.88 or newer. An error about this line, or about `resolver` below,
+# means yours is older: run `rustup update`.
+rust-version = "1.88"
+resolver = "3"
+publish = false
+
+# The release binary is named `bot`, whatever the package is called: that is
+# the name the Dockerfile builds and starts.
+[[bin]]
+name = "bot"
+path = "src/main.rs"
+
+[dependencies]
+chipzen-bot = "0.7"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+# A small release binary without debug symbols: this is what keeps the
+# runtime image lean and your strategy out of plain sight.
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"
+codegen-units = 1

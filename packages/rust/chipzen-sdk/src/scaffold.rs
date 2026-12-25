@@ -15,7 +15,70 @@ pub struct ScaffoldOptions {
     pub parent_dir: Option<PathBuf>,
 }
 
+/// Write the poker starter.
 pub fn scaffold_bot(name: &str, opts: &ScaffoldOptions) -> Result<PathBuf> {
+    write_project(
+        name,
+        opts,
+        &[
+            ("Cargo.toml", &cargo_toml(name)),
+            ("src/main.rs", MAIN_RS_TEMPLATE),
+            (".gitignore", GITIGNORE_TEMPLATE),
+            (".dockerignore", DOCKERIGNORE_TEMPLATE),
+            ("README.md", &readme_template(name)),
+            ("Dockerfile", DOCKERFILE_TEMPLATE),
+        ],
+    )
+}
+
+/// The Big Bad Bots starter, `packages/rust/starters/bigbadbots/rusher/`, file
+/// by file. The copies are inside this crate because the published crate has
+/// only its own folder; a test keeps them equal to the starter. Two names
+/// differ: cargo leaves a folder with a `Cargo.toml` out of the package, and
+/// Git would obey the `.gitignore`.
+const BIGBADBOTS_FILES: [(&str, &str); 8] = [
+    (
+        "Cargo.toml",
+        include_str!("templates/bigbadbots/manifest.toml"),
+    ),
+    (
+        "src/main.rs",
+        include_str!("templates/bigbadbots/src/main.rs"),
+    ),
+    (
+        "src/bot.rs",
+        include_str!("templates/bigbadbots/src/bot.rs"),
+    ),
+    (".gitignore", include_str!("templates/bigbadbots/gitignore")),
+    (
+        ".dockerignore",
+        include_str!("templates/bigbadbots/.dockerignore"),
+    ),
+    ("README.md", include_str!("templates/bigbadbots/README.md")),
+    (
+        "Dockerfile",
+        include_str!("templates/bigbadbots/Dockerfile"),
+    ),
+    (
+        "log_cap.py",
+        include_str!("templates/bigbadbots/log_cap.py"),
+    ),
+];
+
+/// The starter's package name, which `init` replaces by the project's.
+const BIGBADBOTS_PACKAGE: &str = "name = \"chipzen-rusher\"";
+
+/// Write the Big Bad Bots starter (`init --template bigbadbots`).
+pub fn scaffold_bigbadbots_bot(name: &str, opts: &ScaffoldOptions) -> Result<PathBuf> {
+    let mut files = BIGBADBOTS_FILES;
+    let manifest = files[0]
+        .1
+        .replacen(BIGBADBOTS_PACKAGE, &format!("name = {name:?}"), 1);
+    files[0].1 = &manifest;
+    write_project(name, opts, &files)
+}
+
+fn write_project(name: &str, opts: &ScaffoldOptions, files: &[(&str, &str)]) -> Result<PathBuf> {
     if !is_valid_project_name(name) {
         bail!(
             "Invalid project name {name:?}. Use ASCII letters, digits, underscores, and dashes only."
@@ -45,12 +108,9 @@ pub fn scaffold_bot(name: &str, opts: &ScaffoldOptions) -> Result<PathBuf> {
     fs::create_dir_all(project_dir.join("src"))
         .with_context(|| format!("creating {}/src", project_dir.display()))?;
 
-    write_file(&project_dir.join("Cargo.toml"), &cargo_toml(name))?;
-    write_file(&project_dir.join("src").join("main.rs"), MAIN_RS_TEMPLATE)?;
-    write_file(&project_dir.join(".gitignore"), GITIGNORE_TEMPLATE)?;
-    write_file(&project_dir.join(".dockerignore"), DOCKERIGNORE_TEMPLATE)?;
-    write_file(&project_dir.join("README.md"), &readme_template(name))?;
-    write_file(&project_dir.join("Dockerfile"), DOCKERFILE_TEMPLATE)?;
+    for (file, contents) in files {
+        write_file(&project_dir.join(file), contents)?;
+    }
 
     Ok(project_dir)
 }
@@ -91,6 +151,10 @@ fn cargo_toml(name: &str) -> String {
 name = "{name}"
 version = "0.1.0"
 edition = "2021"
+# Needs Rust 1.88 or newer. An error about this line, or about `resolver` below,
+# means yours is older: run `rustup update`.
+rust-version = "1.88"
+resolver = "3"
 
 # The release binary is named `bot` so the IP-protected Dockerfile can
 # `cp target/release/bot /build/bot` without knowing the package name.
@@ -127,6 +191,7 @@ const MAIN_RS_TEMPLATE: &str = r#"//! Chipzen starter bot — replace `decide` w
 use chipzen_bot::{
     run_bot, run_external_cli, Action, Bot, EnvName, GameState, RunBotOptions, RunExternalArgs,
 };
+use std::io::{stderr, Write};
 
 struct MyBot;
 
@@ -165,7 +230,10 @@ async fn main() -> Result<(), chipzen_bot::Error> {
         .cloned()
         .or_else(|| std::env::var("CHIPZEN_WS_URL").ok())
         .unwrap_or_else(|| {
-            eprintln!("error: CHIPZEN_WS_URL not set and no URL passed on the command line");
+            let _ = writeln!(
+                stderr(),
+                "error: CHIPZEN_WS_URL not set and no URL passed on the command line"
+            );
             std::process::exit(1);
         });
 
@@ -201,12 +269,14 @@ async fn run_external_mode(flags: &[String]) -> Result<(), chipzen_bot::Error> {
                 args.max_matches = flags.get(i).and_then(|v| v.parse().ok());
             }
             "--no-safe-mode" => args.safe_mode = false,
-            other => eprintln!("warning: ignoring unknown flag {other:?}"),
+            other => {
+                let _ = writeln!(stderr(), "warning: ignoring unknown flag {other:?}");
+            }
         }
         i += 1;
     }
     let results = run_external_cli(|| MyBot, args).await?;
-    eprintln!("played {} match(es)", results.len());
+    let _ = writeln!(stderr(), "played {} match(es)", results.len());
     Ok(())
 }
 
@@ -235,7 +305,7 @@ mod tests {
 "#;
 
 const GITIGNORE_TEMPLATE: &str =
-    "target/\nCargo.lock\n.env\n.env.*\n.DS_Store\n# Never commit your external-API token.\nchipzen.toml\n";
+    "target/\nCargo.lock\n*.tar.gz\n.env\n.env.*\n.DS_Store\n# Never commit your external-API token.\nchipzen.toml\n";
 
 const DOCKERIGNORE_TEMPLATE: &str =
     "target/\n.git/\n.gitignore\n.env\n.env.*\n*.md\nREADME*\nLICENSE*\n.DS_Store\n";
@@ -252,7 +322,8 @@ const DOCKERFILE_TEMPLATE: &str = r#"# syntax=docker/dockerfile:1.7
 # binary in the runtime stage. The runtime image contains no readable
 # Rust source for your strategy code — only the stripped binary.
 #
-# See ../../IP-PROTECTION.md for what this protects (and what it doesn't).
+# See https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/rust/IP-PROTECTION.md
+# for what this protects (and what it doesn't).
 #
 # Build:   docker build --platform linux/amd64 -t my-bot:test .
 # Export:  docker save my-bot:test | gzip > my-bot.tar.gz
@@ -265,10 +336,11 @@ const DOCKERFILE_TEMPLATE: &str = r#"# syntax=docker/dockerfile:1.7
 # Stage 1: cargo build --release. The .rs source lives only in this stage and
 # is discarded before the runtime stage starts.
 # -----------------------------------------------------------------------------
-# Base pinned by tag — Dependabot can rotate to digest pinning later. Tag:
-# rust:1-slim (debian-bookworm-based; the runtime stage below also uses
-# debian-bookworm so glibc + libssl line up for the compiled binary).
-FROM rust:1-slim AS builder
+# Base pinned by tag — Dependabot can rotate to digest pinning later. The tag
+# names Debian 12 (bookworm), the release the runtime stage below uses: a
+# binary built on a newer Debian may not start on an older one. Change both
+# stages together.
+FROM rust:1-slim-bookworm AS builder
 
 WORKDIR /build
 
@@ -332,6 +404,7 @@ ENTRYPOINT ["dumb-init", "/bot/bot"]
 pub const _DOCKERFILE_TEMPLATE_FOR_TEST: &str = DOCKERFILE_TEMPLATE;
 
 fn readme_template(name: &str) -> String {
+    let image = name.to_lowercase(); // Docker refuses capitals in an image name
     format!(
         r#"# {name}
 
@@ -339,7 +412,7 @@ A poker bot for the [Chipzen](https://chipzen.ai) platform.
 
 ## Quick start
 
-On Debian and Ubuntu, first run
+Needs Rust 1.88 or newer; run `rustup update`. On Debian and Ubuntu, first run
 `sudo apt install build-essential pkg-config libssl-dev`.
 
 ```bash
@@ -364,8 +437,8 @@ Build and export the upload tarball (on Windows, run the `docker save` line in G
 Bash or WSL: PowerShell corrupts the archive):
 
 ```bash
-docker build --platform linux/amd64 -t {name}:v1 .
-docker save {name}:v1 | gzip > {name}.tar.gz
+docker build --platform linux/amd64 -t {image}:v1 .
+docker save {image}:v1 | gzip > {name}.tar.gz
 ```
 
 Then upload via the Chipzen platform UI.

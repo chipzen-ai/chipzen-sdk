@@ -30,6 +30,9 @@
 //! # Ok(()) }
 //! ```
 //!
+//! For **Big Bad Bots** (robot fighting), implement [`BigBadBotsBot`] instead: one
+//! method per phase, and start it as [`BigBadBots`]`(my_bot)`. See [`bigbadbots`].
+//!
 //! To run a bot on the **external-API remote-play** path (your machine,
 //! the platform matches and dispatches you), use
 //! [`run_external_bot`] with a `cz_extbot_` token — see its docs.
@@ -41,6 +44,20 @@
 //!
 //! [`docs/protocol/`]: https://github.com/chipzen-ai/chipzen-sdk/tree/main/docs/protocol
 
+// They panic when the output is closed, which would end a match. Use `log_line!`.
+#![deny(clippy::print_stderr, clippy::print_stdout, clippy::dbg_macro)]
+
+/// Compiles the Rust in the Big Bad Bots guides. `cargo test` in the repo runs
+/// this; the published crate has neither file.
+#[cfg(doctest)]
+mod guides {
+    #[doc = include_str!("../../../../docs/BIGBADBOTS-QUICKSTART-RUST.md")]
+    mod quickstart {}
+    #[doc = include_str!("../../starters/bigbadbots/AGENTS.md")]
+    mod agents {}
+}
+
+pub mod bigbadbots;
 mod bot;
 mod client;
 mod close_codes;
@@ -53,9 +70,11 @@ mod lobby_challenges;
 mod lobby_liveness;
 mod lobby_retry;
 mod models;
+mod play;
 mod replaced;
 mod retry;
 
+pub use bigbadbots::{BigBadBots, BigBadBotsBot};
 pub use bot::Bot;
 pub use client::{
     default_user_agent, run_bot, MessageReader, MessageWriter, RunBotOptions, SessionContext,
@@ -82,6 +101,7 @@ pub use models::{
     parse_card, parse_game_state, Action, ActionHistoryEntry, ActionKind, Card, DiscardItem,
     GameState, Placement,
 };
+pub use play::AnyBot;
 pub use retry::{default_retry_policy, RetryPolicy};
 
 // Internals used by the conformance harness + external-API tests. Not part

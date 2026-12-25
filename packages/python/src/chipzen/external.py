@@ -68,6 +68,7 @@ from chipzen.client import (
     own_games,
 )
 from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError
+from chipzen.closed_output import survive_closed_output
 from chipzen.config import ChipzenConfig, load_chipzen_config, resolve_token
 from chipzen.connect import EnvName, connect_to_chipzen
 from chipzen.lobby_challenges import (
@@ -772,6 +773,11 @@ async def _run_lobby_once(
                 if any(t.get_name() == match_id and not t.done() for t in match_tasks):
                     logger.info("lobby: already playing match %s; ignoring repeat", match_id)
                     continue
+                # A match that just ended is recorded one loop turn later, by its
+                # task's done callback. Let that run before asking what is over.
+                await _one_loop_turn()
+                if stop.is_set():
+                    continue
                 if match_id in replaced:
                     # Known narrow case: if the connection that took the seat
                     # then dies, this lobby still gets the resume ``matched``
@@ -793,6 +799,9 @@ async def _run_lobby_once(
                 game_type = _matched_game_type(msg)
                 if isinstance(factory, Mapping):
                     if game_type not in factory:
+                        # Now, not when the task's callback runs: a repeat read
+                        # before that would be refused, and counted, once more.
+                        refused.add(match_id)
                         task = asyncio.create_task(
                             _refuse_match(match_id, game_type, list(factory)), name=match_id
                         )
@@ -1072,6 +1081,7 @@ async def run_external_bot(
             reached at all within the retry budget, or the connection was lost
             and ``max_reconnect_attempts`` is 0.
     """
+    survive_closed_output()
     if config is None:
         config = load_chipzen_config()
 

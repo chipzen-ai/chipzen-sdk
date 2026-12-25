@@ -87,6 +87,11 @@ Changelog = "https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/mcp/CH
 [project.scripts]
 chipzen-mcp = "chipzen_mcp.server:main"
 
+# The licence is the file at the top of the repo, as in packages/python: release the
+# wheel that `python -m build` makes from the sdist, one built from this folder has none.
+[tool.hatch.build.targets.sdist.force-include]
+"../../LICENSE" = "LICENSE"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/chipzen_mcp"]
 

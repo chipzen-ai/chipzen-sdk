@@ -24,6 +24,7 @@ other shape ends the session before the client ``hello`` is sent.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import time
@@ -33,7 +34,7 @@ from typing import Any
 from chipzen import __version__ as _VERSION  # noqa: N812
 from chipzen.bigbadbots import STATE_SHAPE as BIGBADBOTS_STATE_SHAPE
 from chipzen.bigbadbots import StateParseError, parse_bigbadbots_turn_request
-from chipzen.bigbadbots_bot import BigBadBotsBot, fallback_action, is_answer_shaped
+from chipzen.bigbadbots_bot import BigBadBotsBot, checked_answer, fallback_action
 from chipzen.bot import ChipzenBot
 from chipzen.chess import MAX_ANSWERS_PER_REQUEST as CHESS_MAX_ANSWERS
 from chipzen.chess import STATE_SHAPE as CHESS_STATE_SHAPE
@@ -41,6 +42,7 @@ from chipzen.chess import ChessStateParseError, parse_chess_turn_request
 from chipzen.chess_bot import MoveListBot, is_move_answer
 from chipzen.chess_bot import fallback_action as chess_fallback_action
 from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError, protocol_close_from
+from chipzen.closed_output import survive_closed_output
 from chipzen.fogofwar import STATE_SHAPE as FOGOFWAR_STATE_SHAPE
 from chipzen.fogofwar import parse_fogofwar_turn_request
 from chipzen.models import (
@@ -296,6 +298,8 @@ class _StepSeat:
         #: server's default for a missed tick repeats it if it was
         #: block/move_in/move_out and resets every round (protocol section 3.5).
         self.last_fight: dict[str, Any] = {"round": None, "action": None}
+        #: What ``last_fight`` was before the last answer, in case that is rejected.
+        self.fight_before: dict[str, Any] = dict(self.last_fight)
 
     def deciding(self, request_id: Any) -> bool:
         """Whether ``decision`` is the one for ``request_id``."""
@@ -401,6 +405,7 @@ async def run_bot(
         ConnectionLostError: the relay ended a step game without a result.
             Logged once; not retried.
     """
+    survive_closed_output()
     try:
         from websockets.asyncio.client import connect
     except ImportError:
@@ -521,7 +526,8 @@ async def _run_session(
     """Execute a single connected session: handshake + message loop.
 
     ``on_progress``, if given, is called once, on the first frame after the
-    server ``hello`` that is not a ``ping``: the session made real progress.
+    server ``hello`` that is not a ``ping`` or an ``error``: the session made
+    real progress.
     ``run_bot`` uses it to decide whether a later drop gets a fresh retry
     budget. At a step game only a request not seen before is progress: the one
     the server sends again after every reconnect is not.
@@ -678,12 +684,21 @@ async def _session_loop(
             decision_ms, seat.unreported_ms = seat.unreported_ms, None
             _call_hook(bot.on_decision_latency, decision_ms)
 
-    async def _answer_step(request: dict) -> None:
-        """Answer one request of a step game, or send its kept answer again."""
+    # time.monotonic() when the last step request arrived.
+    step_arrived_at = 0.0
+
+    async def _answer_step(request: dict, arrived_at: float) -> None:
+        """Answer one request of a step game, or send its kept answer again.
+
+        ``arrived_at`` is the :func:`time.monotonic` value when it was received.
+        """
+        nonlocal step_arrived_at
         request_id = request.get("request_id")
         seat.asked_id = request_id
         has_id = isinstance(request_id, str)
         repeated = has_id and request_id in asked
+        if not repeated:
+            step_arrived_at = arrived_at
         if has_id:
             asked.add(str(request_id))
         if has_id and not repeated and seat.answered(request_id):
@@ -704,9 +719,9 @@ async def _session_loop(
             return
         try:
             if is_chess:
-                action, decision_ms = await _decide_chess(request)
+                action, decision_ms = await _decide_chess(request, arrived_at)
             else:
-                action, decision_ms = await _decide_bigbadbots(request)
+                action, decision_ms = await _decide_bigbadbots(request, arrived_at)
         except _ConnectionGone:
             # The decision goes on, and answers the request when it is sent
             # again. The message loop reads what had arrived, then the close.
@@ -716,15 +731,15 @@ async def _session_loop(
                 request_id,
             )
             return
+        if seat.request.get("request_id") != request_id:
+            seat.fight_before = dict(seat.last_fight)
         seat.request = dict(request)
         if action is None:
             return
         seat.keep(request_id, action)
         seat.unreported_ms = decision_ms
-        state = request.get("state")
-        if is_bigbadbots and isinstance(state, dict) and state.get("phase") == "fight":
-            seat.last_fight["round"] = state.get("round")
-            seat.last_fight["action"] = action.action
+        if is_bigbadbots:
+            _remember_fight(request, action)
         await _send_kept_answer()
 
     async def _think(request_id: Any, state: Any, started: float, budget_ms: int) -> Any:
@@ -776,6 +791,12 @@ async def _session_loop(
     # --- Big Bad Bots turn handling -------------------------------------
     # Only used when the server hello declares ``state_shape: bigbadbots``.
 
+    def _remember_fight(request: dict, action: Action) -> None:
+        """An answer to a fight tick is what the server repeats on the next miss."""
+        state = request.get("state")
+        if isinstance(state, dict) and state.get("phase") == "fight":
+            seat.last_fight = {"round": state.get("round"), "action": action.action}
+
     def _previous_fight_action(request: dict) -> str | None:
         state = request.get("state")
         current_round = state.get("round") if isinstance(state, dict) else None
@@ -797,13 +818,14 @@ async def _session_loop(
         )
         return action
 
-    async def _decide_bigbadbots(request: dict) -> tuple[Action | None, float]:
+    async def _decide_bigbadbots(request: dict, arrived_at: float) -> tuple[Action | None, float]:
         """Answer one Big Bad Bots ``turn_request``: the bot's action or the default.
 
         Never sends a silent wrong action. The protocol default (section 3.5)
         replaces the bot's answer, with a warning, when the payload fails to
         parse, ``decide`` raises (``safe_mode``), ``decide`` returns something
-        that is not one of ``valid_actions``, or ``decide`` is still running
+        malformed (:func:`~chipzen.bigbadbots_bot.checked_answer`), or
+        ``decide`` is still running
         ``BIGBADBOTS_SEND_MARGIN_MS`` before ``timeout_ms`` ends. A timed-out
         ``decide`` cannot be interrupted (it runs on a worker thread), so
         while it is still running every later request gets the default
@@ -819,7 +841,9 @@ async def _session_loop(
             return _bbb_fallback(request, "the previous decision is still running"), _elapsed()
 
         try:
-            state = parse_bigbadbots_turn_request(request)
+            state = dataclasses.replace(
+                parse_bigbadbots_turn_request(request), _arrived_at=arrived_at
+            )
         except StateParseError as exc:
             logger.exception("Big Bad Bots turn_request failed to parse")
             if not safe_mode:
@@ -841,11 +865,12 @@ async def _session_loop(
             replaced.crashed(exc, _told(default))
             return default, _elapsed()
 
-        if not is_answer_shaped(action, state.valid_actions):
-            answer = action.action if isinstance(action, Action) else type(action).__name__
-            message = f"decide() returned {answer}, not one of {', '.join(state.valid_actions)}"
+        try:
+            action = checked_answer(action, state.valid_actions)
+        except ValueError as exc:
+            message = f"decide() returned {exc}"
             if not safe_mode:
-                raise BotDecisionError(message)
+                raise BotDecisionError(message) from exc
             default = _bbb_default(request)
             replaced.report(message, _told(default))
             return default, _elapsed()
@@ -885,7 +910,7 @@ async def _session_loop(
         )
         return action
 
-    async def _decide_chess(request: dict) -> tuple[Action | None, float]:
+    async def _decide_chess(request: dict, arrived_at: float) -> tuple[Action | None, float]:
         """Answer one chess ``turn_request``: the bot's move or a listed fallback.
 
         Mirrors :func:`_decide_bigbadbots`: a parse failure, a raise
@@ -900,7 +925,7 @@ async def _session_loop(
             return (time.monotonic() - start) * 1000.0
 
         try:
-            state = _parse_move_request(request)
+            state = dataclasses.replace(_parse_move_request(request), _arrived_at=arrived_at)
         except ChessStateParseError as exc:  # FogOfWarStateParseError is one too
             logger.exception("%s turn_request failed to parse", state_shape)
             if not safe_mode:
@@ -951,7 +976,9 @@ async def _session_loop(
         listed = [m for m in legal or [] if isinstance(m, str)]
         if isinstance(bot, MoveListBot):
             try:
-                preferred = bot.fallback_move(_parse_move_request(request))
+                state = _parse_move_request(request)
+                state = dataclasses.replace(state, _arrived_at=step_arrived_at)
+                preferred = bot.fallback_move(state)
             except Exception:  # noqa: BLE001 - a broken override must not cost the retry
                 logger.exception("%s.fallback_move() raised during a retry", type(bot).__name__)
                 preferred = None
@@ -1081,6 +1108,7 @@ async def _session_loop(
 
     # --- Main message loop --------------------------------------------
     async for raw in ws:
+        arrived_at = time.monotonic()
         try:
             payload: dict[str, Any] = json.loads(raw)
         except (TypeError, ValueError):
@@ -1091,7 +1119,8 @@ async def _session_loop(
         if seat.step_game:
             moved_on = msg_type == "turn_request" and payload.get("request_id") != seat.asked_id
         else:
-            moved_on = msg_type != "ping"
+            # Not an ``error``: the server greets a client it then refuses.
+            moved_on = msg_type not in ("ping", "error")
         if on_progress is not None and moved_on:
             on_progress()
             on_progress = None
@@ -1137,7 +1166,7 @@ async def _session_loop(
             if "round_id" not in payload and current_round_id:
                 payload = {**payload, "round_id": current_round_id}
             if is_bigbadbots or is_chess:
-                await _answer_step(payload)
+                await _answer_step(payload, arrived_at)
                 continue
             turn_seat, turn_dealer = _turn_seat_context(
                 payload,
@@ -1179,8 +1208,11 @@ async def _session_loop(
                 logger.warning("No retry for rejected request %s", request_id)
                 continue
             rejected, seat.request = seat.request, {}
+            # The default repeats the tick before this one, not the rejected answer.
+            seat.last_fight = dict(seat.fight_before)
             retry = _bbb_fallback(rejected, "the answer was rejected")
             if retry is not None:
+                _remember_fight(rejected, retry)
                 seat.keep(request_id, retry, retry=True)
                 await _send_kept_answer()
 
@@ -1325,7 +1357,7 @@ async def _session_loop(
             _call_hook(bot.on_reconnected, payload)
             pending = payload.get("pending_request")
             if pending and (is_bigbadbots or is_chess):
-                await _answer_step(pending)
+                await _answer_step(pending, arrived_at)
             elif pending:
                 # Treat the pending request exactly like a ``turn_request``.
                 turn_seat, turn_dealer = _turn_seat_context(
