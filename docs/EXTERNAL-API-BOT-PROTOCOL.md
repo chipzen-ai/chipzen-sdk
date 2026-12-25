@@ -848,7 +848,7 @@ Semantics:
     `matchmaking_refused` message on the lobby socket has the same fields.
   - A rated match needs a bot that has passed the platform's check for the game
     (`POST /api/external-api/bots/{bot_id}/games/{game}/verify`, at most 4 runs an hour). If your
-    bot's connection is lost during the check, the answer is `504 EXTAPI_VERIFY_CONNECTION_LOST`:
+    bot's connection is lost during the check, the answer is `409 EXTAPI_VERIFY_CONNECTION_LOST`:
     nothing is recorded, and an earlier result stands. Try again. If it happens again, look at your
     bot's own log, because a crash looks the same. Leaving after a wrong answer is still a failed
     check, and a lost run counts as one of the 4.
