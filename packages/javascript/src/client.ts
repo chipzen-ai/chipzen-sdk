@@ -633,7 +633,7 @@ export async function _runSession(
           safeMode,
           replaced,
         );
-        await sendJson(ws, {
+        await sendAnswer(ws, {
           type: "turn_action",
           match_id: ctx.matchId,
           request_id: requestId,
@@ -698,7 +698,7 @@ export async function _runSession(
             safeMode,
             replaced,
           );
-          await sendJson(ws, {
+          await sendAnswer(ws, {
             type: "turn_action",
             match_id: ctx.matchId,
             request_id: requestId,
@@ -925,7 +925,7 @@ export class _BigBadBotsTurns {
   private async sendKept(): Promise<void> {
     const { seat } = this;
     if (seat.answer === null) return;
-    await sendJson(this.ws, {
+    await sendAnswer(this.ws, {
       type: "turn_action",
       match_id: this.matchId,
       request_id: seat.answer.requestId, // MUST echo
@@ -1003,6 +1003,9 @@ export interface AsyncMessageReader {
   closeReason?(): string | undefined;
 }
 
+/** How long after a socket error the reader waits for the `close` event. */
+const ERROR_CLOSE_MS = 1000;
+
 /**
  * Adapts a `ws.WebSocket` to a pull-based async iterator the session
  * loop can drive.
@@ -1036,7 +1039,8 @@ export class _NodeWebSocketReader implements AsyncMessageReader {
       this.reason = reason?.toString();
       this._close();
     });
-    ws.on("error", () => this._close());
+    // `close` follows, with the code the server sent. If it takes long, stop anyway.
+    ws.on("error", () => setTimeout(() => this._close(), ERROR_CLOSE_MS).unref());
   }
 
   async next(): Promise<string | null> {
@@ -1190,6 +1194,22 @@ export function _extractMatchId(url: string): string {
   // shortened hashes, or namespaced strings like `m_abc_123`.
   const m = /\/ws\/match\/([^/?#]+)/.exec(url);
   return m ? (m[1] ?? "") : "";
+}
+
+/**
+ * Send the answer to a request, once what arrived while the bot worked it out
+ * was read. `decide()` blocks the event loop, and a send that fails would close
+ * the socket with a takeover (4000) or a `match_end` still unread.
+ */
+async function sendAnswer(
+  ws: WebSocket | SessionWebSocket,
+  msg: Record<string, unknown>,
+): Promise<void> {
+  // The first turn ends the round the bot blocked; sockets are read in the next.
+  for (let turn = 0; turn < 2; turn++) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  await sendJson(ws, msg);
 }
 
 async function sendJson(

@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A seat taken over while `decide()` runs is not taken back.** `decide()` blocks the
+  event loop, and when the answer could no longer be sent, the SDK missed what the server
+  had sent meanwhile and connected again. It now reads that first, so a normal close and a
+  `match_end` count too.
 - **`runBot` connects again when the connection drops in the middle of a match**, as the
   Python SDK does. It resolved with `null` and the bot's process ended. A normal close, a
   seat taken over by another connection (`4000`) and the terminal codes still end the
