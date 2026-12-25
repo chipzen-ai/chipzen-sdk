@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A bot that prints keeps its own answers when its output is closed**, for example
+  after `python bot.py 2>&1 | head`. Each `print` to it raised an error inside
+  `decide()`, so the SDK answered in the bot's place for the rest of the match. Such a
+  line is lost now, nothing else. Bots that use `logging` never had the problem.
+- **Big Bad Bots: a malformed answer is replaced by the protocol's default**, with the
+  usual line in the log: in a fight the block or step of the tick before, otherwise
+  `idle`. Examples are a bid of `12.0` and an extra parameter. The platform does not ask
+  again after such an answer, and in a fight it counts as `idle`. An answer that is
+  well-formed but not legal still goes out as it is.
+- **Big Bad Bots: the default sent after an `action_rejected` repeats the tick before**
+  the rejected one, not the rejected answer. The platform sends no `action_rejected` for
+  this game today.
 - **`run_external_bot` counts a match it has no bot for once.** The platform can send such a
   match again in the same instant; it was refused twice and counted twice towards
   `max_matches`, so the session could stop before the next match.

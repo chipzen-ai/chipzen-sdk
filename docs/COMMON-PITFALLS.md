@@ -1382,8 +1382,12 @@ ENTRYPOINT ["python", "/bot/bot.py"]
 
 For Node, set `process.stdout.write` directly or use `console.log` (which
 is line-buffered against TTYs but flushes more aggressively than Python).
-For Rust, prefer `eprintln!` over `println!` for diagnostic output —
-stderr is unbuffered by default.
+For Rust, write diagnostic output to stderr, which is unbuffered by
+default, and use `let _ = writeln!(std::io::stderr(), "...");` (with
+`use std::io::Write;`). `eprintln!` and `println!` panic when nobody
+reads the output any more, for example because the program your bot was
+piped into has ended. In `decide()` such a panic replaces your answer
+with a safe action, every time.
 
 **Cross-references.**
 
