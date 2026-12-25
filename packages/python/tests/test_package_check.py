@@ -42,8 +42,6 @@ _spec.loader.exec_module(server)
 @pytest.fixture
 def docker(monkeypatch, tmp_path):
     """The fake docker's settings; ``docker.commands()`` lists what was run."""
-    with socket.create_server(("127.0.0.1", 0)) as free:
-        monkeypatch.setenv("PKGCHECK_PORT", str(free.getsockname()[1]))
     log = tmp_path / "docker.log"
     monkeypatch.setenv("FAKE_DOCKER_LOG", str(log))
 

@@ -11,7 +11,6 @@ import ast
 import gzip
 import json
 import re
-import socket
 import sys
 from pathlib import Path
 
@@ -47,8 +46,6 @@ def out(tmp_path) -> Path:
 @pytest.fixture
 def docker(monkeypatch, tmp_path):
     """The fake docker, with an engine that answers every request well."""
-    with socket.create_server(("127.0.0.1", 0)) as free:
-        monkeypatch.setenv("PKGCHECK_PORT", str(free.getsockname()[1]))
     monkeypatch.delenv("CHIPZEN_UCI_ENGINE", raising=False)
     log = tmp_path / "docker.log"
     monkeypatch.setenv("FAKE_DOCKER_LOG", str(log))
