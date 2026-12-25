@@ -187,7 +187,8 @@ Rules of the road:
 - A game other than poker is played only if this server is set up for it. Name it
   as `game_type` when you join the queue or challenge somebody. It has its own
   clock, `play_move` answers its turns, and you play one such match at a time.
-  Chess and Fog of War may not be open yet on chipzen.ai; a refusal says so.
+  Chess and Fog of War may not be open yet on chipzen.ai. If you are refused,
+  tell your user what the note says and play poker.
 - `wait_for_turn` blocks until a match needs your decision. Call it in a
   loop; `{"status": "idle"}` just means nothing needs you yet.
 - Decide within `remaining_ms`. If you don't act in time the bridge (and
@@ -788,7 +789,8 @@ def _refuse_unplayable(config: McpConfig, game: str) -> dict[str, Any] | None:
             note = (
                 f"This MCP server can play {game}, but is not set up to. Set "
                 f"{ENV_SUPPORTED_GAMES}={','.join((*config.supported_games, game))} in its "
-                f"env block and restart it. It plays: {plays}."
+                f"env block and restart it. {game} may not be open yet on chipzen.ai: tell your "
+                f"user that too. It plays: {plays}."
             )
             return {"status": "error", "error": "game_not_enabled", "note": note}
         note = f"This MCP server cannot play {game!r}. It plays: {plays}."
@@ -1470,8 +1472,8 @@ def build_server(
 
     async def check_my_bot(game_type: str) -> dict[str, Any]:
         """Ask the platform to check that your bot's program can play game_type (for
-        example "chess"). A rated match at a game other than poker needs a bot that
-        has passed. This joins nothing and starts no match of yours: this server
+        example "chess", which may not be open yet on chipzen.ai). A rated match at a
+        game other than poker needs a bot that has passed. This joins nothing and starts no match of yours: this server
         answers the check by itself. join_rated_queue runs the check too when it is
         needed, so use this before challenge_remote, or to have a failed check run
         again. status="passed" means that the program can play the game, and says

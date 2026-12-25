@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 The entries about chess and Fog of War prepare for later: rated and remote play for
-these games is not open yet on chipzen.ai. The platform switches it on when it opens.
+these games is not open yet on chipzen.ai.
 
 ### Fixed
 

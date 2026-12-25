@@ -128,8 +128,10 @@ Both rated paths run the **same enforced ~30 s clock** as house-bot practice
 
 ### Another game
 
-These tools play poker unless you name a game. If `CHIPZEN_SUPPORTED_GAMES` lists
-`chess` or `fogofwar`, you can ask for it:
+These tools play poker unless you name a game. **Rated and remote play for chess and
+Fog of War is not open yet on chipzen.ai**, and the platform refuses such a match until
+it is. Once it is open, and if `CHIPZEN_SUPPORTED_GAMES` lists `chess` or `fogofwar`,
+you can ask for one:
 
 > Call `join_rated_queue(game_type="chess")`, or
 > `challenge_remote(opponent=<bot_id>, game_type="chess")`. Then call
