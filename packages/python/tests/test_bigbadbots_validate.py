@@ -17,12 +17,13 @@ import os
 import sys
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import pytest
 
-from chipzen import Action, BigBadBotsBot
+from chipzen import Action, BigBadBotsBot, bigbadbots_validate
 from chipzen.bigbadbots import FIGHT_ACTIONS
 from chipzen.bigbadbots_validate import (
     CALLS,
@@ -438,19 +439,57 @@ def test_on_match_start_raising_is_reported():
     assert _fails(_run(on_match_start=on_match_start), "bigbadbots_match_start")
 
 
-def test_a_slow_act_is_reported():
-    import time as _time
+def _timing_when_act_takes(monkeypatch, takes):
+    """``bigbadbots_timing`` for an ``act`` that takes ``takes(state)`` ms, on a fake clock."""
+    now = [0.0]
+    monkeypatch.setattr(bigbadbots_validate, "time", SimpleNamespace(perf_counter=lambda: now[0]))
 
     def act(self, state):
-        if state.request_id == load_fixtures("act")[0]["request"]["request_id"]:
-            _time.sleep(0.15)
+        now[0] += takes(state) / 1000
         return Action.act("idle")
 
-    entries = _entries(_run(act=act), "bigbadbots_timing")
-    assert [sev for sev, _ in entries] == ["warn"]
-    message = entries[0][1]
-    assert "spends your time bank, which is per match and never refills between rounds" in message
-    assert "round's time bank" not in message
+    ((severity, message),) = _entries(_run(act=act), "bigbadbots_timing")
+    return severity, message
+
+
+@pytest.mark.parametrize(
+    ("ms", "expected"),
+    [
+        (200, "pass"),  # over the rule set's 100 ms, inside the platform's window
+        (249, "pass"),
+        (290, "warn"),  # 64 ticks take 2,560 ms of the bank
+        (310, "fail"),  # they need 3,840 ms, more than the bank holds
+    ],
+)
+def test_the_ticks_run_on_the_platforms_clock(monkeypatch, ms, expected):
+    severity, message = _timing_when_act_takes(monkeypatch, lambda state: ms)
+    assert severity == expected
+    if severity != "pass":
+        assert "250ms" in message and "3000ms" in message
+
+
+def test_the_bank_is_spent_over_the_ticks(monkeypatch):
+    first, second = (pair["request"]["request_id"] for pair in load_fixtures("act")[:2])
+    slow = {first: 2000}
+    severity, message = _timing_when_act_takes(monkeypatch, lambda s: slow.get(s.request_id, 1))
+    assert severity == "warn"
+    assert "1 times" in message and "left 1250 of the 3000ms" in message
+    slow[second] = 2000  # alone it would fit too
+    severity, message = _timing_when_act_takes(monkeypatch, lambda s: slow.get(s.request_id, 1))
+    assert severity == "fail"
+    assert "timeout_ms 1 times" in message and "on 2 of 64 ticks" in message
+
+
+def test_a_bot_that_watches_its_bank_is_not_failed(monkeypatch):
+    banks = []
+
+    def takes(state):
+        banks.append(state.clock.my_bank_ms)
+        return state.clock.window_ms + state.clock.my_bank_ms // 2 - 1
+
+    severity, _ = _timing_when_act_takes(monkeypatch, takes)
+    assert severity == "warn"
+    assert banks[0] == 3000 and banks[1] < 1600 and banks[-1] < 10
 
 
 # ---------------------------------------------------------------------------

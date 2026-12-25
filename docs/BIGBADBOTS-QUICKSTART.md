@@ -197,7 +197,8 @@ judges every answer the way the server does. A **malformed** answer (the
 server cannot use it) fails; a **corrected** one (well-shaped but not
 legal, such as a bid above your credits) warns. It also catches a method
 that changes the state it is handed, raises `SystemExit`, crashes on every
-tick, or is slow for the per-tick deadline.
+tick, or is too slow: the checks run on the platform's clock, 250 ms per fight
+tick and one 3 s time bank.
 
 Exit code 0 means go.
 
