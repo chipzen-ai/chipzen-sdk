@@ -27,7 +27,7 @@ from websockets.frames import Close
 
 import chipzen.external as external
 from chipzen import Action, Bot, ChipzenConfig, RetryPolicy, run_external_bot
-from chipzen.client import BotDecisionError
+from chipzen.client import BotDecisionError, ConnectionLostError, SeatReplacedError
 
 LOBBY_URL = "wss://staging.chipzen.ai/ws/external/bot/test-bot-uuid"
 
@@ -909,3 +909,63 @@ async def test_teardown_runs_the_done_callback_of_a_match_that_just_finished():
     await external._drain_and_cancel([task])
 
     assert recorded == ["m1"]
+
+
+# ---------------------------------------------------------------------------
+# A repeated ``matched`` in the loop turn in which the match ends
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error", "max_matches", "results"),
+    [
+        (SeatReplacedError("taken over"), None, 0),
+        (ConnectionLostError(), None, 1),
+        (ConnectionLostError(), 1, 1),
+    ],
+    ids=["seat-replaced", "connection-lost", "last-match"],
+)
+async def test_a_match_that_just_ended_is_not_started_again(
+    monkeypatch, error, max_matches, results
+):
+    """The repeat is read after the task ended and before its done callback ran."""
+    played: list[str] = []
+    ending = asyncio.Event()
+
+    async def _play(gateway_url, match_id, *args, **kwargs):
+        played.append(match_id)
+        await _real_sleep(0)
+        ending.set()  # wakes the lobby's recv in the turn in which this task ends
+        raise error
+
+    evict = {"type": "evict", "reason": "replaced_by_new_connection"}
+    script = [{"type": "hello"}, _matched(), ending.wait, _matched(), evict]
+    _install_scripted_transport(monkeypatch, lobby_scripts=[script], gateway_scripts=[])
+    monkeypatch.setattr(external, "_play_one_match", _play)
+
+    ended = await asyncio.wait_for(
+        run_external_bot(_CollectBot, url=LOBBY_URL, token="t", max_matches=max_matches), 5
+    )
+    assert played == ["m1"]
+    assert len(ended) == results
+
+
+async def test_no_match_starts_in_the_turn_in_which_the_last_one_ends(monkeypatch):
+    played: list[str] = []
+    ending = asyncio.Event()
+
+    async def _play(gateway_url, match_id, *args, **kwargs):
+        played.append(match_id)
+        await _real_sleep(0)
+        ending.set()
+        return {"type": "match_end", "match_id": match_id}
+
+    script = [{"type": "hello"}, _matched(), ending.wait, _matched()]
+    _install_scripted_transport(monkeypatch, lobby_scripts=[script], gateway_scripts=[])
+    monkeypatch.setattr(external, "_play_one_match", _play)
+
+    ended = await asyncio.wait_for(
+        run_external_bot(_CollectBot, url=LOBBY_URL, token="t", max_matches=1), 5
+    )
+    assert played == ["m1"]
+    assert len(ended) == 1

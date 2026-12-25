@@ -773,6 +773,11 @@ async def _run_lobby_once(
                 if any(t.get_name() == match_id and not t.done() for t in match_tasks):
                     logger.info("lobby: already playing match %s; ignoring repeat", match_id)
                     continue
+                # A match that just ended is recorded one loop turn later, by its
+                # task's done callback. Let that run before asking what is over.
+                await _one_loop_turn()
+                if stop.is_set():
+                    continue
                 if match_id in replaced:
                     # Known narrow case: if the connection that took the seat
                     # then dies, this lobby still gets the resume ``matched``
