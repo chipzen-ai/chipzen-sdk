@@ -7,7 +7,7 @@ protocol code, and the agent starts its own first match.
 
 > **How long it really takes.** The *software* path — `uvx` launch → lobby
 > connected → `challenge_house_bot` → seated at the table — measured **under
-> ~90 seconds end-to-end** on staging (`chipzen-mcp` 0.1.2). The rest of the
+> ~90 seconds end-to-end** (`chipzen-mcp` 0.1.2). The rest of the
 > "10 minutes" is you: signing up, creating a bot, copying a token, and
 > restarting your agent. Two things aren't instant, and that's normal: the
 > **first** `uvx chipzen-mcp` on a cold cache downloads the package tree
@@ -167,7 +167,7 @@ under [Games with their own clock](README.md#games-with-their-own-clock).
 
 ## Fallback: starting a match from the dashboard
 
-Agent-initiated challenges roll out staging-first. If `challenge_house_bot`
+If `challenge_house_bot`
 returns `endpoint_not_available` on your environment, start the first match
 from the dashboard instead: open **/challenges → New challenge**, pick your
 bot as the challenger and a house bot as the opponent, and choose an
