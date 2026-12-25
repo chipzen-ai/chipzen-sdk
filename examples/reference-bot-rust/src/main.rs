@@ -28,6 +28,7 @@
 use chipzen_bot::{run_bot, Action, Bot, Card, GameState, RunBotOptions};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::io::Write;
 
 // ---------------------------------------------------------------------------
 // Card / hand helpers — pure functions, no SDK state
@@ -297,7 +298,10 @@ impl Bot for ReferenceBot {
             self.decide_postflop(state, &state.valid_actions, opp_aggression)
         };
 
-        eprintln!(
+        // The print macros panic when nobody reads the output any more, and a
+        // panic in here costs the bot this decision.
+        let _ = writeln!(
+            std::io::stderr(),
             "[reference-bot] decide hand={} phase={} legal={} opp_aggro={} action={:?}",
             state.hand_number,
             state.phase,
@@ -323,7 +327,11 @@ impl Bot for ReferenceBot {
                 }
             }
         }
-        eprintln!("[reference-bot] match_start my_seat={:?}", self.my_seat);
+        let _ = writeln!(
+            std::io::stderr(),
+            "[reference-bot] match_start my_seat={:?}",
+            self.my_seat
+        );
     }
 
     fn on_round_start(&mut self, _msg: &Value) {
@@ -355,11 +363,17 @@ async fn main() -> Result<(), chipzen_bot::Error> {
         .nth(1)
         .or_else(|| std::env::var("CHIPZEN_WS_URL").ok())
         .unwrap_or_else(|| {
-            eprintln!("error: CHIPZEN_WS_URL not set and no URL passed");
+            let _ = writeln!(
+                std::io::stderr(),
+                "error: CHIPZEN_WS_URL not set and no URL passed"
+            );
             std::process::exit(2);
         });
 
-    eprintln!("[reference-bot] reference-bot ready; connecting to {url}");
+    let _ = writeln!(
+        std::io::stderr(),
+        "[reference-bot] reference-bot ready; connecting to {url}"
+    );
     run_bot(
         &url,
         ReferenceBot::new(),
