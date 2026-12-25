@@ -13,8 +13,8 @@
  * - `corrected`: well-shaped but not legal (a body that is not on the
  *   offer, a bid outside `0..me.credits`, a fitting entry that does not
  *   fit). The server applies the nearest legal answer and logs a violation;
- * - `malformed`: not the call's shape. The server rejects it and, unless a
- *   retry lands in time, applies the call's default.
+ * - `malformed`: not the call's shape. The server gives no second
+ *   try and plays the least in its place: `idle`, the cheapest body, a bid of 0, no parts.
  *
  * It also reports a handler that throws (or calls `process.exit()`), one
  * that mutates the state it is handed, and one that is slow for the
@@ -120,7 +120,7 @@ export const BIGBADBOTS_VALIDATE_GAME_CONFIG: Readonly<Record<string, unknown>> 
 });
 const DEADLINE_MS = 100;
 
-/** What the server applies when a call gets no acceptable answer (section 3.5). */
+/** What the server applies when a call gets no answer (section 3.5). */
 const DEFAULT_OF_CALL: Record<BigBadBotsCall, string> = {
   choose_body: "the first body on the offer",
   bid: "a bid of 0",
@@ -630,8 +630,8 @@ export async function runBigBadBotsChecks(
           name,
           message:
             `${report.malformed.length} of ${report.asked} answers are malformed ` +
-            `(${examples(report.malformed)}). The server rejects them and applies ` +
-            `${DEFAULT_OF_CALL[call]}.`,
+            `(${examples(report.malformed)}). The SDK sends the protocol default ` +
+            `(${DEFAULT_OF_CALL[call]}) instead.`,
         });
       }
       if (report.corrected.length > 0) {

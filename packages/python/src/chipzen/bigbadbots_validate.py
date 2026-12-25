@@ -11,8 +11,8 @@ the server does (protocol section 3.7):
 - ``corrected``: well-shaped but not legal (a body that is not on the offer, a
   bid outside ``0..me.credits``, a fitting entry that does not fit). The server
   applies the nearest legal answer and logs a violation;
-- ``malformed``: not the call's shape. The server rejects it and, unless a
-  retry lands in time, applies the call's default.
+- ``malformed``: not the call's shape. The server gives no second try and
+  plays the least in its place: ``idle``, the cheapest body, a bid of 0, no parts.
 
 It also reports a handler that raises (``SystemExit`` and other
 ``BaseException`` included), one that mutates the state it is handed, and one
@@ -107,7 +107,7 @@ GAME_CONFIG: dict[str, Any] = {
     },
 }
 
-#: What the server applies when a call gets no acceptable answer (section 3.5).
+#: What the server applies when a call gets no answer (section 3.5).
 _DEFAULT_OF_CALL = {
     "choose_body": "the first body on the offer",
     "bid": "a bid of 0",
@@ -472,8 +472,8 @@ def run_bigbadbots_checks(
                     "fail",
                     name,
                     f"{len(report.malformed)} of {report.asked} answers are malformed "
-                    f"({_examples(report.malformed)}). The server rejects them and applies "
-                    f"{_DEFAULT_OF_CALL[call]}.",
+                    f"({_examples(report.malformed)}). The SDK sends the protocol default "
+                    f"({_DEFAULT_OF_CALL[call]}) instead.",
                 )
             )
         if report.corrected:
