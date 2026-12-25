@@ -538,7 +538,8 @@ The Python, JavaScript and Rust SDKs (`run_bot`, `runBot`) handle this for
 you: they reconnect with exponential backoff (5 attempts by default,
 configurable via `RetryPolicy`), with the `reconnected` message carrying a
 `pending_request` so you can finish the in-flight turn without losing
-the budget. With a hand-rolled client you own the reconnect logic.
+the budget. The attempts start again once the match goes on, except in Rust for a
+poker, 2-7 or OFC bot: there they count for the whole match. With a hand-rolled client you own the reconnect logic.
 
 The server holds your seat for a while, so reconnect at once:
 

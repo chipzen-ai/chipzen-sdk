@@ -22,6 +22,19 @@ enum End {
 type Script = (Vec<Value>, End);
 
 struct Checker(Arc<Mutex<Vec<i64>>>);
+
+/// Still thinking when the server has long closed the socket.
+struct Slow(Arc<AtomicUsize>);
+impl Bot for Slow {
+    fn decide(&mut self, _state: &GameState) -> Action {
+        std::thread::sleep(Duration::from_millis(300));
+        Action::Check
+    }
+    fn on_match_end(&mut self, _results: &Value) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 impl Bot for Checker {
     fn decide(&mut self, state: &GameState) -> Action {
         self.0.lock().unwrap().push(state.your_seat);
@@ -184,9 +197,11 @@ async fn does_not_come_back_when_refused_for_the_matchs_game() {
     let refusal = json!({
         "type": "error", "code": "EXTAPI_CLIENT_GAME_UNSUPPORTED", "message": "declare draw27",
     });
-    let played = play(vec![(vec![refusal], End::Code(4002))]).await;
-    assert!(played.result.unwrap().is_none());
-    assert_eq!(played.connections, 1);
+    for end in [End::Code(4002), End::Cut] {
+        let played = play(vec![(vec![refusal.clone()], end)]).await;
+        assert!(played.result.unwrap().is_none());
+        assert_eq!(played.connections, 1);
+    }
 }
 
 #[tokio::test]
@@ -199,4 +214,77 @@ async fn gives_up_when_the_seat_is_refused_each_time() {
     .await;
     assert!(matches!(played.result, Err(Error::RetriesExhausted { .. })));
     assert_eq!(played.connections, 4); // the match and 3 retries
+}
+
+/// The server sends `frames` and `code` while `decide()` runs, then drops the
+/// socket, so the bot's next sends fail. Returns also how often `on_match_end` ran.
+async fn told_while_deciding(frames: Vec<Value>, code: u16) -> (Played, usize) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&connections);
+    let server = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            counter.fetch_add(1, Ordering::SeqCst);
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            ws.next().await; // authenticate
+            let hello = json!({ "type": "hello", "selected_version": "1.0" });
+            ws.send(Message::Text(hello.to_string())).await.unwrap();
+            ws.next().await; // the bot's hello
+            let _ = ws.send(Message::Text(turn("r1").to_string())).await;
+            for frame in &frames {
+                let _ = ws.send(Message::Text(frame.to_string())).await;
+            }
+            let reason = Cow::Borrowed("why");
+            let code = code.into();
+            let _ = ws.close(Some(CloseFrame { code, reason })).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    let options = RunBotOptions {
+        token: Some("tok".to_string()),
+        retry_policy: RetryPolicy {
+            max_reconnect_attempts: 1,
+            initial_backoff_ms: 1,
+            max_backoff_ms: 1,
+            ..RetryPolicy::default()
+        },
+        ..RunBotOptions::default()
+    };
+    let ends = Arc::new(AtomicUsize::new(0));
+    let url = format!("ws://127.0.0.1:{port}/ws/match/m1/bot");
+    let result = run_bot(&url, Slow(Arc::clone(&ends)), options).await;
+    server.abort();
+    let played = Played {
+        result,
+        connections: connections.load(Ordering::SeqCst),
+        answers: Vec::new(),
+        seats: Vec::new(),
+    };
+    (played, ends.load(Ordering::SeqCst))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_came_while_deciding_counts_when_the_answer_cannot_be_sent() {
+    // Answering the pings is what fails first, before the rest is read.
+    let ping = json!({ "type": "ping" });
+    let taken = json!({ "type": "error", "code": "replaced_by_new_connection" });
+    for (frames, code) in [
+        (vec![ping.clone(), taken], 4000),
+        (vec![ping.clone(), ping.clone()], 4000),
+        (vec![ping.clone(), ping.clone()], 1000),
+    ] {
+        let (played, _) = told_while_deciding(frames, code).await;
+        assert!(played.result.unwrap().is_none(), "{code}");
+        assert_eq!(played.connections, 1, "{code}");
+    }
+
+    let (played, _) = told_while_deciding(vec![ping.clone(), ping.clone()], 4010).await;
+    let final_close = matches!(played.result, Err(Error::ProtocolClose { code: 4010, .. }));
+    assert!(final_close);
+    assert_eq!(played.connections, 1);
+
+    let (played, ends) = told_while_deciding(vec![ping, match_end()], 1000).await;
+    assert_eq!(played.result.unwrap().unwrap()["reason"], "complete");
+    assert_eq!((played.connections, ends), (1, 1));
 }
