@@ -684,15 +684,21 @@ async def _session_loop(
             decision_ms, seat.unreported_ms = seat.unreported_ms, None
             _call_hook(bot.on_decision_latency, decision_ms)
 
+    # time.monotonic() when the last step request arrived.
+    step_arrived_at = 0.0
+
     async def _answer_step(request: dict, arrived_at: float) -> None:
         """Answer one request of a step game, or send its kept answer again.
 
         ``arrived_at`` is the :func:`time.monotonic` value when it was received.
         """
+        nonlocal step_arrived_at
         request_id = request.get("request_id")
         seat.asked_id = request_id
         has_id = isinstance(request_id, str)
         repeated = has_id and request_id in asked
+        if not repeated:
+            step_arrived_at = arrived_at
         if has_id:
             asked.add(str(request_id))
         if has_id and not repeated and seat.answered(request_id):
@@ -713,7 +719,7 @@ async def _session_loop(
             return
         try:
             if is_chess:
-                action, decision_ms = await _decide_chess(request)
+                action, decision_ms = await _decide_chess(request, arrived_at)
             else:
                 action, decision_ms = await _decide_bigbadbots(request, arrived_at)
         except _ConnectionGone:
@@ -904,7 +910,7 @@ async def _session_loop(
         )
         return action
 
-    async def _decide_chess(request: dict) -> tuple[Action | None, float]:
+    async def _decide_chess(request: dict, arrived_at: float) -> tuple[Action | None, float]:
         """Answer one chess ``turn_request``: the bot's move or a listed fallback.
 
         Mirrors :func:`_decide_bigbadbots`: a parse failure, a raise
@@ -919,7 +925,7 @@ async def _session_loop(
             return (time.monotonic() - start) * 1000.0
 
         try:
-            state = _parse_move_request(request)
+            state = dataclasses.replace(_parse_move_request(request), _arrived_at=arrived_at)
         except ChessStateParseError as exc:  # FogOfWarStateParseError is one too
             logger.exception("%s turn_request failed to parse", state_shape)
             if not safe_mode:
@@ -970,7 +976,9 @@ async def _session_loop(
         listed = [m for m in legal or [] if isinstance(m, str)]
         if isinstance(bot, MoveListBot):
             try:
-                preferred = bot.fallback_move(_parse_move_request(request))
+                state = _parse_move_request(request)
+                state = dataclasses.replace(state, _arrived_at=step_arrived_at)
+                preferred = bot.fallback_move(state)
             except Exception:  # noqa: BLE001 - a broken override must not cost the retry
                 logger.exception("%s.fallback_move() raised during a retry", type(bot).__name__)
                 preferred = None
