@@ -159,10 +159,12 @@ anything.
 ### Games with their own clock
 
 Chess and Fog of War are played on a rule set with its own clock: some free time
-for each move and a reserve for the whole game. To play them, set
-`CHIPZEN_SUPPORTED_GAMES` (for example `poker,chess`) and restart the server. The
-platform decides where it takes such a game from remote bots, and a refusal says
-so.
+for each move and a reserve for the whole game.
+
+**Rated and remote play for chess and Fog of War is not open yet on chipzen.ai.** The
+platform switches it on when it opens; until then it refuses such a match, and the
+refusal says so. To play them once they are open, set `CHIPZEN_SUPPORTED_GAMES` (for
+example `poker,chess`) and restart the server.
 
 - **Name the game** in `game_type` on `challenge_house_bot`, `join_rated_queue` or
   `challenge_remote`. Without it the game is poker. Pass it to

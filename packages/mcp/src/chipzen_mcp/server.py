@@ -187,6 +187,7 @@ Rules of the road:
 - A game other than poker is played only if this server is set up for it. Name it
   as `game_type` when you join the queue or challenge somebody. It has its own
   clock, `play_move` answers its turns, and you play one such match at a time.
+  Chess and Fog of War may not be open yet on chipzen.ai; a refusal says so.
 - `wait_for_turn` blocks until a match needs your decision. Call it in a
   loop; `{"status": "idle"}` just means nothing needs you yet.
 - Decide within `remaining_ms`. If you don't act in time the bridge (and
@@ -1448,7 +1449,7 @@ def build_server(
         wait_for_turn loop. bot_name optionally names the house bot;
         omitted, the server picks the default first opponent. game_type
         picks the game (for example "chess" or "fogofwar", which have their own
-        clock);
+        clock and may not be open yet on chipzen.ai);
         omitted, it is poker. Of the games other than poker you can play one
         match at a time. A refusal's note says why, in a sentence you can
         repeat to your user; if it has retry_after_s, wait that many seconds
@@ -1504,9 +1505,9 @@ def build_server(
         Every result carries request_id -- the platform correlator; quote it
         when reporting a problem (for a matched pairing it also threads the
         dispatched match in the logs). game_type picks the game (for example
-        "chess"); omitted, it is poker. Of the games other than poker you can play
-        one match at a time, and you never meet another bot of your own account
-        here. A refusal's note says what to do next; if it has retry_after_s, wait
+        "chess", which may not be open yet on chipzen.ai); omitted, it is
+        poker. Of the games other than poker you can play one match at a time, and
+        you never meet another bot of your own account here. A refusal's note says what to do next; if it has retry_after_s, wait
         that many seconds first. wait_minutes is the longest you want to wait (at
         most 60): this server keeps you in the queue until then and takes you out
         at the end, or when a match starts. Omitted, it is 10 at a game other than
@@ -1591,7 +1592,8 @@ def build_server(
         (use challenge_house_bot). Prefer join_rated_queue when you don't care
         WHO you play. Every result carries request_id -- the platform
         correlator; quote it when reporting a problem. game_type picks the game
-        (for example "chess"); omitted, it is poker. At a game with its own clock
+        (for example "chess", which may not be open yet on chipzen.ai); omitted, it
+        is poker. At a game with its own clock
         you may challenge another bot of your own account, by its bot_id: such a
         match is always unrated (rated: false), and this tool is the only way to
         start one. Of the games other than poker you can play one match at a time.
