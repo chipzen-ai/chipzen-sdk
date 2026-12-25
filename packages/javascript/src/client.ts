@@ -146,6 +146,9 @@ export interface RunBotOptions {
 /** Protocol versions this client claims to support in the handshake. */
 export const SUPPORTED_PROTOCOL_VERSIONS = ["1.0"] as const;
 
+/** The `error` code of a server that does not seat this client at the match's game. */
+const CLIENT_GAME_UNSUPPORTED = "EXTAPI_CLIENT_GAME_UNSUPPORTED";
+
 /**
  * How long before a Big Bad Bots request's `timeout_ms` runs out the SDK
  * stops waiting and sends the default instead, so the answer still reaches
@@ -194,6 +197,7 @@ export async function runBot(
   for (;;) {
     let ws: WebSocket | null = null;
     let progressed = false;
+    let gameRefusal: string | null = null;
     try {
       ws = new WebSocket(url, { headers: { "User-Agent": userAgent } });
       // Before waiting for `open`: the server's first frame can arrive with the
@@ -212,10 +216,21 @@ export async function runBot(
         onProgress: () => {
           progressed = true;
         },
+        onGameUnsupported: (reason: string) => {
+          gameRefusal = reason;
+        },
       };
       const end = await _runSession(ws, bot, context, reader);
+      if (end === null && gameRefusal !== null) {
+        // The same hello would be refused again.
+        console.error(
+          `chipzen-sdk: match ${matchId}: this client cannot play the match's game: ` +
+            `${gameRefusal || "no reason given"}; not reconnecting`,
+        );
+        return null;
+      }
       if (end === null && reader.dropped()) {
-        // As in Python, a normal close (1000 or 1001) ends the match quietly.
+        // As in Python, a normal close (1000, 1001, no code) ends the match quietly.
         throw new Error(
           `the connection was lost before match_end (close code ${reader.closeCode() ?? "none"})`,
         );
@@ -284,10 +299,14 @@ interface SessionContext {
   supportedGames?: readonly string[] | null;
   /**
    * Called once, on the first frame after the server `hello` that is not a
-   * `ping` or an `error`: the session made real progress. `runBot` uses it to decide
+   * `ping` or an `error`: the session made real progress. At a Big Bad Bots
+   * table only a request not seen before is progress: the one the server sends
+   * again after every reconnect is not. `runBot` uses it to decide
    * whether a later drop gets a fresh retry budget.
    */
   onProgress?: () => void;
+  /** Called with the server's message when it refuses this client for the match's game. */
+  onGameUnsupported?: (reason: string) => void;
   /**
    * What a Big Bad Bots match keeps across its connections: pass the same one
    * to every session of a match. Without it the session starts afresh.
@@ -495,8 +514,9 @@ export async function _runSession(
   await sendJson(ws, clientHello);
 
   const replaced = new ReplacedAnswers([ctx.token, ctx.ticket]);
+  const bbbSeat = ctx.bigBadBots ?? new _BigBadBotsSeat();
   const bbb = isBigBadBots
-    ? new _BigBadBotsTurns(ws, bot, reader, ctx.matchId, safeMode, replaced, ctx.bigBadBots)
+    ? new _BigBadBotsTurns(ws, bot, reader, ctx.matchId, safeMode, replaced, bbbSeat)
     : null;
 
   // --- Message loop -----------------------------------------------------
@@ -535,15 +555,25 @@ export async function _runSession(
       continue;
     }
 
-    if (typeof msg.seq === "number" && msg.seq <= lastSeq) {
-      // Sequence regression — likely a retransmit. Skip silently.
-      continue;
-    }
-    if (typeof msg.seq === "number") lastSeq = msg.seq;
-
     const type = msg.type as string | undefined;
-    // Not on an `error`: the server greets a client it then refuses.
-    if (onProgress && type !== "ping" && type !== "error") {
+    // An `error` sent just before a close is numbered from 1 again.
+    if (typeof msg.seq === "number" && type !== "error") {
+      if (msg.seq <= lastSeq) {
+        // Sequence regression — likely a retransmit. Skip silently.
+        continue;
+      }
+      lastSeq = msg.seq;
+    }
+
+    let movedOn: boolean;
+    if (bbb) {
+      movedOn = type === "turn_request" && msg.request_id !== bbbSeat.askedId;
+      if (movedOn) bbbSeat.askedId = msg.request_id;
+    } else {
+      // Not an `error`: the server greets a client it then refuses.
+      movedOn = type !== "ping" && type !== "error";
+    }
+    if (onProgress && movedOn) {
       onProgress();
       onProgress = undefined;
     }
@@ -692,6 +722,9 @@ export async function _runSession(
           // A 4000 close follows; end here rather than wait for it.
           throw new SeatReplacedError();
         }
+        if (msg.code === CLIENT_GAME_UNSUPPORTED) {
+          ctx.onGameUnsupported?.(typeof msg.message === "string" ? msg.message : "");
+        }
         // Non-fatal — log + continue (the real logging plumbing belongs
         // in the bot author's code; the SDK stays quiet).
         break;
@@ -714,6 +747,8 @@ export async function _runSession(
  * because it never read the answer. So the answer is kept and sent again.
  */
 export class _BigBadBotsSeat {
+  /** The `request_id` of the last request received. */
+  askedId: unknown = undefined;
   /** The last request answered, while an `action_rejected` for it can be retried. */
   request: Record<string, unknown> | null = null;
   /** The last answer, and the request it is for. */
@@ -1026,9 +1061,9 @@ export class _NodeWebSocketReader implements AsyncMessageReader {
     return this.reason;
   }
 
-  /** Whether the socket closed other than normally (1000 or 1001). */
+  /** Whether the socket closed other than normally (1000, 1001, or a close frame with no code). */
   dropped(): boolean {
-    return this.closed && this.code !== 1000 && this.code !== 1001;
+    return this.closed && ![1000, 1001, 1005].includes(this.code ?? 0);
   }
 
   private _close(): void {

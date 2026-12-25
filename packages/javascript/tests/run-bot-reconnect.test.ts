@@ -2,19 +2,21 @@
  * `runBot`, which an uploaded bot uses, when the connection drops in the middle
  * of a match: on a real local WebSocket server.
  */
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
 
+import { BigBadBotsBot } from "../src/bigbadbots_bot.js";
 import { Bot } from "../src/bot.js";
 import { runBot } from "../src/client.js";
 import { Action } from "../src/models.js";
 import { RetryPolicy } from "../src/retry.js";
 
 type Frame = Record<string, unknown>;
-/** Frames to send, then how the connection ends: a close code, or cut with no close frame. */
-type Script = [Frame[], number | "cut"];
+/** Frames to send, then how the connection ends: a close code, a close frame with no code, or a cut. */
+type Script = [Frame[], number | "cut" | "no code"];
 
 const HELLO = { type: "hello", selected_version: "1.0", game_type: "nlhe_6max" };
 const SEATS = [
@@ -30,6 +32,23 @@ const turn = (id: string): Frame => ({
   valid_actions: ["fold", "check"],
   state: { your_hole_cards: ["Ah", "Kd"], pot: 100, your_stack: 900 },
 });
+
+const FIGHT = [
+  ...readFileSync(
+    new URL("../../../docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md", import.meta.url),
+    "utf-8",
+  )
+    .replace(/\r\n/g, "\n")
+    .matchAll(/^```json\n([\s\S]*?)\n```$/gm),
+]
+  .map((block) => JSON.parse(block[1]!) as Frame)
+  .find((b) => b.type === "turn_request" && (b.state as Frame).phase === "fight")!;
+
+class Blocker extends BigBadBotsBot {
+  act(): Action {
+    return Action.act("block");
+  }
+}
 
 class Checker extends Bot {
   seats: number[] = [];
@@ -52,7 +71,7 @@ describe("runBot after a drop in mid-match", () => {
   });
 
   /** Plays `scripts[i]` on connection i; the last one repeats. */
-  async function play(scripts: Script[], bot: Bot = new Checker()) {
+  async function play(scripts: Script[], bot: Bot = new Checker(), hello: Frame = HELLO) {
     const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
     wss = server;
     await new Promise<void>((resolve) => server.once("listening", () => resolve()));
@@ -61,7 +80,11 @@ describe("runBot after a drop in mid-match", () => {
       const [frames, end] = scripts[Math.min(connections, scripts.length - 1)]!;
       connections += 1;
       const left = [...frames];
-      const finish = () => (end === "cut" ? socket.terminate() : socket.close(end));
+      const finish = () => {
+        if (end === "cut") socket.terminate();
+        else if (end === "no code") socket.close();
+        else socket.close(end);
+      };
       const next = () => {
         for (;;) {
           const frame = left.shift();
@@ -72,7 +95,7 @@ describe("runBot after a drop in mid-match", () => {
       };
       socket.on("message", (data) => {
         const message = JSON.parse(data.toString()) as Frame;
-        if (message.type === "authenticate") socket.send(JSON.stringify(HELLO));
+        if (message.type === "authenticate") socket.send(JSON.stringify(hello));
         if (message.type === "turn_action") answers.push(message.request_id);
         if (message.type !== "authenticate") next();
       });
@@ -95,7 +118,7 @@ describe("runBot after a drop in mid-match", () => {
     return { result, connections };
   }
 
-  it.each(["cut", 1006 + 5, 1012, 4011] as const)("plays on after %s", async (how) => {
+  it.each(["cut", 1011, 1012, 4011] as const)("plays on after %s", async (how) => {
     const bot = new Checker();
     const back = { type: "reconnected", seats: SEATS, pending_request: turn("r2") };
     const { result, connections } = await play(
@@ -111,7 +134,7 @@ describe("runBot after a drop in mid-match", () => {
     expect(bot.seats).toEqual([1, 1, 1]);
   });
 
-  it.each([1000, 1001])("does not come back after a normal close (%i)", async (code) => {
+  it.each([1000, 1001, "no code"] as const)("does not come back after a normal close (%s)", async (code) => {
     expect(await play([[[START, turn("r1")], code]])).toEqual({ result: null, connections: 1 });
   });
 
@@ -140,4 +163,43 @@ describe("runBot after a drop in mid-match", () => {
     expect(connections).toBe(4); // the match and 3 retries
   });
 
+  it("does not count a Big Bad Bots request sent again as progress", async () => {
+    const hello = { ...HELLO, game: { game_type: "bigbadbots", state_shape: "bigbadbots" } };
+    const ask = (id: string): Frame => ({ ...FIGHT, seq: 2, request_id: id });
+    const { result, connections } = await play(
+      [
+        [[ask("t1")], "cut"],
+        [[ask("t1")], "cut"],
+        [[ask("t2")], "cut"], // a new request: a fresh budget
+        [[ask("t2")], "cut"],
+      ],
+      new Blocker(),
+      hello,
+    );
+    expect(result).toBeInstanceOf(Error);
+    expect(connections).toBe(6); // the third connect and 3 retries
+    expect(answers).toEqual(["t1", "t1", "t2", "t2", "t2", "t2"]);
+  });
+
+  it("does not take a seat back when only the error frame says who has it", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const taken = { type: "error", seq: 1, code: "replaced_by_new_connection" };
+    const { result, connections } = await play([
+      [[{ ...START, seq: 5 }, { ...turn("r1"), seq: 6 }, taken], "cut"],
+    ]);
+    expect(result).toBeNull();
+    expect(connections).toBe(1);
+  });
+
+  it("does not come back when the server refuses it for the match's game", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const refusal = {
+      type: "error",
+      code: "EXTAPI_CLIENT_GAME_UNSUPPORTED",
+      message: "declare draw27",
+    };
+    expect(await play([[[refusal], 4002]])).toEqual({ result: null, connections: 1 });
+    expect(error).toHaveBeenCalledOnce();
+    expect(error.mock.calls[0]![0]).toContain("declare draw27");
+  });
 });
