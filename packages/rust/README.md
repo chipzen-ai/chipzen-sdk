@@ -54,7 +54,7 @@ impl Bot for MyBot {
 #[tokio::main]
 async fn main() -> Result<(), chipzen_bot::Error> {
     let url = std::env::var("CHIPZEN_WS_URL").expect("CHIPZEN_WS_URL not set");
-    // run_bot returns the match_end payload (or None on a drop); ignore it
+    // run_bot returns the match_end payload (or None if the match closed without one); ignore it
     // here, or inspect the final standings.
     let _match_end = run_bot(&url, MyBot, RunBotOptions::default()).await?;
     Ok(())
@@ -230,7 +230,8 @@ impl BigBadBotsBot for MyFighter {
 
 Start it in its wrapper, which also sets `supported_games` for you:
 `run_bot(&url, BigBadBots(MyFighter), options)`, or with a factory
-`run_external_bot(|| BigBadBots(MyFighter), options)`. Read the numbers of the
+`run_external_bot(|| BigBadBots(MyFighter), options)`. Remote play is not open for
+Big Bad Bots yet: for now, upload your bot as an image. Read the numbers of the
 match from `state.rules`, and the time from `state.clock` and
 `state.time_left_ms()`: a late answer is replaced by the protocol's default. The
 bot runs on a thread of its own, one per match. To start from a whole project, run `chipzen-sdk init my_bot --template bigbadbots`,

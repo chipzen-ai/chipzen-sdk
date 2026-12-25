@@ -54,6 +54,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`run_bot` gives up when the server keeps refusing its seat.** The `error` frame of a
   refusal counted as progress, so the retries started again from zero each time and the
   bot tried forever.
+- **A `go_command()` that returns the clock form gets the time it promises the engine**
+  (#370): the bridge stopped the search after the `movetime` it would have sent.
+- **An engine that hangs no longer costs the whole bank** on the move after it (#370).
+- **`init` no longer offers remote play for chess and Fog of War** (#371). It is not
+  open for these games yet. `init`, the starters' READMEs and `docs/CHESS-BOTS.md` now
+  say so.
+- **`validate` says plainly when it could not test your chess engine.** Windows
+  and macOS cannot run the Linux engine your image needs. That failed the check,
+  so the package check never ran. It is now one warning (`chess_engine`, exit code
+  0) that says what was not checked and what to do, and the last line says that
+  your engine was not tested. A missing, non-executable or crashing engine, or one
+  for another system or processor, still fails, each with its own reason.
+- **The package check runs a chess engine that `validate` did not run here** inside
+  the image, as `chess-pack` does. A bot with a dead engine passed it before,
+  because the SDK answered with its fallback moves.
+- `docs/CHESS-BOTS.md` says how to put its two example bots into the starter: the
+  class name in `main()` changes too.
+- `init --template chess-uci` says where the engine goes, and the links in the
+  chess and Fog of War starters' READMEs work in a new project.
+- **`chess-pack` says when Git Bash changed the path in `--option`** (#364). It
+  stops with the reason and the way around it. Before, the engine failed its check
+  without a word about the path.
 
 ### Changed
 
@@ -76,6 +98,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   long game** (#373), 80 moves. They warned whenever an answer used some of the bank,
   which every normal engine does. A bot that seems to spend too much is asked one more
   time with little bank left; if it slows down there, the check passes.
+- **`validate` and `chess-pack` fail a chess engine that gives no usable move on more
+  than half of the requests** (#370), and say what to change. It was a warning unless
+  the engine missed all of them.
+- **An engine that has not answered once after 3 moves is not asked again in that
+  match** (#370). One error in the log names `--clock-times`; before, each move waited
+  for the engine and logged a warning of its own.
 
 ### Added
 
@@ -127,40 +155,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that reads only the clock (#370). The bridge then sends `go wtime ... btime ... winc
   ... binc ...` in place of `go movetime`, which such an engine never answers.
   `docs/CHESS-BOTS.md` section 5.2 says what an engine must support.
-
-### Changed
-
-- **`validate` and `chess-pack` fail a chess engine that gives no usable move on more
-  than half of the requests** (#370), and say what to change. It was a warning unless
-  the engine missed all of them.
-- **An engine that has not answered once after 3 moves is not asked again in that
-  match** (#370). One error in the log names `--clock-times`; before, each move waited
-  for the engine and logged a warning of its own.
-
-### Fixed
-
-- **A `go_command()` that returns the clock form gets the time it promises the engine**
-  (#370): the bridge stopped the search after the `movetime` it would have sent.
-- **An engine that hangs no longer costs the whole bank** on the move after it (#370).
-- **`init` no longer offers remote play for chess and Fog of War** (#371). It is not
-  open for these games yet. `init`, the starters' READMEs and `docs/CHESS-BOTS.md` now
-  say so.
-- **`validate` says plainly when it could not test your chess engine.** Windows
-  and macOS cannot run the Linux engine your image needs. That failed the check,
-  so the package check never ran. It is now one warning (`chess_engine`, exit code
-  0) that says what was not checked and what to do, and the last line says that
-  your engine was not tested. A missing, non-executable or crashing engine, or one
-  for another system or processor, still fails, each with its own reason.
-- **The package check runs a chess engine that `validate` did not run here** inside
-  the image, as `chess-pack` does. A bot with a dead engine passed it before,
-  because the SDK answered with its fallback moves.
-- `docs/CHESS-BOTS.md` says how to put its two example bots into the starter: the
-  class name in `main()` changes too.
-- `init --template chess-uci` says where the engine goes, and the links in the
-  chess and Fog of War starters' READMEs work in a new project.
-- **`chess-pack` says when Git Bash changed the path in `--option`** (#364). It
-  stops with the reason and the way around it. Before, the engine failed its check
-  without a word about the path.
 
 ## [0.10.0] — 2026-12-24
 
