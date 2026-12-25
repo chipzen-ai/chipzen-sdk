@@ -194,7 +194,7 @@ The last question needs Docker; see
 `validate` sees `BigBadBotsBot` and runs the Big Bad Bots checks: it hands
 each of your four methods real `turn_request`s from recorded matches and
 judges every answer the way the server does. A **malformed** answer (the
-server would reject it) fails; a **corrected** one (well-shaped but not
+server cannot use it) fails; a **corrected** one (well-shaped but not
 legal, such as a bid above your credits) warns. It also catches a method
 that changes the state it is handed, raises `SystemExit`, crashes on every
 tick, or is slow for the per-tick deadline.

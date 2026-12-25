@@ -102,7 +102,7 @@ MIRRORED_DOCS: dict[str, str] = {
 #: only is exactly the divergence this exists to catch.
 EXPECTED_DIGESTS: dict[str, str] = {
     "BIGBADBOTS-GAME-STATE-PROTOCOL": (
-        "0d8354caa4fedd39c7af62110450e127a49699309f94715a902b77cb0b726230"
+        "3ac03ae250a095fb3108e9d0b3d05091bff44b6f2ec10850aa20a62ad15cb5b3"
     ),
     "DRAW27-GAME-STATE-PROTOCOL": (
         "b2e91a9a44096369f863c58ddbca435ecaea119248edcf708c19cf70bf0f0980"

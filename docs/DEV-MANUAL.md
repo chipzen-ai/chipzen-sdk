@@ -2089,7 +2089,7 @@ with an older one, read `match_info["game_config"]["response_clock"]` in
 - **Misses count toward a forfeit.** A seat that misses every tick for
   `forfeit.grace_seconds` (5 s, provisional) forfeits the round, and
   `forfeit.rounds_for_match` (2, provisional) forfeited rounds forfeit the
-  match. Any answer, even a rejected one, resets the count.
+  match. Any answer, even a malformed one, resets the count.
 - **Gear-up calls have no per-tick deadline.** Their `timeout_ms` is the
   match's turn timeout, so gear-up is where you can afford to think.
 
@@ -2420,7 +2420,7 @@ speaks the protocol some other way, add `--game bigbadbots`.
 | Check | What it proves |
 |---|---|
 | `act_method` | The class implements `act()`. |
-| `bigbadbots_choose_body`, `bigbadbots_bid`, `bigbadbots_fit`, `bigbadbots_act` | Every request in the conformance fixtures (real `turn_request`s from recorded matches, all four calls) gets an answer, judged as the server judges it. **Malformed** (the server would reject it) fails; **corrected** (well-shaped but not legal, so the server would fix it and log a violation) warns. |
+| `bigbadbots_choose_body`, `bigbadbots_bid`, `bigbadbots_fit`, `bigbadbots_act` | Every request in the conformance fixtures (real `turn_request`s from recorded matches, all four calls) gets an answer, judged as the server judges it. **Malformed** (the server cannot use it, §3.7 of the protocol; the SDK sends the default instead) fails; **corrected** (well-shaped but not legal, so the server would fix it and log a violation) warns. |
 | `bigbadbots_state_mutation` | No method changes the state it is handed. |
 | `bigbadbots_timing` | Every answer arrives within `timeout_ms`; warns when `act()` takes over the rule set's 100 ms `deadline_ms` (stricter than the platform's 250 ms window, §10.3). |
 | `bigbadbots_exit` | No method raises `SystemExit` or another `BaseException`. |

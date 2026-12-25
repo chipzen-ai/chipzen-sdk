@@ -339,8 +339,8 @@ export function fallbackAction(
 /**
  * Whether `action` is an {@link Action} naming one of `validActions`.
  *
- * Used to catch a handler that returned something the server would reject
- * outright (`undefined`, a Promise, a poker action, a gear-up action in the
+ * Used to catch a handler that returned something the server cannot use
+ * (`undefined`, a Promise, a poker action, a gear-up action in the
  * fight) before it is sent.
  */
 export function isAnswerShaped(action: unknown, validActions: readonly string[]): action is Action {
