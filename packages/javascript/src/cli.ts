@@ -210,8 +210,8 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  bigbadbots_fit               server judges it: a malformed answer fails,");
     console.log("  bigbadbots_act               a corrected (illegal) one warns");
     console.log("  bigbadbots_state_mutation    No handler changes the state it is handed");
-    console.log("  bigbadbots_timing            Answers within timeout_ms and the per-tick");
-    console.log("                               deadline");
+    console.log("  bigbadbots_timing            Answers in time: 250 ms per fight tick and");
+    console.log("                               one 3 s time bank for all of them");
     console.log("  bigbadbots_exit              No handler calls process.exit()");
     console.log("  bigbadbots_crash_every_tick  act() does not throw on every tick");
     console.log("  bigbadbots_dockerfile        With a Dockerfile in the folder: the image");

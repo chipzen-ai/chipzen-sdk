@@ -477,7 +477,7 @@ def test_the_bank_is_spent_over_the_ticks(monkeypatch):
     slow[second] = 2000  # alone it would fit too
     severity, message = _timing_when_act_takes(monkeypatch, lambda s: slow.get(s.request_id, 1))
     assert severity == "fail"
-    assert "timeout_ms 1 times" in message
+    assert "timeout_ms 1 times" in message and "on 2 of 64 ticks" in message
 
 
 def test_a_bot_that_watches_its_bank_is_not_failed(monkeypatch):

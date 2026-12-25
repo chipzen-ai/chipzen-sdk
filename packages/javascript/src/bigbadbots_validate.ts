@@ -17,8 +17,9 @@
  *   try and plays the least in its place: `idle`, the cheapest body, a bid of 0, no parts.
  *
  * It also reports a handler that throws (or calls `process.exit()`), one
- * that mutates the state it is handed, and one that is slow for the
- * per-tick deadline.
+ * that mutates the state it is handed, and one that is slow for the clock:
+ * the platform's response window and time bank, spent over the fight ticks as
+ * in one match.
  *
  * The fixtures are the Python SDK's (`chipzen/fixtures/bigbadbots/`),
  * bundled byte for byte, so both SDKs are held to the same recorded frames
@@ -471,7 +472,10 @@ export interface BigBadBotsCheckable {
 
 /** Options for {@link runBigBadBotsChecks}. */
 export interface RunBigBadBotsChecksOptions {
-  /** The pairs to run; default every bundled fixture. */
+  /**
+   * The pairs to run; default every bundled fixture. An `act` request gets the
+   * `timeout_ms` of the running clock, not its own.
+   */
   fixtures?: BigBadBotsFixture[];
 }
 
@@ -718,7 +722,8 @@ export async function runBigBadBotsChecks(
             .join("; ") +
           ". A late answer is dropped and the call's default applies. " +
           `A fight tick has ${windowMs}ms, plus what is left of a time bank of ` +
-          `${CLOCK.time_bank_ms}ms for the whole match.`,
+          `${CLOCK.time_bank_ms}ms for the whole match; act() took longer than ` +
+          `${windowMs}ms on ${act.overWindow} of ${act.asked} ticks.`,
       });
     } else if (act.overWindow > 0) {
       results.push({

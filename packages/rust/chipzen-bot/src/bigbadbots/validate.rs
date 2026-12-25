@@ -559,9 +559,12 @@ pub fn run_bigbadbots_checks<B: BigBadBotsBot>(mut bot: B) -> Vec<ConformanceChe
     if !late.is_empty() {
         let message = format!(
             "{}. A late answer is dropped and the call's default applies. A fight tick has \
-             {window_ms} ms, plus what is left of a time bank of {} ms for the whole match.",
+             {window_ms} ms, plus what is left of a time bank of {} ms for the whole match; \
+             act() took longer than {window_ms} ms on {} of {} ticks.",
             late.join("; "),
-            clock.time_bank_ms
+            clock.time_bank_ms,
+            act.over_window,
+            act.asked
         );
         add(Severity::Fail, "timing", message);
     } else if act.over_window > 0 {

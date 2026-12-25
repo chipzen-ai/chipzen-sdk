@@ -219,7 +219,7 @@ fn the_ticks_run_on_the_platforms_clock_with_one_time_bank() {
         named(&checks, "bigbadbots_timing").clone()
     };
     // Over the rule set's 100 ms, inside the platform's window.
-    assert_eq!(timing(&[130]).severity, Severity::Pass);
+    assert_eq!(timing(&[110]).severity, Severity::Pass);
 
     let check = timing(&[1700]);
     assert_eq!(check.severity, Severity::Warn);
@@ -232,4 +232,5 @@ fn the_ticks_run_on_the_platforms_clock_with_one_time_bank() {
     let check = timing(&[1900, 1900]);
     assert_eq!(check.severity, Severity::Fail);
     assert!(check.message.contains("timeout_ms 1 times"));
+    assert!(check.message.contains("on 2 of 64 ticks"));
 }

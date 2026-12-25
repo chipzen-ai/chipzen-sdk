@@ -351,7 +351,7 @@ describe("runBigBadBotsChecks", () => {
     slow.add(second!.request.request_id); // alone it would fit too
     expect(await timingWhenActTakes(takes)).toMatchObject({
       severity: "fail",
-      message: expect.stringContaining("timeout_ms 1 times"),
+      message: expect.stringMatching(/timeout_ms 1 times.*on 2 of 64 ticks/),
     });
   });
 

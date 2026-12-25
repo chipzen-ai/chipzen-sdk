@@ -393,7 +393,8 @@ def run_bigbadbots_checks(
     each request in match order, through ``bot.decide`` (which a
     :class:`chipzen.BigBadBotsBot` routes to ``choose_body``, ``bid``, ``fit``
     or ``act``). The fight ticks run on one clock, as in a match: each has the
-    response window plus what the ticks before left of the time bank. Nothing a
+    response window plus what the ticks before left of the time bank, whatever
+    ``timeout_ms`` an ``act`` request in ``fixtures`` names. Nothing a
     handler does escapes, except ``KeyboardInterrupt``.
 
     Returns ``(severity, check_name, message)`` tuples: one
@@ -546,7 +547,8 @@ def run_bigbadbots_checks(
                 )
                 + ". A late answer is dropped and the call's default applies. "
                 f"A fight tick has {window_ms}ms, plus what is left of a time bank of "
-                f"{_CLOCK['time_bank_ms']}ms for the whole match.",
+                f"{_CLOCK['time_bank_ms']}ms for the whole match; act() took longer than "
+                f"{window_ms}ms on {act.over_window} of {act.asked} ticks.",
             )
         )
     elif act.over_window:
