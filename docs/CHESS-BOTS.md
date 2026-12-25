@@ -162,6 +162,11 @@ shows `clock.window_ms`, your bank (`my_bank_ms`) and your opponent's
   sends `fallback_move(state)` (the first legal move unless you override it),
   so a slow bot still moves. While that late `choose_move` is still running,
   later requests get the fallback directly.
+- `state.time_left_ms()` is what is left of the window and your bank together, right
+  now, counted from when the SDK received the request (chess and Fog of War, in
+  releases after `chipzen-bot` 0.10.0). **The send margin is included**: the SDK sends
+  the fallback move when `send_margin_ms` is left, so a search has to stop above that.
+  The time your answer spends on the network is not known to it either.
 - Your process keeps running between requests, so thinking on the opponent's
   time is allowed.
 - **Asking an AI model for every move is usually too slow for this clock.** An
@@ -169,6 +174,33 @@ shows `clock.window_ms`, your bank (`my_bank_ms`) and your opponent's
   30 moves. From then on every move that takes longer than the free second is the
   fallback move, not the model's. Let the model write the bot's code, or make sure
   it answers within the free second.
+
+A search that stops in time and leaves the bank untouched:
+
+```python
+from chipzen import ChessBot
+
+
+class TimedSearch(ChessBot):
+    def choose_move(self, state):
+        # Stop with the whole bank, the send margin and 50 ms to spare.
+        stop_at = state.clock.my_bank_ms + self.send_margin_ms + 50
+        best, best_score = state.legal_moves[0], None
+        for move in state.legal_moves:
+            if state.time_left_ms() <= stop_at:
+                break
+            score = self.score(state, move)
+            if best_score is None or score > best_score:
+                best, best_score = move, score
+        return best  # the first legal move if there was no time at all
+
+    def score(self, state, move):
+        return 0  # your evaluation of one move
+```
+
+The check runs between two moves, so one call of `score` must take less than those 50 ms.
+If it can take longer, check the time inside it too. To spend some of the bank on a hard
+move, lower `stop_at`, but never to `send_margin_ms` or below.
 
 ## 4. Rejected answers and retries
 
