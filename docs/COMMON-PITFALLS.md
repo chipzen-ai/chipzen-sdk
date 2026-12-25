@@ -538,9 +538,9 @@ The Python and JavaScript SDKs (`run_bot`, `runBot`) handle this for you: they
 reconnect with exponential backoff (5 attempts by default, configurable
 via `RetryPolicy`), with the `reconnected` message carrying a
 `pending_request` so you can finish the in-flight turn without losing
-the budget. The Rust SDK's `run_bot` reconnects when the connection is cut,
-but not after a close frame. With a hand-rolled client you own the reconnect
-logic.
+the budget. For a poker bot, the Rust SDK's `run_bot` reconnects when the
+connection is cut, but not after a close frame. With a hand-rolled client you
+own the reconnect logic.
 
 The server holds your seat for a while, so reconnect at once:
 
