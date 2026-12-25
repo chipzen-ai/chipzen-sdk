@@ -4,7 +4,7 @@ A minimal Chipzen Rust bot project, ready to copy + modify.
 
 The included Dockerfile ships your strategy as a **single statically-
 linked release binary** (via `cargo build --release`), not as readable
-`.rs` source. See [`../../IP-PROTECTION.md`](../../IP-PROTECTION.md)
+`.rs` source. See [IP-PROTECTION.md](https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/rust/IP-PROTECTION.md)
 for what this protects (and what it doesn't).
 
 ## Files

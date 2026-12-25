@@ -49,6 +49,15 @@ Walkthrough:
 Coding agents:
 [`../packages/javascript/starters/bigbadbots/AGENTS.md`](../packages/javascript/starters/bigbadbots/AGENTS.md).
 
+## Big Bad Bots (Rust)
+
+[Rusher](../packages/rust/starters/bigbadbots/rusher/) again, as a `BigBadBotsBot`
+from the `chipzen-bot` crate. `chipzen-sdk init my-bot --template bigbadbots` writes it
+into a new folder (releases after 0.7.0). Walkthrough:
+[`../docs/BIGBADBOTS-QUICKSTART-RUST.md`](../docs/BIGBADBOTS-QUICKSTART-RUST.md).
+Coding agents:
+[`../packages/rust/starters/bigbadbots/AGENTS.md`](../packages/rust/starters/bigbadbots/AGENTS.md).
+
 ## Quick Start (poker)
 
 ### Python

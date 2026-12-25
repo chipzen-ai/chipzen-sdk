@@ -9,9 +9,11 @@ starting from an empty directory.
 
 Building a **Big Bad Bots** bot instead? Point your tool at
 [`packages/python/starters/bigbadbots/AGENTS.md`](../packages/python/starters/bigbadbots/AGENTS.md)
-(Python) or
+(Python),
 [`packages/javascript/starters/bigbadbots/AGENTS.md`](../packages/javascript/starters/bigbadbots/AGENTS.md)
-(JavaScript), AGENTS.md-style build guides for that game, and see
+(JavaScript) or
+[`packages/rust/starters/bigbadbots/AGENTS.md`](../packages/rust/starters/bigbadbots/AGENTS.md)
+(Rust), AGENTS.md-style build guides for that game, and see
 [`BIGBADBOTS-QUICKSTART.md`](BIGBADBOTS-QUICKSTART.md) for the walkthrough.
 
 Every prompt here follows the same shape: point the tool at files that exist in

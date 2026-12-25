@@ -18,6 +18,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::panic::AssertUnwindSafe;
+use std::time::Duration;
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{client::IntoClientRequest, http::header::USER_AGENT, Error as WsError, Message},
@@ -34,6 +35,9 @@ pub const CLOSE_REPLACED_BY_NEW_CONNECTION: u16 = 4000;
 /// The close reason, and the `code` of the `error` frame sent just before
 /// that close.
 pub const REPLACED_BY_NEW_CONNECTION: &str = "replaced_by_new_connection";
+
+/// The `error` code of a client that did not declare the match's game.
+pub(crate) const CLIENT_GAME_UNSUPPORTED: &str = "EXTAPI_CLIENT_GAME_UNSUPPORTED";
 
 /// The one line logged when a match socket is taken over.
 pub(crate) fn seat_replaced_log(match_id: &str) -> String {
@@ -165,12 +169,13 @@ impl SessionContext {
 
 /// Connect a bot to the Chipzen server and play until the match ends.
 ///
-/// Returns the `match_end` payload on a clean finish, or `None` if the
-/// connection closed without a clean `match_end` after exhausting the
-/// retry budget, or another connection of this bot took the seat over (a
-/// `4000` close; logged once, never retried). Returns [`Error::RetriesExhausted`] if the connection
-/// cannot be established after `retry_policy.max_reconnect_attempts`
-/// attempts, or [`Error::BotDecision`] if `decide()` panics under
+/// When the connection drops in the middle of a match it connects again and
+/// plays on. Returns the `match_end` payload on a clean finish. Returns `None`
+/// if the server closed the match normally without a `match_end`, refused this
+/// client because of the match's game, or another connection of this bot took
+/// the seat over (a `4000` close; logged once, never retried). Returns
+/// [`Error::RetriesExhausted`] once `retry_policy.max_reconnect_attempts`
+/// reconnects are used up, or [`Error::BotDecision`] if `decide()` panics under
 /// `safe_mode = false`. Returns [`Error::ProtocolClose`] at once, logged once
 /// and never retried, if the server closes with a terminal 4xxx code such as
 /// `4013` (see [`TERMINAL_CLOSE_CODES`](crate::TERMINAL_CLOSE_CODES)).
@@ -352,8 +357,9 @@ impl MessageWriter for Box<dyn MessageWriter> {
 /// external-API gateway leg) can reuse it against any transport.
 ///
 /// Returns the `match_end` payload (the full envelope) on a clean
-/// finish, or `None` if the socket closed without a `match_end` (a drop
-/// the caller may reconnect through). Returns [`Error::BotDecision`] if
+/// finish, or `None` if the socket closed normally without a `match_end`.
+/// Returns [`Error::ConnectionClosed`] on any other close (a drop the caller
+/// may reconnect through). Returns [`Error::BotDecision`] if
 /// `decide()` panics under `ctx.safe_mode = false`, and
 /// [`Error::SeatReplaced`] on a `4000` close or the
 /// `replaced_by_new_connection` error frame before it (another connection of
@@ -372,16 +378,113 @@ where
     B: Bot,
 {
     let mut replaced = ReplacedAnswers::new(ctx.token.as_deref(), ctx.ticket.as_deref());
-    run_session_with(reader, writer, bot, ctx, &mut replaced).await
+    run_session_with(reader, writer, bot, ctx, &mut replaced, &mut false).await
 }
 
+/// How long a session whose connection broke waits for what the server sent before.
+const LAST_FRAMES_WAIT: Duration = Duration::from_secs(1);
+
 /// [`_run_session`], for a caller that also wants to know what was replaced.
+///
+/// `game_refused` is kept for the whole match: the server refused this client
+/// because of the match's game, and would refuse the same hello again.
 pub(crate) async fn run_session_with<R, W, B>(
     reader: &mut R,
     writer: &mut W,
     bot: &mut B,
     ctx: &SessionContext,
     replaced: &mut ReplacedAnswers,
+    game_refused: &mut bool,
+) -> Result<Option<Value>, Error>
+where
+    R: MessageReader,
+    W: MessageWriter,
+    B: Bot,
+{
+    match message_loop(reader, writer, bot, ctx, replaced, game_refused).await {
+        Err(error @ Error::Transport(_)) => {
+            // Often a failed send: `decide()` blocks this loop, so what the
+            // server sent meanwhile, such as a takeover, is still unread.
+            let last = tokio::time::timeout(
+                LAST_FRAMES_WAIT,
+                last_frames(reader, bot, ctx, game_refused),
+            );
+            match last.await {
+                Ok(Some(end)) => end,
+                _ if *game_refused => Ok(None),
+                _ => Err(error),
+            }
+        }
+        end => end,
+    }
+}
+
+/// Read what is left on a connection that can no longer be written to. `Some`
+/// if it says how the match ended for this bot.
+async fn last_frames<R: MessageReader, B: Bot>(
+    reader: &mut R,
+    bot: &mut B,
+    ctx: &SessionContext,
+    game_refused: &mut bool,
+) -> Option<Result<Option<Value>, Error>> {
+    while let Ok(Some(raw)) = reader.next().await {
+        let Ok(msg) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        match msg.get("type").and_then(|v| v.as_str()) {
+            Some("match_end") => return Some(finish(bot, ctx, msg)),
+            Some("error") => {
+                if let Err(error) = note_error(&msg, ctx, game_refused) {
+                    return Some(Err(error));
+                }
+            }
+            _ => {}
+        }
+    }
+    if reader.close_code() == Some(CLOSE_REPLACED_BY_NEW_CONNECTION) {
+        return Some(Err(Error::SeatReplaced));
+    }
+    if let Some(error) = terminal_close_of(reader) {
+        return Some(Err(error));
+    }
+    matches!(reader.close_code(), Some(1000 | 1001)).then_some(Ok(None))
+}
+
+/// Tell the bot the result, and hand back the `match_end`.
+fn finish<B: Bot>(bot: &mut B, ctx: &SessionContext, msg: Value) -> Result<Option<Value>, Error> {
+    let results = msg.get("results").cloned().unwrap_or_else(|| msg.clone());
+    call_hook("on_match_end", ctx.safe_mode, || bot.on_match_end(&results))?;
+    Ok(Some(msg))
+}
+
+/// An `error` frame: `Err` when the seat was taken over. The others are not
+/// final by themselves; the SDK stays quiet so user code controls the logging.
+fn note_error(msg: &Value, ctx: &SessionContext, game_refused: &mut bool) -> Result<(), Error> {
+    match msg.get("code").and_then(|v| v.as_str()) {
+        // A 4000 close follows; end here rather than wait for it.
+        Some(REPLACED_BY_NEW_CONNECTION) => return Err(Error::SeatReplaced),
+        Some(CLIENT_GAME_UNSUPPORTED) if !*game_refused => {
+            *game_refused = true; // a close follows
+            log_line!(
+                "chipzen-sdk: match {}: this client cannot play the match's game: {}",
+                ctx.match_id,
+                msg.get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("no reason given")
+            );
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn message_loop<R, W, B>(
+    reader: &mut R,
+    writer: &mut W,
+    bot: &mut B,
+    ctx: &SessionContext,
+    replaced: &mut ReplacedAnswers,
+    game_refused: &mut bool,
 ) -> Result<Option<Value>, Error>
 where
     R: MessageReader,
@@ -414,14 +517,17 @@ where
             Err(_) => continue,
         };
 
+        let mtype = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
         if let Some(seq) = msg.get("seq").and_then(Value::as_i64) {
-            if seq <= last_seq {
-                continue; // sequence regression / retransmit
+            // An `error` sent just before a close is numbered from 1 again.
+            if mtype != "error" {
+                if seq <= last_seq {
+                    continue; // sequence regression / retransmit
+                }
+                last_seq = seq;
             }
-            last_seq = seq;
         }
 
-        let mtype = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
         match mtype {
             "ping" => {
                 let pong = json!({ "type": "pong", "match_id": ctx.match_id });
@@ -530,21 +636,8 @@ where
                     }
                 }
             }
-            "match_end" => {
-                let results = msg.get("results").cloned().unwrap_or_else(|| msg.clone());
-                call_hook("on_match_end", ctx.safe_mode, || bot.on_match_end(&results))?;
-                return Ok(Some(msg));
-            }
-            "error"
-                if msg.get("code").and_then(|v| v.as_str()) == Some(REPLACED_BY_NEW_CONNECTION) =>
-            {
-                // A 4000 close follows; end here rather than wait for it.
-                return Err(Error::SeatReplaced);
-            }
-            "error" => {
-                // Non-fatal — production deployments log; the SDK stays
-                // quiet so user code controls the logging surface.
-            }
+            "match_end" => return finish(bot, ctx, msg),
+            "error" => note_error(&msg, ctx, game_refused)?,
             _ => {
                 // Forward-compat: silently ignore unknown message types.
             }
@@ -557,8 +650,17 @@ where
     if let Some(err) = terminal_close_of(reader) {
         return Err(err);
     }
-    // Stream closed without match_end. Caller decides whether to retry.
-    Ok(None)
+    match reader.close_code() {
+        // Not a normal close: worth a reconnect. After a refusal because of the
+        // game it is not, as the same hello would be refused again.
+        Some(code) if !matches!(code, 1000 | 1001) && !*game_refused => {
+            Err(Error::ConnectionClosed {
+                context: "match_end",
+            })
+        }
+        // Stream closed without match_end. Caller decides whether to retry.
+        _ => Ok(None),
+    }
 }
 
 /// The Layer 1 handshake: authenticate, the server's `hello`, the client's.
@@ -1079,7 +1181,7 @@ pub fn _safe_fallback_action_for(
     log_line!(
         "chipzen-sdk: neither `check` nor `fold` is legal here (valid_actions={valid_actions:?}); \
          falling back to the first valid action {first:?}. This bot does not model the action set \
-         of the table it is seated at (chipzen-ai/Chipzen#4244)."
+         of the table it is seated at."
     );
 
     Ok(match first.as_str() {

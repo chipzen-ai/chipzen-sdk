@@ -187,6 +187,24 @@ fn init_prints_both_ways_to_play() {
     assert!(ignored.lines().any(|l| l == "chipzen.toml"));
 }
 
+/// Docker refuses capitals in an image name.
+#[test]
+fn docker_commands_are_lower_case() {
+    let parent = tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chipzen-sdk"))
+        .args(["init", "MyBot", "--dir"])
+        .arg(parent.path())
+        .output()
+        .unwrap();
+    let readme = fs::read_to_string(parent.path().join("MyBot").join("README.md")).unwrap();
+    for text in [String::from_utf8(output.stdout).unwrap(), readme] {
+        assert!(text.contains("-t mybot:v1 ."), "{text}");
+        assert!(text.contains("docker save mybot:v1 |"), "{text}");
+    }
+    let ignored = fs::read_to_string(parent.path().join("MyBot").join(".gitignore")).unwrap();
+    assert!(ignored.lines().any(|l| l == "*.tar.gz"));
+}
+
 /// The test `init` writes compiles and passes in the new project.
 #[test]
 fn cargo_test_works_in_a_new_project() {

@@ -7,7 +7,8 @@
 # binary in the runtime stage. The runtime image contains no readable
 # Rust source for your strategy code — only the stripped binary.
 #
-# See ../../IP-PROTECTION.md for what this protects (and what it doesn't).
+# See https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/rust/IP-PROTECTION.md
+# for what this protects (and what it doesn't).
 #
 # Build:   docker build --platform linux/amd64 -t my-bot:test .
 # Export:  docker save my-bot:test | gzip > my-bot.tar.gz

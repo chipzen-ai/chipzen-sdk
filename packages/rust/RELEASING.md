@@ -82,7 +82,9 @@ In the chipzen-sdk repo on GitHub:
 1. **Bump the version** in
    [`packages/rust/Cargo.toml`](Cargo.toml) (the `[workspace.package]`
    `version` field — applies to both crates) and add the release notes
-   to [`CHANGELOG.md`](CHANGELOG.md). Open a normal PR and merge.
+   to the crates' changelogs,
+   [`chipzen-bot/CHANGELOG.md`](chipzen-bot/CHANGELOG.md) and
+   [`chipzen-sdk/CHANGELOG.md`](chipzen-sdk/CHANGELOG.md). Open a normal PR and merge.
 2. **Verify locally**:
    ```bash
    cd packages/rust
@@ -178,4 +180,12 @@ The `chipzen-sdk init` scaffold pin lives in
 read by projects scaffolded from a published CLI, which is always
 published after the matching `chipzen-bot`, so it moves straight to the
 new minor in the bump PR. So do the versions in
-[`chipzen-sdk/Cargo.toml`](chipzen-sdk/Cargo.toml) and [`README.md`](README.md).
+[`chipzen-sdk/Cargo.toml`](chipzen-sdk/Cargo.toml), [`README.md`](README.md), the
+`imports` hint in [`chipzen-sdk/src/validate.rs`](chipzen-sdk/src/validate.rs) and
+[the reference bot's README](../../examples/reference-bot-rust/README.md).
+
+The Big Bad Bots pin is in two files that a test keeps equal:
+[`starters/bigbadbots/rusher/Cargo.toml`](starters/bigbadbots/rusher/Cargo.toml) and
+[`chipzen-sdk/src/templates/bigbadbots/manifest.toml`](chipzen-sdk/src/templates/bigbadbots/manifest.toml).
+The published CLI writes the second one into new projects, so move both straight to the
+new minor in the bump PR.

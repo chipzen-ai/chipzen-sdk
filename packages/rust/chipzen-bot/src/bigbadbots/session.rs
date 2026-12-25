@@ -16,7 +16,8 @@ use super::wire::StateParseError;
 use super::{fallback_action, BigBadBotsBot, STATE_SHAPE};
 use crate::client::{
     call_hook, handshake, panic_message, send_turn_action, FallbackAction, MessageReader,
-    MessageWriter, SessionContext, CLOSE_REPLACED_BY_NEW_CONNECTION, REPLACED_BY_NEW_CONNECTION,
+    MessageWriter, SessionContext, CLIENT_GAME_UNSUPPORTED, CLOSE_REPLACED_BY_NEW_CONNECTION,
+    REPLACED_BY_NEW_CONNECTION,
 };
 use crate::close_codes::terminal_close_of;
 use crate::error::Error;
@@ -40,9 +41,6 @@ const LAST_HOOK_WAIT: Duration = Duration::from_secs(5);
 
 /// The bot's stack: what a program's main thread has.
 const STACK_BYTES: usize = 8 * 1024 * 1024;
-
-/// The `error` code of a client that did not declare the match's game.
-const CLIENT_GAME_UNSUPPORTED: &str = "EXTAPI_CLIENT_GAME_UNSUPPORTED";
 
 // ---------------------------------------------------------------------------
 // The bot's thread
