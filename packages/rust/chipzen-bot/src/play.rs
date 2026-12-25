@@ -98,14 +98,20 @@ pub trait Player: Send {
 }
 
 /// A poker bot decides on the session loop.
-pub struct Poker<B>(B);
+pub struct Poker<B> {
+    bot: B,
+    game_refused: bool,
+}
 
 impl<B: Bot> Playable for B {
     const GAME: Option<&'static str> = None;
     type Player = Poker<B>;
 
     fn sit(self, _safe_mode: bool) -> Result<Poker<B>, Error> {
-        Ok(Poker(self))
+        Ok(Poker {
+            bot: self,
+            game_refused: false,
+        })
     }
 
     fn answers_challenges() -> bool {
@@ -136,7 +142,15 @@ impl<B: Bot> Player for Poker<B> {
         ctx: &SessionContext,
     ) -> Result<Option<Value>, Error> {
         let mut replaced = ReplacedAnswers::new(ctx.token.as_deref(), ctx.ticket.as_deref());
-        run_session_with(reader, writer, &mut self.0, ctx, &mut replaced).await
+        run_session_with(
+            reader,
+            writer,
+            &mut self.bot,
+            ctx,
+            &mut replaced,
+            &mut self.game_refused,
+        )
+        .await
     }
 }
 

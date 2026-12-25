@@ -73,6 +73,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`run_bot` connects a poker bot again when the server closes the connection in the
+  middle of a match** with a code such as 1011 or 1012, as it already did after a cut. It
+  returned `Ok(None)`. A normal close, a seat taken over by another connection (`4000`),
+  the terminal codes and a refusal because of the match's game still end the match. When
+  the retries are used up it returns `Error::RetriesExhausted`.
 - **A log line can no longer end a match** in any game, or stop a remote bot. The SDK
   wrote its lines with `eprintln!`, which panics when stderr is closed, for example
   because the program the output was piped into has ended. Such a line is now dropped,

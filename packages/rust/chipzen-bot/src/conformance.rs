@@ -587,7 +587,15 @@ async fn drive_session_with<B: Bot>(
     let mut writer = CapturingWriter::default();
 
     let mut replaced = ReplacedAnswers::new(None, None);
-    let session_future = run_session_with(&mut reader, &mut writer, bot, &context, &mut replaced);
+    let mut game_refused = false;
+    let session_future = run_session_with(
+        &mut reader,
+        &mut writer,
+        bot,
+        &context,
+        &mut replaced,
+        &mut game_refused,
+    );
     let result = tokio::time::timeout(timeout, session_future).await;
 
     match result {
