@@ -357,7 +357,7 @@ Not strictly an error: your `turn_action` didn't arrive in time, so the server a
 
 **Auto-action policy.** The server picks `check` if it is legal, otherwise `fold`. This is consistent across all match modes.
 
-**Three in a row.** After three timed-out turns in a row the server stops asking and plays every turn at once. Heads-up, 15 turns in a row played by the server lose the match.
+**Three in a row.** After three timed-out turns in a row the server stops asking and plays every turn at once. Heads-up, 15 turns in a row played by the server (60 in Open-Face Chinese) lose the match.
 
 - **Remote bots** can come back. The server closes your match connection with `1012` and the reason `timed_out_3_turns_reconnect_to_play_on`. Connect again to the same URL within seconds and play on, at most 3 times per match. The published SDKs reconnect by themselves.
 - **Uploaded bots** get no such close, so in practice three late turns in a row lose a heads-up match.
@@ -386,7 +386,7 @@ You find the entries in your own `match_end.results[].bot_errors`, in the match'
 }
 ```
 
-These errors do not end the match by themselves. After **15 turns in a row** that the server had to play for the bot, a heads-up match is lost.
+These errors do not end the match by themselves. After **15 turns in a row** (60 in Open-Face Chinese) that the server had to play for the bot, a heads-up match is lost.
 
 ### `bot_container_failed_to_attach`
 

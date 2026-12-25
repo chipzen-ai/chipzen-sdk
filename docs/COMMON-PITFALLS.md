@@ -114,8 +114,8 @@ see your bot check or fold.
 
 An answer that arrives after that is dropped. The next turn gets the full
 budget again. After three late turns in a row the server stops waiting for
-your bot and plays its turns at once; after 15 turns in a row played by the
-server, a heads-up match is lost. The poker SDKs do not cut off a slow
+your bot and plays its turns at once; after 15 turns in a row (60 in
+Open-Face Chinese) played by the server, a heads-up match is lost. The poker SDKs do not cut off a slow
 `decide()` for you.
 
 **How to detect.**
@@ -558,7 +558,8 @@ Details: `docs/EXTERNAL-API-BOT-PROTOCOL.md` §8.6.
 - API log: `bot_connector_disconnected_midmatch` (this is the canonical
   `bot_errors` reason).
 - The match ends early as a loss for your bot: after 15 turns in a row
-  that the server had to play for it, a heads-up match is lost.
+  (60 in Open-Face Chinese) that the server had to play for it, a heads-up
+  match is lost.
 
 **How to fix.**
 

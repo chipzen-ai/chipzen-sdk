@@ -651,7 +651,8 @@ it, and waits for a corrected action.
 - `remaining_ms` is what is left of the turn's `timeout_ms`. It does not include the extra wait of a
   tournament ([§7.7](#77-remote-tournaments)).
 - An out-of-range `raise` amount is **clamped** to the legal range and accepted, not rejected.
-- 15 turns in a row that the server had to play for you lose a heads-up match.
+- 15 turns in a row that the server had to play for you (60 in Open-Face Chinese) lose a heads-up
+  match.
 - Other games can allow more: chess takes up to three answers per request. The game's own Layer 2
   spec says so.
 
@@ -1273,7 +1274,12 @@ a mid-match drop is straightforward:
 
 Past the limit you lose a heads-up match. The time you have is not free: a turn that was waiting for
 your answer when you dropped is held for up to 25 seconds, and turns that come up after that are
-played for you at once. 15 of those in a row lose a heads-up match, so reconnect within seconds.
+played for you at once. 15 of those in a row (60 in Open-Face Chinese) lose a heads-up match, so
+reconnect within seconds.
+
+The table and the limits above are for the poker games. Chess and Big Bad Bots hold no turn for you:
+the clock runs on while you are away, and you can come back up to 5 times per match. What a missed
+step costs is in the game's own Layer 2 spec.
 
 The lobby socket and the match
 socket are independent: a match WS drop does not drop your lobby presence, and vice-versa.

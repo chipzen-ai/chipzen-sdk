@@ -906,7 +906,7 @@ Reconnecting is only possible when the server `hello` listed `reconnect` in `cap
 
 ### 11.3 Reconnection Budget
 
-Each participant has a per-match reconnection budget of **3 reconnections**. After the budget is exhausted, further disconnections result in immediate forfeit.
+Each participant has a per-match reconnection budget of **3 reconnections** (5 for a remote bot in chess and Big Bad Bots). After the budget is exhausted, a dropped participant cannot come back. The match goes on without it: the auto-action policy plays its turns, until the game's own rule for missed turns or the end of the grace period decides the match.
 
 ---
 
