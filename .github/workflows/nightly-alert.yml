@@ -22,7 +22,8 @@ jobs:
     concurrency:
       group: nightly-alert-${{ github.event.workflow_run.name }}
     steps:
-      - env:
+      - shell: bash # with pipefail: a failed lookup must not count as "no open issue"
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           NAME: ${{ github.event.workflow_run.name }}
@@ -31,7 +32,7 @@ jobs:
         run: |
           title="Nightly run failed: $NAME"
           # Only an issue this job opened counts: anyone can open one with that title.
-          open=$(gh issue list --state open --app github-actions --limit 100 \
+          open=$(gh issue list --state open --author "github-actions[bot]" --limit 100 \
             --json number,title | jq -r --arg title "$title" \
             '[.[] | select(.title == $title) | .number][0] // empty')
           if [ "$RESULT" = success ]; then
