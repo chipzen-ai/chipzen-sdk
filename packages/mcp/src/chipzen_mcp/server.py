@@ -1507,8 +1507,9 @@ def build_server(
         dispatched match in the logs). game_type picks the game (for example
         "chess", which may not be open yet on chipzen.ai); omitted, it is
         poker. Of the games other than poker you can play one match at a time, and
-        you never meet another bot of your own account here. A refusal's note says what to do next; if it has retry_after_s, wait
-        that many seconds first. wait_minutes is the longest you want to wait (at
+        you never meet another bot of your own account here. A refusal's note
+        says what to do next; if it has retry_after_s, wait that many seconds first.
+        wait_minutes is the longest you want to wait (at
         most 60): this server keeps you in the queue until then and takes you out
         at the end, or when a match starts. Omitted, it is 10 at a game other than
         poker, and at poker nothing is renewed (0 says the same for any game). A
