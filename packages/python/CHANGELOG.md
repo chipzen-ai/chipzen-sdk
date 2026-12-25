@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`run_external_bot` no longer starts a match again that ended for this bot at the same
+  moment.** When the lobby repeated `matched` in the instant the bot lost its seat, the
+  bot connected again and could take the seat back from the connection that now holds it.
 - **A bot that prints keeps its own answers when its output is closed**, for example
   after `python bot.py 2>&1 | head`. Each `print` to it raised an error inside
   `decide()`, so the SDK answered in the bot's place for the rest of the match. Such a
