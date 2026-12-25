@@ -1,4 +1,4 @@
-//! `chipzen-sdk` CLI — scaffold and validate Chipzen poker bots.
+//! `chipzen-sdk` CLI — scaffold and validate Chipzen bots.
 //!
 //! Thin shim over the library at `chipzen_sdk::cli`. Mirrors the
 //! Python (`chipzen-sdk`) and JavaScript (`chipzen-sdk`) CLIs so a

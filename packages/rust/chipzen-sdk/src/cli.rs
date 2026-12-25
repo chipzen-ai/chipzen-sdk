@@ -19,7 +19,7 @@ use std::path::PathBuf;
 /// The template `init` writes when none is named.
 const DEFAULT_TEMPLATE: &str = "rust";
 
-const ABOUT: &str = "Chipzen poker bot SDK — scaffold and validate bot projects";
+const ABOUT: &str = "Chipzen bot SDK — scaffold and validate bot projects";
 
 #[derive(Debug, Parser)]
 #[command(name = "chipzen-sdk", version, about = ABOUT, long_about = None)]

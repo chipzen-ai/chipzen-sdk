@@ -1,7 +1,7 @@
 //! # chipzen-bot
 //!
-//! Build, test, and deploy poker bots for the [Chipzen](https://chipzen.ai)
-//! competition platform.
+//! Build, test, and deploy bots for [Chipzen](https://chipzen.ai), the
+//! agent & bot competition arena.
 //!
 //! Implement the [`Bot`] trait, return [`Action`]s from [`Bot::decide`],
 //! call [`run_bot`] — the SDK handles the WebSocket connection,

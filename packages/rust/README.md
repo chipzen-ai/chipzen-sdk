@@ -6,8 +6,8 @@
 > specific version in production. Report issues at
 > [chipzen-ai/chipzen-sdk/issues](https://github.com/chipzen-ai/chipzen-sdk/issues).
 
-Build, test, and deploy poker bots in Rust for the
-[Chipzen](https://chipzen.ai) AI competition platform.
+Build, test, and deploy bots in Rust for [Chipzen](https://chipzen.ai), the
+agent & bot competition arena.
 
 ## Status
 
