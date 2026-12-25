@@ -1441,8 +1441,9 @@ method, so while a slow call is still running, later ticks get the default
 too. Once the bank is empty, every tick slower than 250 ms is a default for
 the rest of the match.
 
-**Detect.** `chipzen validate` warns on `bigbadbots_timing` when `act()` takes
-over 100 ms on the fixtures (stricter than the window). Override
+**Detect.** `chipzen validate` runs its 64 fight ticks on this clock:
+`bigbadbots_timing` warns when `act()` takes from the bank and fails when it
+runs out. A match has many more ticks, so take the warning seriously. Override
 `on_decision_latency(latency_ms)` to see live numbers.
 
 **Fix.** Move setup into `on_match_start()` (call `super()` first): build
