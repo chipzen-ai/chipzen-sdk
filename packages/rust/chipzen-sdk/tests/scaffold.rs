@@ -261,6 +261,7 @@ fn no_starter_prints_with_a_macro_that_can_panic() {
     ];
     let starters = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../starters");
     folders.push(starters.join("rust"));
+    folders.push(starters.join("../../../examples/reference-bot-rust"));
     folders.push(starters.join("bigbadbots").join("rusher"));
     for folder in folders {
         for file in fs::read_dir(folder.join("src")).unwrap() {
