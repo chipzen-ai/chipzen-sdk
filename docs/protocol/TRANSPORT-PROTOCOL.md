@@ -902,7 +902,7 @@ Reconnecting is only possible when the server `hello` listed `reconnect` in `cap
 - Rate limiting counters are tracked per `participant_id`, not per connection. Counters survive reconnection.
 - The reconnection grace period starts when the server detects the disconnect. If the grace period expires, the participant forfeits.
 - Sequence numbers continue from the last value on the previous connection.
-- Reconnecting does not pause the turn clock. A turn that was waiting when the connection dropped can be held for a short time; it is then sent again after the reconnect, with its full time. Turns that come up while the participant is away get the auto-action at once.
+- Reconnecting does not pause the turn clock. A turn that was waiting when the connection dropped can be held for a short time and is then sent again after the reconnect, with the same `request_id`. Do not count on extra time: the clock may start again or may have kept running, so answer at once. In turn-based games, turns that come up while the participant is away get the auto-action at once.
 
 ### 11.3 Reconnection Budget
 
