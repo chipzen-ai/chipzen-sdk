@@ -54,7 +54,7 @@ impl Bot for MyBot {
 #[tokio::main]
 async fn main() -> Result<(), chipzen_bot::Error> {
     let url = std::env::var("CHIPZEN_WS_URL").expect("CHIPZEN_WS_URL not set");
-    // run_bot returns the match_end payload (or None on a drop); ignore it
+    // run_bot returns the match_end payload (or None if the match closed without one); ignore it
     // here, or inspect the final standings.
     let _match_end = run_bot(&url, MyBot, RunBotOptions::default()).await?;
     Ok(())
