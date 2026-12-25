@@ -332,8 +332,8 @@ def fallback_action(request: Mapping[str, Any], previous_fight_action: str | Non
 def is_answer_shaped(action: object, valid_actions: list[str]) -> bool:
     """Whether ``action`` is an :class:`Action` naming one of ``valid_actions``.
 
-    Used to catch a handler that returned something the server would reject
-    outright (``None``, a poker action, a gear-up action in the fight) before
+    Used to catch a handler that returned something the server cannot use
+    (``None``, a poker action, a gear-up action in the fight) before
     it is sent.
     """
     return isinstance(action, Action) and action.action in valid_actions

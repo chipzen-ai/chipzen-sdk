@@ -2420,7 +2420,7 @@ speaks the protocol some other way, add `--game bigbadbots`.
 | Check | What it proves |
 |---|---|
 | `act_method` | The class implements `act()`. |
-| `bigbadbots_choose_body`, `bigbadbots_bid`, `bigbadbots_fit`, `bigbadbots_act` | Every request in the conformance fixtures (real `turn_request`s from recorded matches, all four calls) gets an answer, judged as the server judges it. **Malformed** (the server would reject it) fails; **corrected** (well-shaped but not legal, so the server would fix it and log a violation) warns. |
+| `bigbadbots_choose_body`, `bigbadbots_bid`, `bigbadbots_fit`, `bigbadbots_act` | Every request in the conformance fixtures (real `turn_request`s from recorded matches, all four calls) gets an answer, judged as the server judges it. **Malformed** (the server cannot use it, §3.7 of the protocol; the SDK sends the default instead) fails; **corrected** (well-shaped but not legal, so the server would fix it and log a violation) warns. |
 | `bigbadbots_state_mutation` | No method changes the state it is handed. |
 | `bigbadbots_timing` | Every answer arrives within `timeout_ms`; warns when `act()` takes over the rule set's 100 ms `deadline_ms` (stricter than the platform's 250 ms window, §10.3). |
 | `bigbadbots_exit` | No method raises `SystemExit` or another `BaseException`. |

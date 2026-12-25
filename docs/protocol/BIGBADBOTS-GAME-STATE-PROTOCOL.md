@@ -143,7 +143,7 @@ Every fight `turn_request` carries its time limit in the existing Layer 1 field 
 
 ### 3.5 Missed ticks and the default action (provisional)
 
-A seat **misses** a tick when no acceptable answer arrives within `timeout_ms`. A disconnected seat sends nothing, so its ticks are misses too (§3.9).
+A seat **misses** a tick when no answer arrives within `timeout_ms`. A malformed answer is an answer (§3.7). A disconnected seat sends nothing, so its ticks are misses too (§3.9).
 
 - **The late answer is dropped.** It is never applied to a later tick. A `turn_action` carrying the `request_id` of a tick that has already resolved is dropped silently, as any unsolicited action is (Layer 1 §12.2).
 - **The bank is spent**, on a disconnect too: the server waits out the full `timeout_ms` either way.
@@ -151,7 +151,7 @@ A seat **misses** a tick when no acceptable answer arrives within `timeout_ms`. 
 - No separate frame reports the miss (Layer 1 §8.12). The seat's `turn_result` for the tick names the action the server applied and carries `details.is_timeout: true` (§4.5).
 - A miss is not a rules violation. It does count toward the disconnect forfeit (§3.9).
 
-Gear-up calls default too, when no acceptable answer arrives in time: the **first body on the offer**, a **bid of 0**, and an **empty fitting**.
+Gear-up calls default too, when no answer arrives in time: the **first body on the offer**, a **bid of 0**, and an **empty fitting**.
 
 This replaces Layer 1 §8.12's "`check` if legal, otherwise `fold`", which names two actions Big Bad Bots does not have. The Pineapple OFC dialect set the precedent ([`OFC-GAME-STATE-PROTOCOL.md`](OFC-GAME-STATE-PROTOCOL.md) §5.9).
 
@@ -161,7 +161,7 @@ A request is answered once. **The first `turn_action` carrying its `request_id` 
 
 ### 3.7 Malformed and illegal answers
 
-**A malformed answer is not rejected, and there is no second try.** An answer is malformed when it is not valid JSON, its `action` is not in `valid_actions`, or its `params` do not have the call's shape (§4.4). The server sends no `action_rejected`; it plays this at once:
+**A malformed answer is not rejected, and there is no second try.** An answer is malformed when it is not a JSON object, its `type` is not one a bot sends, its `action` is not in `valid_actions`, or its `params` do not have the call's shape (§4.4). The server sends no `action_rejected`; it plays this at once:
 
 | Call | What a malformed answer means |
 |---|---|
@@ -170,9 +170,13 @@ A request is answered once. **The first `turn_action` carrying its `request_id` 
 | `bid` | a bid of 0 |
 | `fit` | no parts fitted |
 
-It is recorded as a rules violation. It does not count as a missed tick, because the seat did answer.
+It is recorded as a rules violation. It does not count as a missed tick, because the seat did answer. This replaces Layer 1 §8.12 and §12.3, where such a reply counts as a timeout.
 
-If your code fails, send your last good action, or nothing, rather than something broken.
+- **Without the open request's `request_id`,** a `turn_action` is dropped instead (§3.6), and the seat can still answer.
+- **Anything unreadable counts for the request that is open when it arrives,** because it has no `request_id` to go by. Sent late or twice, it spoils the next tick.
+- **A field the server does not know,** beside `action` and `params`, is ignored.
+
+**If your code fails, still answer the request:** in a fight with `block` or another fight action, in gear-up with a body from the offer, a bid of 0 or an empty fitting (`{"fit": {}}`). Silence is worse than it looks: the server waits out your whole time bank, and missed ticks count toward a forfeit (§3.9).
 
 **A well-shaped answer that is not legal is corrected:**
 
@@ -859,7 +863,7 @@ Big Bad Bots changes no Layer 1 message, field, sequencing rule or error code, a
 | §8.12: the auto-action is `check` if legal, otherwise `fold` | Big Bad Bots' default action (§3.5). Same shape of delta as OFC's legal auto-placement. | Delta, with precedent |
 | §10.3 / §14.4: 100–500 ms of random jitter before each `turn_result` | A 100–500 ms delay cannot fit a 100 ms tick (provisional). The jitter exists so that result timing never reveals an opponent's thinking time. Big Bad Bots meets that purpose by releasing both requests of a step together and fight results on the fixed tick boundary, which carry no timing information. | Review |
 | §11.2 / §12.4: the disconnected seat's turn timer pauses on its first disconnect | Pausing one seat's timer would stall the opponent's fight. Big Bad Bots keeps the tick clock running and treats a disconnected seat as silent: each of its ticks is held for its full `timeout_ms`, takes the default action and spends its bank (§3.9). | Review |
-| §13.1: at most 10 messages per second per participant, and 5 invalid actions per round | At 10 ticks per second, a bot that answers every tick already sends 10 messages a second, before any `pong` or retry, and would be rate-limited in normal play. A fight round is up to `rounds.round_ticks` decisions, against a limit of 5 invalid actions. The server-side limits for `bigbadbots` tables must be set for the tick rate. | **Review, blocks the runner** |
+| §13.1: at most 10 messages per second per participant, and 5 invalid actions per round | At 10 ticks per second, a bot that answers every tick already sends 10 messages a second, before any `pong`, and would be rate-limited in normal play. A fight round is up to `rounds.round_ticks` decisions, against a limit of 5 invalid actions. The server-side limits for `bigbadbots` tables must be set for the tick rate. | **Review, blocks the runner** |
 
 ---
 

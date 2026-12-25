@@ -107,20 +107,12 @@ GAME_CONFIG: dict[str, Any] = {
     },
 }
 
-#: What the server applies when a call gets no acceptable answer (section 3.5).
+#: What the server applies when a call gets no answer (section 3.5).
 _DEFAULT_OF_CALL = {
     "choose_body": "the first body on the offer",
     "bid": "a bid of 0",
     "fit": "the empty fitting",
     "act": "idle (or the previous block/move)",
-}
-
-#: What the server plays for a malformed answer (section 3.7).
-_MALFORMED_MEANS = {
-    "choose_body": "the cheapest body on the offer",
-    "bid": "a bid of 0",
-    "fit": "the empty fitting",
-    "act": "idle, so a bot that was blocking drops its guard",
 }
 
 
@@ -480,8 +472,8 @@ def run_bigbadbots_checks(
                     "fail",
                     name,
                     f"{len(report.malformed)} of {report.asked} answers are malformed "
-                    f"({_examples(report.malformed)}). The server plays "
-                    f"{_MALFORMED_MEANS[call]}.",
+                    f"({_examples(report.malformed)}). The SDK sends the protocol default "
+                    f"({_DEFAULT_OF_CALL[call]}) instead.",
                 )
             )
         if report.corrected:

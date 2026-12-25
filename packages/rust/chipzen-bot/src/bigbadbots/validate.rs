@@ -390,16 +390,6 @@ fn default_of(call: &str) -> &'static str {
     }
 }
 
-/// What the server plays for a malformed answer (section 3.7).
-fn malformed_means(call: &str) -> &'static str {
-    match call {
-        "choose_body" => "the cheapest body on the offer",
-        "bid" => "a bid of 0",
-        "fit" => "the empty fitting",
-        _ => "idle, so a bot that was blocking drops its guard",
-    }
-}
-
 #[derive(Default)]
 struct Report {
     asked: usize,
@@ -519,10 +509,10 @@ pub fn run_bigbadbots_checks<B: BigBadBotsBot>(mut bot: B) -> Vec<ConformanceChe
         }
         if !report.malformed.is_empty() {
             let message = format!(
-                "{} of {asked} answers are malformed ({}). The server plays {}.",
+                "{} of {asked} answers are malformed ({}). The SDK sends the protocol default \
+                 ({default}) instead.",
                 report.malformed.len(),
-                examples(&report.malformed),
-                malformed_means(call)
+                examples(&report.malformed)
             );
             add(Severity::Fail, call, message);
         }

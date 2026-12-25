@@ -120,20 +120,12 @@ export const BIGBADBOTS_VALIDATE_GAME_CONFIG: Readonly<Record<string, unknown>> 
 });
 const DEADLINE_MS = 100;
 
-/** What the server applies when a call gets no acceptable answer (section 3.5). */
+/** What the server applies when a call gets no answer (section 3.5). */
 const DEFAULT_OF_CALL: Record<BigBadBotsCall, string> = {
   choose_body: "the first body on the offer",
   bid: "a bid of 0",
   fit: "the empty fitting",
   act: "idle (or the previous block/move)",
-};
-
-/** What the server plays for a malformed answer (section 3.7). */
-const MALFORMED_MEANS: Record<BigBadBotsCall, string> = {
-  choose_body: "the cheapest body on the offer",
-  bid: "a bid of 0",
-  fit: "the empty fitting",
-  act: "idle, so a bot that was blocking drops its guard",
 };
 
 function deepFreeze<T>(value: T): T {
@@ -638,8 +630,8 @@ export async function runBigBadBotsChecks(
           name,
           message:
             `${report.malformed.length} of ${report.asked} answers are malformed ` +
-            `(${examples(report.malformed)}). The server plays ` +
-            `${MALFORMED_MEANS[call]}.`,
+            `(${examples(report.malformed)}). The SDK sends the protocol default ` +
+            `(${DEFAULT_OF_CALL[call]}) instead.`,
         });
       }
       if (report.corrected.length > 0) {
