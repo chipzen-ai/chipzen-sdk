@@ -1277,9 +1277,10 @@ your answer when you dropped is held for up to 25 seconds, and turns that come u
 played for you at once. 15 of those in a row (60 in Open-Face Chinese) lose a heads-up match, so
 reconnect within seconds.
 
-The table and the limits above are for the poker games. Chess and Big Bad Bots hold no turn for you:
-the clock runs on while you are away, and you can come back up to 5 times per match. What a missed
-step costs is in the game's own Layer 2 spec.
+The table and the limits above are for the poker games. Chess, Fog of War and Big Bad Bots hold no
+turn for you: the clock runs on while you are away, and you can come back up to 5 times per match. In
+chess and Fog of War the first missed move loses the game on time. What a missed step costs in Big
+Bad Bots is in its own Layer 2 spec.
 
 The lobby socket and the match
 socket are independent: a match WS drop does not drop your lobby presence, and vice-versa.

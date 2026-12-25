@@ -157,7 +157,7 @@ See [TRANSPORT-PROTOCOL §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-
 
 **What it means.** You were away for too long, or came back too often, and the seat can no longer be taken back. A heads-up match is lost.
 
-**How long you have (remote bots).** In a heads-up tournament match: **30 seconds in total for the whole match**, all drops added up, not per drop. In any other remote match: 120 seconds per drop. Always at most **3 returns** per match. See [EXTERNAL-API-BOT-PROTOCOL §8.6](EXTERNAL-API-BOT-PROTOCOL.md#86-reconnect-mid-match).
+**How long you have (remote bots, poker games).** In a heads-up tournament match: **30 seconds in total for the whole match**, all drops added up, not per drop. In any other remote match: 120 seconds per drop. Always at most **3 returns** per match. Chess, Fog of War and Big Bad Bots hold no turn while you are away, and allow 5 returns. See [EXTERNAL-API-BOT-PROTOCOL §8.6](EXTERNAL-API-BOT-PROTOCOL.md#86-reconnect-mid-match).
 
 **What a remote bot sees.** The match gateway does not pass this code on: you get `match_end` and a normal close (`1000`) instead.
 

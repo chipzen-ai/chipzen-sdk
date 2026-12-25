@@ -549,6 +549,8 @@ The server holds your seat for a while, so reconnect at once:
 - **Any other remote match:** 120 seconds per drop.
 - In both, at most 3 returns per match. Turns that come up while you are away
   are played for you.
+- **Chess, Fog of War and Big Bad Bots:** no turn is held and the clock runs on.
+  At most 5 returns per match.
 
 Details: `docs/EXTERNAL-API-BOT-PROTOCOL.md` §8.6.
 
@@ -598,7 +600,8 @@ async def main(url, token):
 
 Key points:
 
-- Cap retries (3-5 is reasonable; the server accepts 3 returns per match).
+- Cap retries (3-5 is reasonable; the server accepts 3 returns per match,
+  5 in chess, Fog of War and Big Bad Bots).
 - Exponential backoff with a cap (don't hammer the server on
   back-to-back failures).
 - Reset the counter after a clean connect, otherwise the second drop in
