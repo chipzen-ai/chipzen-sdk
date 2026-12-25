@@ -55,6 +55,8 @@ jobs:
           /tmp/target/debug/chipzen-sdk init init-fight --template bigbadbots
           for bot in */; do
             echo "::group::$bot"
-            (cd "$bot" && cargo test --no-run && cargo tree -i chipzen-bot --depth 0)
+            (cd "$bot" && cargo test --no-run)
+            # A pin that does not admit this SDK would silently build the released one.
+            (cd "$bot" && cargo tree -i chipzen-bot --depth 0 | grep -F "$GITHUB_WORKSPACE")
             echo "::endgroup::"
           done
