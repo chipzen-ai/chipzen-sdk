@@ -71,6 +71,10 @@ impl BigBadBotsBot for MyFighter {
 `choose_body` and `fit` have defaults too: the first body on the offer, and each slot
 filled with the first part that fits.
 
+`src/main.rs` starts the bot in its wrapper, `BigBadBots(MyFighter)`, with `run_bot` or
+`run_external_cli`. Without the wrapper it does not compile: a bare bot there is a poker
+bot, the `Bot` trait.
+
 **Read every number from `state.rules`**, never hard-code one. The sections every bot
 needs are typed; `params` is the full table. `rules` is `None` only when the table could
 not be read.

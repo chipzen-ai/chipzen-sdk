@@ -6,11 +6,11 @@
 //! `#[doc(hidden)]` for the conformance harness — they are not part
 //! of the supported API.
 
-use crate::bigbadbots::session as bigbadbots;
 use crate::bot::Bot;
 use crate::close_codes::{protocol_close_log, terminal_close_of};
 use crate::error::Error;
 use crate::models::{parse_game_state, Action, GameState};
+use crate::play::{AnyBot, Player};
 use crate::replaced::{log_line, without_panic_message, ReplacedAnswers};
 use crate::retry::RetryPolicy;
 use async_trait::async_trait;
@@ -102,7 +102,7 @@ pub struct RunBotOptions {
     /// `ofc` (Pineapple OFC: branch on `"place"` in `state.valid_actions`,
     /// see [`crate::Bot::decide_placement`]).
     ///
-    /// A [`crate::BigBadBotsBot`] declares `["bigbadbots"]` when this is `None`.
+    /// A [`crate::BigBadBots`] bot declares `["bigbadbots"]` when this is `None`.
     pub supported_games: Option<Vec<String>>,
 }
 
@@ -175,14 +175,14 @@ impl SessionContext {
 /// and never retried, if the server closes with a terminal 4xxx code such as
 /// `4013` (see [`TERMINAL_CLOSE_CODES`](crate::TERMINAL_CLOSE_CODES)).
 ///
-/// For a [`BigBadBotsBot`](crate::BigBadBotsBot), also [`Error::GameUnsupported`]
+/// For a [`BigBadBots`](crate::BigBadBots) bot, also [`Error::GameUnsupported`]
 /// and [`Error::ConnectionLost`], logged once and never retried. The attempts
 /// start again from zero once a connection brought a new request.
-pub async fn run_bot<B: Bot>(
-    url: &str,
-    bot: B,
-    options: RunBotOptions,
-) -> Result<Option<Value>, Error> {
+pub async fn run_bot<B>(url: &str, bot: B, options: RunBotOptions) -> Result<Option<Value>, Error>
+where
+    // The compiler shows the next line when the type is no bot.
+    B: AnyBot, // a `Bot` (poker), or another game's wrapper: `BigBadBots(my_bot)`
+{
     let match_id = options
         .match_id
         .clone()
@@ -211,7 +211,7 @@ pub async fn run_bot<B: Bot>(
     let policy = options.retry_policy;
     let max_attempts = policy.max_reconnect_attempts;
 
-    let mut player = Player::new(bot, ctx.safe_mode)?;
+    let mut player = bot.sit(ctx.safe_mode)?;
     let mut retries: u32 = 0;
     loop {
         let result: Result<Option<Value>, Error> = async {
@@ -266,55 +266,6 @@ pub async fn run_bot<B: Bot>(
                 }
                 let backoff_ms = policy.backoff_ms(retries);
                 tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
-            }
-        }
-    }
-}
-
-/// A bot and what the client keeps of its match, for all of its connections.
-pub(crate) enum Player<B> {
-    /// Decides on the session loop.
-    Inline(B),
-    /// Big Bad Bots: decides on a thread of its own.
-    BigBadBots(Box<bigbadbots::Seat>),
-}
-
-impl<B: Bot> Player<B> {
-    pub(crate) fn new(bot: B, safe_mode: bool) -> Result<Self, Error> {
-        Ok(match B::_own_game() {
-            None => Player::Inline(bot),
-            Some(_) => Player::BigBadBots(Box::new(bigbadbots::Seat::new(bot, safe_mode)?)),
-        })
-    }
-
-    /// Whether this game has its own clock, which runs on while the bot is
-    /// not connected.
-    pub(crate) fn has_own_clock(&self) -> bool {
-        matches!(self, Player::BigBadBots(_))
-    }
-
-    /// Whether the last connection of a game with its own clock brought a new
-    /// request. Asking resets it.
-    pub(crate) fn progressed(&mut self) -> bool {
-        match self {
-            Player::Inline(_) => false,
-            Player::BigBadBots(seat) => std::mem::take(&mut seat.progressed),
-        }
-    }
-
-    /// Play one connection.
-    pub(crate) async fn session<R: MessageReader, W: MessageWriter>(
-        &mut self,
-        reader: &mut R,
-        writer: &mut W,
-        ctx: &SessionContext,
-    ) -> Result<Option<Value>, Error> {
-        match self {
-            Player::Inline(bot) => _run_session(reader, writer, bot, ctx).await,
-            Player::BigBadBots(seat) => {
-                let mut replaced =
-                    ReplacedAnswers::new(ctx.token.as_deref(), ctx.ticket.as_deref());
-                bigbadbots::run(reader, writer, seat, ctx, &mut replaced).await
             }
         }
     }
@@ -437,12 +388,6 @@ where
     W: MessageWriter,
     B: Bot,
 {
-    if let Some(game) = B::_own_game() {
-        return Err(Error::Protocol(format!(
-            "a {game} bot cannot be driven here; use run_bot() or run_external_bot(), or \
-             run_bigbadbots_checks() to test it"
-        )));
-    }
     let supported_games = ctx.supported_games.as_deref();
     if !handshake(reader, writer, ctx, None, supported_games).await? {
         return Ok(None);

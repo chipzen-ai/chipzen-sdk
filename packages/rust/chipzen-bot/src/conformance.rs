@@ -933,10 +933,14 @@ pub const SCENARIO_NAMES: &[&str] = &[
 /// hard watchdog for this; the Rust equivalent (running decide in
 /// `tokio::task::spawn_blocking`) is more invasive and deferred to a
 /// follow-up. Bots that block their task will hang the harness.
-pub async fn run_conformance_checks<B: Bot>(
+pub async fn run_conformance_checks<B>(
     mut bot: B,
     options: RunConformanceOptions,
-) -> Vec<ConformanceCheck> {
+) -> Vec<ConformanceCheck>
+where
+    // The compiler shows the next line when the type is no poker bot.
+    B: Bot, // poker only; Big Bad Bots has `run_bigbadbots_checks`
+{
     vec![
         run_full_match_scenario(&mut bot, options.timeout).await,
         run_multi_turn_scenario(&mut bot, options.timeout).await,
