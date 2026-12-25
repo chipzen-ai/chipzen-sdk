@@ -5,7 +5,9 @@
 # the IP-protected starter.
 
 [workspace]
-resolver = "2"
+# "3" picks dependency versions that `rust-version` can build. "2" picks the
+# newest, which may need a newer Rust than we promise.
+resolver = "3"
 members = [
     "chipzen-bot",
     "chipzen-sdk",
@@ -16,7 +18,10 @@ members = [
 [workspace.package]
 version = "0.7.0"
 edition = "2021"
-rust-version = "1.75"
+# The oldest Rust the SDK, the starters and a project from `init` build with. The
+# same number is in their Cargo.toml files, the CLI, the docs and the "Oldest
+# Rust" workflow; scripts/check_rust_version.py keeps them in step.
+rust-version = "1.88"
 license = "Apache-2.0"
 authors = ["Chipzen Ltd <support@chipzen.ai>"]
 homepage = "https://chipzen.ai"

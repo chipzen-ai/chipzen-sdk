@@ -439,6 +439,8 @@ jobs:
           python-version: "3.12"
       - name: Check every starter's pin admits the package version in this repo
         run: python scripts/check_starter_pins.py
+      - name: Check every place names the same oldest Rust
+        run: python scripts/check_rust_version.py
 
   python-starter-image:
     # `docker build -t my-bot .` is the canonical packaging step QUICKSTART.md

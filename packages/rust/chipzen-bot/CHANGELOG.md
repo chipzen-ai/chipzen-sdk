@@ -57,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Needs Rust 1.88 or newer**, instead of 1.75: packages the SDK depends on need it, so
+  a fresh build with an older Rust already failed. Run `rustup update`.
 - **`run_conformance_checks` has a fifth scenario, `three_player_table`** (#369): one
   question with two opponents. A bot whose `decide()` panics there fails, so
   `cargo test` can now fail for a bot that passed before.

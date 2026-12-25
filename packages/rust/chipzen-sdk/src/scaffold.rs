@@ -151,6 +151,10 @@ fn cargo_toml(name: &str) -> String {
 name = "{name}"
 version = "0.1.0"
 edition = "2021"
+# Needs Rust 1.88 or newer. An error about this line, or about `resolver` below,
+# means yours is older: run `rustup update`.
+rust-version = "1.88"
+resolver = "3"
 
 # The release binary is named `bot` so the IP-protected Dockerfile can
 # `cp target/release/bot /build/bot` without knowing the package name.
@@ -406,7 +410,7 @@ A poker bot for the [Chipzen](https://chipzen.ai) platform.
 
 ## Quick start
 
-On Debian and Ubuntu, first run
+Needs Rust 1.88 or newer; run `rustup update`. On Debian and Ubuntu, first run
 `sudo apt install build-essential pkg-config libssl-dev`.
 
 ```bash

@@ -20,7 +20,8 @@ for what this protects (and what it doesn't).
 
 ## Try it
 
-Copy this directory somewhere outside the SDK repo, then:
+Needs Rust 1.88 or newer; run `rustup update`. Copy this directory somewhere
+outside the SDK repo, then:
 
 ```bash
 # 1. Edit src/lib.rs — replace decide() with your strategy.

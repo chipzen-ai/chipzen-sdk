@@ -1,0 +1,28 @@
+name: Oldest Rust probe
+on:
+  push:
+    branches: [ci/rust-1.88]
+permissions:
+  contents: read
+jobs:
+  messages:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+      - name: What an older Rust says
+        run: |
+          cp -r packages/rust/starters/rust /tmp/a
+          cp -r /tmp/a /tmp/b; sed -i '/^resolver/d' /tmp/b/Cargo.toml
+          cp -r packages/rust /tmp/sdk
+          printf '[patch.crates-io]\nchipzen-bot = { path = "/tmp/sdk/chipzen-bot" }\n' | tee -a /tmp/a/Cargo.toml >> /tmp/b/Cargo.toml
+          for v in 1.75 1.84 1.85 1.87; do
+            rustup toolchain install $v --profile minimal --no-self-update >/dev/null 2>&1
+            for d in a b; do
+              echo "RESULT $v project $d ($([ $d = a ] && echo with || echo without) resolver 3)"
+              (cd /tmp/$d; rm -f Cargo.lock; timeout 300 cargo +$v build 2>&1 | grep -v "Compiling\|Downloaded\|Adding" | tail -14 | sed 's/^/MSG /')
+            done
+            echo "RESULT $v cargo install --path"
+            (cd /tmp; timeout 300 cargo +$v install --path /tmp/sdk/chipzen-sdk --root /tmp/r 2>&1 | grep -v "Compiling\|Downloaded\|Adding" | tail -8 | sed 's/^/MSG /')
+          done
