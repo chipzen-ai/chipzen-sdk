@@ -4,7 +4,6 @@
 //! `turn_request`. Override the lifecycle hooks if you want to react
 //! to match/round events (default impls do nothing).
 
-use crate::bigbadbots::BigBadBotsTurnState;
 use crate::lobby_challenges::InboundChallenge;
 use crate::models::{Action, GameState};
 use serde_json::Value;
@@ -218,20 +217,4 @@ pub trait Bot: Send + 'static {
     /// conditions as [`Bot::on_challenge`], because the server offers both
     /// together.
     fn on_challenge_update(&mut self, _msg: &Value) {}
-
-    /// Not part of the API: implement [`crate::BigBadBotsBot`] instead.
-    #[doc(hidden)]
-    fn _decide_bigbadbots(&mut self, _state: &BigBadBotsTurnState) -> Action {
-        panic!("this bot does not play bigbadbots")
-    }
-
-    /// Not part of the API: the one game a bot of this type plays, by its
-    /// `state_shape`. `None` for a poker bot.
-    #[doc(hidden)]
-    fn _own_game() -> Option<&'static str>
-    where
-        Self: Sized,
-    {
-        None
-    }
 }

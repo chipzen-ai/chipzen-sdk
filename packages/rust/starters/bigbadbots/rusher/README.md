@@ -67,7 +67,7 @@ cargo test
 chipzen-sdk validate .
 ```
 
-On Debian and Ubuntu, first run
+Needs Rust 1.88 or newer; run `rustup update`. On Debian and Ubuntu, first run
 `sudo apt install build-essential pkg-config libssl-dev`.
 
 `cargo test` hands each method real requests from recorded matches and judges

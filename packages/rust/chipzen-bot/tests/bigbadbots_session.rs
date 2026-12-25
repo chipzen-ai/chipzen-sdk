@@ -10,9 +10,9 @@ use chipzen_bot::bigbadbots::{
     published_rule_set, AuctionState, BodyShopState, FightAction, FightState, FittingState,
 };
 use chipzen_bot::{
-    run_bot, run_external_bot, run_external_with_transport, Action, BigBadBotsBot, Bot,
-    ChipzenConfig, Error, GameState, LobbyTransport, MatchResult, MessageReader, MessageWriter,
-    RetryPolicy, RunBotOptions, RunExternalOptions,
+    run_bot, run_external_bot, run_external_with_transport, Action, AnyBot, BigBadBots,
+    BigBadBotsBot, Bot, ChipzenConfig, Error, GameState, LobbyTransport, MatchResult,
+    MessageReader, MessageWriter, RetryPolicy, RunBotOptions, RunExternalOptions,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -354,7 +354,7 @@ async fn play_bot(
         ..more
     };
     chipzen_bot::_set_lobby_recv_timeout_ms(50);
-    let factory = move || bot.lock().unwrap().take().expect("one match");
+    let factory = move || BigBadBots(bot.lock().unwrap().take().expect("one match"));
     let run = run_external_with_transport(factory, options, Arc::new(Transport(server.clone())));
     let result = tokio::time::timeout(Duration::from_secs(20), run)
         .await
@@ -1147,7 +1147,7 @@ async fn a_final_close_code_is_not_followed_by_a_reconnect() {
         assert_eq!(played.connections(), 1, "{code}");
 
         let (url, served) = serve(vec![close()]).await;
-        let result = run_bot(&url, Planned::new(punch), quick()).await;
+        let result = run_bot(&url, BigBadBots(Planned::new(punch)), quick()).await;
         assert!(
             matches!(&result, Err(Error::ProtocolClose { code: got, .. }) if got == code),
             "{result:?}"
@@ -1170,7 +1170,9 @@ async fn an_abnormal_close_is_followed_by_a_reconnect() {
         assert_eq!(played.connections(), 2, "{code}");
 
         let (url, served) = serve(connections()).await;
-        let end = run_bot(&url, Planned::new(punch), quick()).await.unwrap();
+        let end = run_bot(&url, BigBadBots(Planned::new(punch)), quick())
+            .await
+            .unwrap();
         assert!(end.is_some(), "{code}");
         assert_eq!(served.await.unwrap().len(), 2);
     }
@@ -1395,7 +1397,7 @@ async fn a_refusal_is_not_retried_and_is_no_result() {
     let server = Arc::new(Server::default());
     server.connections.lock().unwrap().push_back(taken);
     let run = run_external_with_transport(
-        || Planned::new(punch),
+        || BigBadBots(Planned::new(punch)),
         RunExternalOptions {
             url: Some("wss://staging.chipzen.ai/ws/external/bot/b".into()),
             token: Some("cz_extbot_test".into()),
@@ -1503,7 +1505,7 @@ async fn a_whole_match_over_a_real_socket() {
     }
     script.push(match_end());
     let (url, served) = serve(vec![script]).await;
-    let end = run_bot(&url, bot, RunBotOptions::default())
+    let end = run_bot(&url, BigBadBots(bot), RunBotOptions::default())
         .await
         .unwrap()
         .unwrap();
@@ -1565,7 +1567,10 @@ async fn run_bot_reconnects_and_sends_the_kept_answer() {
         retry_policy: RetryPolicy::new(2, 5, 10, 1.0).unwrap(),
         ..RunBotOptions::default()
     };
-    assert!(run_bot(&url, bot, options).await.unwrap().is_some());
+    assert!(run_bot(&url, BigBadBots(bot), options)
+        .await
+        .unwrap()
+        .is_some());
     let sent = served.await.unwrap();
     for connection in &sent {
         let answer = connection
@@ -1594,7 +1599,7 @@ async fn run_bot_gives_up_when_nothing_answers() {
         retry_policy: RetryPolicy::new(2, 5, 10, 1.0).unwrap(),
         ..RunBotOptions::default()
     };
-    let run = run_bot(&url, Planned::new(punch), options);
+    let run = run_bot(&url, BigBadBots(Planned::new(punch)), options);
     let run = tokio::time::timeout(Duration::from_secs(10), run)
         .await
         .unwrap();
@@ -1609,7 +1614,7 @@ async fn run_bot_gives_up_when_nothing_answers() {
 /// and then goes silent: it reads everything and answers nothing. Returns how
 /// often the match was connected within `window`, and the WebSocket pings on
 /// its first connection.
-async fn silent_match<B: Bot>(
+async fn silent_match<B: AnyBot>(
     bot: impl Fn() -> B + Send + Sync + 'static,
     frames: Vec<Step>,
     window: Duration,
@@ -1683,10 +1688,10 @@ async fn a_dead_match_connection_is_noticed_while_the_bot_thinks() {
         }
     }
     let thinker = || {
-        Planned::new(|_| {
+        BigBadBots(Planned::new(|_| {
             std::thread::sleep(Duration::from_secs(15));
             Action::act(FightAction::Block)
-        })
+        }))
     };
     // Pinged after 5 s, lost 5 s later, and connected again.
     let window = Duration::from_millis(10_900);

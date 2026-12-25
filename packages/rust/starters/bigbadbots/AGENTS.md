@@ -31,7 +31,7 @@ measure win rate locally. Your local gate is `cargo test` and
 
 ## Setup
 
-Needs stable Rust with cargo, and Docker. On Debian and Ubuntu also
+Needs Rust 1.88 or newer (run `rustup update`) and Docker. On Debian and Ubuntu also
 `build-essential`, `pkg-config` and `libssl-dev`. Already in a folder that
 `init` created? Skip this.
 
@@ -103,7 +103,8 @@ asked at the same moment and neither sees the other's answer first.
 1. **Implement `BigBadBotsBot` from `chipzen_bot`, with `act()`.** Do not
    implement `Bot` for the same type, and do not use `decide()`, poker
    actions, or raw WebSocket code. The SDK handles the connection,
-   `request_id` and timing.
+   `request_id` and timing. Keep the wrapper in `src/main.rs`: a bot is started
+   as `BigBadBots(MyBot)`.
 2. **Answer each call with its own `Action`**: `Action::choose_body`,
    `Action::bid`, `Action::fit` or `Action::act`. Another call's action is
    malformed, and the server gives no second try: in the fight it would play

@@ -3,9 +3,9 @@
 //! A Big Bad Bots match is two stages, gear-up (body shop, auction, fitting)
 //! and the fight, and every step asks both seats at once. Implement
 //! [`BigBadBotsBot`]: one method per phase, of which only
-//! [`act`](BigBadBotsBot::act) is required. Hand the bot to
-//! [`run_bot`](crate::run_bot) or [`run_external_bot`](crate::run_external_bot)
-//! like any other; it declares the game by itself.
+//! [`act`](BigBadBotsBot::act) is required. Start it as
+//! [`BigBadBots`]`(my_bot)` with [`run_bot`](crate::run_bot) or
+//! [`run_external_bot`](crate::run_external_bot); that declares the game too.
 //!
 //! ```
 //! use chipzen_bot::bigbadbots::{FightAction, FightState};
@@ -37,12 +37,12 @@
 mod bot;
 mod config;
 mod rules;
-pub(crate) mod session;
+mod session;
 mod state;
 mod validate;
 mod wire;
 
-pub use bot::{fallback_action, BigBadBotsBot, REPEATED_ON_MISS};
+pub use bot::{fallback_action, BigBadBots, BigBadBotsBot, REPEATED_ON_MISS};
 pub use config::{verify_seed, BigBadBotsGameConfig, ResponseClock};
 pub use rules::{
     published_rule_set, published_rule_set_ids, rule_set_warnings, ArenaRules, DeadlineRules,

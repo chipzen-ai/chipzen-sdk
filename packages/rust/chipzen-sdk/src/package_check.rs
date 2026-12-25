@@ -431,7 +431,7 @@ fn play(
     let mut last_line = String::new();
     let _ = said.read_to_string(&mut last_line);
     let verdict: Option<Value> = serde_json::from_str(last_line.trim()).ok();
-    if verdict.as_ref().map_or(true, |v| v["gone"] == true) {
+    if verdict.as_ref().is_none_or(|v| v["gone"] == true) {
         // For the last output of a bot that is crashing.
         wait(&mut bot, Duration::from_secs(2));
     }

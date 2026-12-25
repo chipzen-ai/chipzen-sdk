@@ -11,7 +11,7 @@
 mod bot;
 
 use bot::Rusher;
-use chipzen_bot::{run_bot, run_external_cli, EnvName, RunBotOptions, RunExternalArgs};
+use chipzen_bot::{run_bot, run_external_cli, BigBadBots, EnvName, RunBotOptions, RunExternalArgs};
 use std::io::{stderr, Write};
 
 #[tokio::main]
@@ -40,7 +40,7 @@ async fn main() -> Result<(), chipzen_bot::Error> {
         ..Default::default()
     };
 
-    run_bot(&url, Rusher, options).await.map(|_| ())
+    run_bot(&url, BigBadBots(Rusher), options).await.map(|_| ())
 }
 
 /// Parse `run-external` flags and play. A fresh bot per match.
@@ -59,7 +59,7 @@ async fn run_external_mode(flags: &[String]) -> Result<(), chipzen_bot::Error> {
             }
         }
     }
-    let results = run_external_cli(|| Rusher, args).await?;
+    let results = run_external_cli(|| BigBadBots(Rusher), args).await?;
     let _ = writeln!(stderr(), "played {} match(es)", results.len());
     Ok(())
 }

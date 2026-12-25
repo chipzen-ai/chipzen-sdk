@@ -72,6 +72,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 Or let the CLI write a whole project: `cargo install chipzen-sdk`, then
 `chipzen-sdk init my_bot`. Both need a C linker and the OpenSSL headers; on Debian
 and Ubuntu, first run `sudo apt install build-essential pkg-config libssl-dev`.
+Needs Rust 1.88 or newer; run `rustup update`.
 
 ### External-API remote-play
 
@@ -227,11 +228,12 @@ impl BigBadBotsBot for MyFighter {
 }
 ```
 
-Pass it to `run_bot` like any other bot; `supported_games` is set for you.
-Read the numbers of the match from `state.rules`, and the time from
-`state.clock` and `state.time_left_ms()`: a late answer is replaced by the
-protocol's default. The bot runs on a thread of its own, one per match. To
-start from a whole project, run `chipzen-sdk init my_bot --template bigbadbots`,
+Start it in its wrapper, which also sets `supported_games` for you:
+`run_bot(&url, BigBadBots(MyFighter), options)`, or with a factory
+`run_external_bot(|| BigBadBots(MyFighter), options)`. Read the numbers of the
+match from `state.rules`, and the time from `state.clock` and
+`state.time_left_ms()`: a late answer is replaced by the protocol's default. The
+bot runs on a thread of its own, one per match. To start from a whole project, run `chipzen-sdk init my_bot --template bigbadbots`,
 or see the
 [Rusher starter](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/rust/starters/bigbadbots/rusher).
 The steps to a first bot are in the

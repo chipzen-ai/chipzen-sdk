@@ -6,9 +6,9 @@
 //! request to a bot and judges each answer the way the server does (section
 //! 3.7).
 
+use super::bot::ask;
 use super::state::{parse_bigbadbots_turn_request, FIGHT_ACTIONS, STATE_SHAPE};
 use super::{BigBadBotsBot, BigBadBotsGameConfig};
-use crate::bot::Bot;
 use crate::client::panic_message;
 use crate::conformance::{ConformanceCheck, Severity};
 use crate::models::Action;
@@ -445,7 +445,7 @@ pub fn run_bigbadbots_checks<B: BigBadBotsBot>(mut bot: B) -> Vec<ConformanceChe
         "game_config": game_config(),
     });
     let started = catch_unwind(AssertUnwindSafe(|| {
-        BigBadBotsBot::on_match_start(&mut bot, &match_start);
+        bot.on_match_start(&match_start);
     }));
     if let Err(panic) = started {
         let detail = shortened(&panic_message(panic.as_ref()), 120);
@@ -470,7 +470,7 @@ pub fn run_bigbadbots_checks<B: BigBadBotsBot>(mut bot: B) -> Vec<ConformanceChe
         }
         report.asked += 1;
         let begun = Instant::now();
-        let decided = catch_unwind(AssertUnwindSafe(|| bot._decide_bigbadbots(&state)));
+        let decided = catch_unwind(AssertUnwindSafe(|| ask(&mut bot, &state)));
         let ms = begun.elapsed().as_secs_f64() * 1000.0;
         report.slowest_ms = report.slowest_ms.max(ms);
         if ms > state.timeout_ms() as f64 {
