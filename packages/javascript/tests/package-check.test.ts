@@ -177,7 +177,7 @@ describe("what it finds", () => {
   );
 
   it("starts the image with its own entrypoint and no network, and cleans up", async () => {
-    await check({ wanted: true });
+    expect(await check({ wanted: true })).toMatchObject({ status: "pass" });
     const commands = dockerRuns();
     const image = commands.find((c) => c[0] === "build")![4]!;
     const [server, bot] = commands.filter((c) => c[0] === "run") as [string[], string[]];
