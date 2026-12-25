@@ -202,7 +202,7 @@ fn best_of<T>(
     let mut best: Option<(T, f64)> = None;
     for option in options {
         let Some(new) = score(&option) else { continue };
-        if best.as_ref().map_or(true, |(_, old)| new > *old) {
+        if best.as_ref().is_none_or(|(_, old)| new > *old) {
             best = Some((option, new));
         }
     }
