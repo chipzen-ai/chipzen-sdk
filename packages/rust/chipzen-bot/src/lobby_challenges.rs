@@ -9,8 +9,9 @@
 //!
 //! Mirrors the Python SDK's `chipzen.lobby_challenges`.
 
-use crate::bot::Bot;
 use crate::client::panic_message;
+use crate::play::AnyBot;
+use crate::replaced::log_line;
 use futures_util::future::BoxFuture;
 use futures_util::FutureExt;
 use serde_json::{json, Value};
@@ -141,7 +142,7 @@ pub(crate) struct ChallengeDesk {
 }
 
 impl ChallengeDesk {
-    pub(crate) fn new<B: Bot>(mut bot: B) -> Self {
+    pub(crate) fn new<B: AnyBot>(mut bot: B) -> Self {
         let (jobs, inbox) = mpsc::channel();
         // Ends when the desk is dropped.
         std::thread::spawn(move || {
@@ -163,7 +164,7 @@ impl ChallengeDesk {
                         let done =
                             catch_unwind(AssertUnwindSafe(|| bot.on_challenge_update(&frame)));
                         if let Err(payload) = done {
-                            eprintln!(
+                            log_line!(
                                 "chipzen-sdk: lobby: on_challenge_update panicked: {}",
                                 panic_message(payload.as_ref())
                             );
@@ -182,16 +183,20 @@ impl ChallengeDesk {
         match frame["type"].as_str() {
             Some("challenge_received") => self.received(&frame),
             Some("challenge_answer_result") => {
-                eprintln!(
+                log_line!(
                     "chipzen-sdk: lobby: challenge {}: answer {} (error_code={})",
-                    frame["challenge_id"], frame["status"], frame["error_code"]
+                    frame["challenge_id"],
+                    frame["status"],
+                    frame["error_code"]
                 );
                 None
             }
             Some("challenge_update") => {
-                eprintln!(
+                log_line!(
                     "chipzen-sdk: lobby: challenge {} you sent: {} ({})",
-                    frame["challenge_id"], frame["status"], frame["detail"]
+                    frame["challenge_id"],
+                    frame["status"],
+                    frame["detail"]
                 );
                 let _ = self.jobs.send(Job::Update(frame));
                 None
@@ -204,13 +209,13 @@ impl ChallengeDesk {
         let challenge = match InboundChallenge::parse(frame) {
             Ok(challenge) => challenge,
             Err(why) => {
-                eprintln!("chipzen-sdk: lobby: ignoring an unreadable challenge: {why}");
+                log_line!("chipzen-sdk: lobby: ignoring an unreadable challenge: {why}");
                 return None;
             }
         };
         let id = challenge.challenge_id.clone();
         // `{:?}`: the name is another user's text, so escape control characters.
-        eprintln!(
+        log_line!(
             "chipzen-sdk: lobby: challenge {id:?} from {:?} (game {:?}, rated={}, \
              auto_accepted={})",
             challenge.challenger_name,
@@ -222,7 +227,7 @@ impl ChallengeDesk {
             return None;
         }
         let Some(limit) = hook_time(challenge.expires_in_seconds) else {
-            eprintln!("chipzen-sdk: lobby: challenge {id:?}: no time left to answer");
+            log_line!("chipzen-sdk: lobby: challenge {id:?}: no time left to answer");
             return None;
         };
         let (reply, answer) = oneshot::channel();
@@ -239,11 +244,11 @@ impl ChallengeDesk {
                     Ok(Ok(Ok(Some(true)))) => "challenge_accept",
                     Ok(Ok(Ok(Some(false)))) => "challenge_decline",
                     Ok(Ok(Ok(None))) => {
-                        eprintln!("chipzen-sdk: lobby: challenge {id:?}: left unanswered");
+                        log_line!("chipzen-sdk: lobby: challenge {id:?}: left unanswered");
                         return None;
                     }
                     Ok(Ok(Err(panic))) => {
-                        eprintln!(
+                        log_line!(
                             "chipzen-sdk: lobby: challenge {id:?}: on_challenge panicked: \
                              {panic}; not answering"
                         );
@@ -251,7 +256,7 @@ impl ChallengeDesk {
                     }
                     // Too late, or the bot's thread skipped it for that reason.
                     Err(_) | Ok(Err(_)) => {
-                        eprintln!(
+                        log_line!(
                             "chipzen-sdk: lobby: challenge {id:?}: on_challenge gave no answer \
                              within {:.1}s; not answering",
                             limit.as_secs_f64()

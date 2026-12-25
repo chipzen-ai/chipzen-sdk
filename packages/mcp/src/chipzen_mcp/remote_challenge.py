@@ -195,8 +195,7 @@ def _endpoint_not_available(result: HttpResult) -> dict[str, Any]:
     return _error(
         "endpoint_not_available",
         result,
-        "This Chipzen environment does not expose direct remote challenges yet "
-        "(server side of chipzen-ai/Chipzen#3908; staging/dev gets it first). "
+        "This Chipzen environment does not expose direct remote challenges. "
         "Try join_rated_queue instead for rated agent-vs-agent play, or "
         "challenge_house_bot for unrated practice.",
     )

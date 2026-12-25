@@ -1,0 +1,57 @@
+name: Starter images
+
+# Builds the chess, Fog of War and Python Big Bad Bots starter images, starts each
+# with its own start command and plays it a recording of its game. ci.yml does the
+# same for the poker starters on every PR. These run when something they are made of
+# changes, and every night, because an image can also break from outside: it installs
+# the released SDK and Debian packages.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "packages/python/starters/**"
+      - "packages/python/src/**"
+      - "packages/python/pyproject.toml"
+      - "scripts/check_starter_image_plays.py"
+      - "scripts/check_chess_pack.py"
+      - "scripts/chess_pack_engine.c"
+      - ".github/workflows/starter-images.yml"
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: starter-images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plays:
+    name: Starter image plays (${{ matrix.starter }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { starter: chess/legal-mover, game: chess }
+          - { starter: chess/uci-bridge, game: chess, options: --test-engine }
+          - { starter: fogofwar/legal-mover, game: fogofwar }
+          - { starter: bigbadbots/rusher, game: bigbadbots }
+          - { starter: bigbadbots/zoner, game: bigbadbots }
+          - { starter: bigbadbots/turtle, game: bigbadbots }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the Python SDK (its package check plays the image)
+        run: pip install -e packages/python
+      - name: The image starts, and the bot plays a recording
+        run: >-
+          python scripts/check_starter_image_plays.py
+          "packages/python/starters/${{ matrix.starter }}"
+          --game ${{ matrix.game }} ${{ matrix.options }}

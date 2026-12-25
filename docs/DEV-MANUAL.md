@@ -668,8 +668,9 @@ one challenge at a time. A panic counts as `None`.
   - JavaScript: `BigBadBotsBot` lists its game by itself. Otherwise pass
     `runExternalBot(bot, { ..., supportedGames: [...] })`. This SDK does not play
     chess or Fog of War.
-  - Rust: set `supported_games` on `RunExternalOptions` or `RunExternalArgs`. This
-    SDK does not play any game with its own clock yet, so do not list one.
+  - Rust: the `BigBadBots(..)` wrapper lists its game by itself. Otherwise set
+    `supported_games` on `RunExternalOptions` or `RunExternalArgs`. This SDK does not
+    play chess or Fog of War.
 - **How long it has.** 10 seconds, less when the challenge expires sooner. A
   late answer or an exception counts as `None`. In Python it runs in its own
   thread, also while your bot plays. When you pass the bot class, it runs on an
@@ -770,7 +771,7 @@ can still play a game by speaking its Layer 2 spec directly.
 | 2-7 Triple Draw | Yes (0.4.0) | Yes (`decideDraw`, 0.5.0) | Yes (`decide_draw`, 0.4.0) |
 | Pineapple OFC | Yes (0.4.0) | Yes (`decidePlacement`, 0.5.0) | Yes (`decide_placement`, 0.4.0) |
 | Chess, Fog of War | Yes (0.8.0, `ChessBot`, `FogOfWarBot`) | Later | Later |
-| Big Bad Bots | Yes (0.5.0, `BigBadBotsBot`, §10) | Yes (0.4.0, `BigBadBotsBot`) | Coming after Python |
+| Big Bad Bots | Yes (0.5.0, `BigBadBotsBot`, §10) | Yes (0.4.0, `BigBadBotsBot`) | Yes (after 0.7.0, `BigBadBotsBot`) |
 
 ---
 
@@ -982,9 +983,8 @@ three players. The check fails, with the reason and the bot's last output, when:
   macOS, or `CHIPZEN_UCI_ENGINE` names another build) does not start or gives no
   usable move inside the image. This part takes about 2 minutes more.
 
-It works for poker, chess, Fog of War and Big Bad Bots with the Python SDK, for
-poker and Big Bad Bots with the JavaScript SDK, and for poker with the Rust SDK. In
-Big Bad Bots a
+It works for poker, chess, Fog of War and Big Bad Bots with the Python SDK, and for
+poker and Big Bad Bots with the JavaScript and Rust SDKs. In Big Bad Bots a
 fitting is only checked for its shape; the folder checks look at which part goes
 in which slot.
 
@@ -1987,8 +1987,8 @@ What the class does for you:
   `state.rules` (§10.7). **If you override `on_match_start()` or
   `on_reconnected()`, call `super()` first**, or `state.rules` is `None`.
 - **Times every call** and sends the protocol default when your method is
-  late, raises (under `safe_mode`, the default), or returns something that is
-  not one of `valid_actions` (§10.3).
+  late, raises (under `safe_mode`, the default), or returns something that
+  does not have the shape of an answer to the call (§10.3).
 
 **Checking the seed** (releases after Python 0.9.0 and JavaScript 0.8.1).
 `self.game_config.seed_commitment` is the server's commitment to the match seed
@@ -2013,7 +2013,9 @@ The state models (`chipzen.bigbadbots`):
 | `FightState` | `tick`, `round`, `rounds_won`, `me`, `opp` (fighters), `distance`, `facing`, `walls` |
 
 Every state also has `request_id`, `timeout_ms`, `valid_actions`, `phase` and
-`rules`. In gear-up, `me` and `opp` are sides (`credits`, `body`, `owned`,
+`rules`, and in releases after Python 0.10.0 and JavaScript 0.8.1 `clock` and
+`time_left_ms()` (§10.3). In gear-up, `me` and `opp` are sides (`credits`,
+`body`, `owned`,
 `offer`, `fitted`); in the fight they are fighters (`x`, `hp`, `max_hp`,
 `stamina`, `max_stamina`, `action`, `phase`, `frames_left`, `special`,
 `special_used`, `last_attack`, `repeats`, `strike_range`, `move_rate`,
@@ -2033,7 +2035,8 @@ response clock (decision D-20), which `match_start` announces in
 | Response window | **250 ms** per fight tick | `game_config.response_clock.deadline_ms` |
 | Time bank | **3 s per seat per match**, never refilled | `game_config.response_clock.time_bank_ms` (`bank_scope` is `"match"`) |
 | What this request will wait for | window plus what is left of your bank | `state.timeout_ms` |
-| What is left of your bank | | `state.timeout_ms - response_clock.deadline_ms` |
+| What is left of your bank | | `state.clock.my_bank_ms` |
+| What is left of this request's time right now | | `state.time_left_ms()` |
 
 **Do not read the clock from `state.rules.deadline`.** `bigbadbots-1.0` to
 `bigbadbots-1.2` are frozen and still carry the older provisional numbers
@@ -2045,16 +2048,34 @@ default on a missed tick, §10.4), `late_answer` and
 `miss_counts_toward_forfeit`. See [`RULESETS.md` §6](RULESETS.md#6-playing-and-testing-against-a-rule-set)
 and protocol §3.4.
 
-The SDK does not parse `response_clock` yet. Read it from the raw
-`match_start` message in `on_match_start()`:
+**Reading the clock** (releases after Python 0.10.0 and JavaScript 0.8.1;
+with an older one, read `match_info["game_config"]["response_clock"]` in
+`on_match_start()`):
 
-```python
-def on_match_start(self, match_info: dict) -> None:
-    super().on_match_start(match_info)  # fills self.rules and state.rules
-    clock = match_info["game_config"].get("response_clock") or {}
-    self.window_ms = clock.get("deadline_ms", 250)
-    self.match_bank_ms = clock.get("time_bank_ms", 3000)
-```
+- `state.clock.window_ms` is the response window, and `state.clock.my_bank_ms`
+  is what is left of your bank when the request was sent. `state.clock` is
+  `None` in gear-up. It is filled in like `state.rules`, so it needs the
+  `super()` call of §10.2 too.
+- `state.time_left_ms()` is `state.timeout_ms` less the time since the SDK
+  received the request, never below 0. Every state has it, gear-up included.
+  **The network's way there and back is not in it**: the server started counting
+  when it sent the request, and counts until your answer is there. A request that
+  comes in while one of your hooks runs (in JavaScript also `act()`) is only seen
+  afterwards, and the value is then too high by that wait.
+- **Stop well above 20 ms plus the network time, not at 0.** The Python SDK stops
+  waiting for your method 20 ms before the end and sends the default. JavaScript
+  can't interrupt your method: the SDK sends the late answer, and the server may
+  drop it.
+- `self.game_config.response_clock` holds the numbers `match_start` announced:
+  `deadline_ms`, `time_bank_ms` and `bank_scope`. It is `None` when the server
+  does not send them; `state.clock` then uses the rule set's `deadline_ms`.
+- After a reconnect, a request that is sent again counts from its new arrival,
+  with the `timeout_ms` it then carries. That can be less than before, and
+  `my_bank_ms` is then lower than your real bank. A method that was already
+  running keeps the state it was called with.
+- In JavaScript: `state.clock.windowMs`, `state.clock.myBankMs`,
+  `state.timeLeftMs()` and `this.gameConfig.responseClock` (`deadlineMs`,
+  `timeBankMs`, `bankScope`), with `null` for `None`.
 
 - **An answer inside the window costs nothing.** An answer later than the
   window is paid for from the bank, for the part beyond the window. The bank
@@ -2067,7 +2088,7 @@ def on_match_start(self, match_info: dict) -> None:
 - **Misses count toward a forfeit.** A seat that misses every tick for
   `forfeit.grace_seconds` (5 s, provisional) forfeits the round, and
   `forfeit.rounds_for_match` (2, provisional) forfeited rounds forfeit the
-  match. Any answer, even a rejected one, resets the count.
+  match. Any answer, even a malformed one, resets the count.
 - **Gear-up calls have no per-tick deadline.** Their `timeout_ms` is the
   match's turn timeout, so gear-up is where you can afford to think.
 
@@ -2090,9 +2111,99 @@ tick slower than 250 ms plays the default.
 - Do not log on every tick. A round is hundreds of ticks; a line per tick
   fills your log and costs time.
 - Watch `on_decision_latency(latency_ms)`, and keep an eye on the
-  `bigbadbots_timing` line of `chipzen validate`, which warns when `act()`
-  takes over 100 ms (the rule set's number, so stricter than the 250 ms
-  window).
+  `bigbadbots_timing` line of `chipzen validate`. It runs 64 fight ticks on
+  the platform's clock, warns when `act()` takes from the time bank and fails
+  when the bank runs out. A match has many more ticks.
+
+#### Precompute once, then search until the time is up
+
+Build what does not change during a match in `on_match_start()`. In `act()`,
+keep the best answer so far, look at the time before each step, and return
+before the window ends. (`state.clock` and `state.time_left_ms()` are in
+releases after Python 0.10.0 and JavaScript 0.8.1.)
+
+```python
+from chipzen import Action, BigBadBotsBot
+from chipzen.bigbadbots import FightState
+
+
+class Planner(BigBadBotsBot):
+    attacks = []
+
+    def on_match_start(self, match_info: dict) -> None:
+        super().on_match_start(match_info)  # fills self.rules
+        moves = self.rules.params.get("moves", {}) if self.rules else {}
+        # Once per match: every attack, the hardest hit first.
+        attacks = [(name, move) for name, move in moves.items() if move.get("damage", 0) > 0]
+        self.attacks = sorted(attacks, key=lambda attack: -attack[1]["damage"])
+
+    def act(self, state: FightState) -> Action:
+        best, best_score = "block", 0.0
+        if state.clock is None:
+            return Action.act(best)
+        # Stop halfway through the window: the rest is for the network, and
+        # the bank stays untouched.
+        stop_at = state.clock.my_bank_ms + state.clock.window_ms // 2
+        for name, move in self.attacks:
+            if state.time_left_ms() <= stop_at:
+                break
+            score = self.score(state, move)
+            if score > best_score:
+                best, best_score = name, score
+        return Action.act(best)
+
+    def score(self, state: FightState, move) -> float:
+        """Your own search goes here. Here: fast, hard hits that reach and that you can pay for."""
+        fixed = move.get("range")
+        reach = fixed if fixed is not None else move.get("reach", 1.0) * state.me.strike_range
+        if state.distance > reach or state.me.stamina < move.get("stamina", 0):
+            return 0.0
+        return move["damage"] / (move.get("startup", 0) + 1)
+```
+
+The same in JavaScript:
+
+```js
+import { Action, BigBadBotsBot } from "@chipzen-ai/bot";
+
+class Planner extends BigBadBotsBot {
+  attacks = [];
+
+  onMatchStart(matchInfo) {
+    super.onMatchStart(matchInfo); // fills this.rules
+    // Once per match: every attack, the hardest hit first.
+    this.attacks = Object.entries(this.rules?.params.moves ?? {})
+      .filter(([, move]) => (move.damage ?? 0) > 0)
+      .sort(([, a], [, b]) => b.damage - a.damage);
+  }
+
+  act(state) {
+    let best = "block";
+    let bestScore = 0;
+    if (state.clock === null) return Action.act(best);
+    const stopAt = state.clock.myBankMs + state.clock.windowMs / 2;
+    for (const [name, move] of this.attacks) {
+      if (state.timeLeftMs() <= stopAt) break;
+      const score = this.score(state, move);
+      if (score > bestScore) [best, bestScore] = [name, score];
+    }
+    return Action.act(best);
+  }
+
+  // Your own search goes here.
+  score(state, move) {
+    const reach = move.range ?? (move.reach ?? 1) * state.me.strikeRange;
+    if (state.distance > reach || state.me.stamina < (move.stamina ?? 0)) return 0;
+    return move.damage / ((move.startup ?? 0) + 1);
+  }
+}
+```
+
+The time is only checked between two calls of `score()`, so keep each call
+short. To spend some of the bank on a hard tick, lower `stop_at`, but keep it
+well above 20 ms plus the network time: the Python SDK sends the default 20 ms
+before the end, and in JavaScript a late answer goes out and the server may drop
+it.
 
 ### 10.4 One answer per tick: send `block` again every tick
 
@@ -2308,9 +2419,9 @@ speaks the protocol some other way, add `--game bigbadbots`.
 | Check | What it proves |
 |---|---|
 | `act_method` | The class implements `act()`. |
-| `bigbadbots_choose_body`, `bigbadbots_bid`, `bigbadbots_fit`, `bigbadbots_act` | Every request in the conformance fixtures (real `turn_request`s from recorded matches, all four calls) gets an answer, judged as the server judges it. **Malformed** (the server would reject it) fails; **corrected** (well-shaped but not legal, so the server would fix it and log a violation) warns. |
+| `bigbadbots_choose_body`, `bigbadbots_bid`, `bigbadbots_fit`, `bigbadbots_act` | Every request in the conformance fixtures (real `turn_request`s from recorded matches, all four calls) gets an answer, judged as the server judges it. **Malformed** (the server cannot use it, §3.7 of the protocol; the SDK sends the default instead) fails; **corrected** (well-shaped but not legal, so the server would fix it and log a violation) warns. |
 | `bigbadbots_state_mutation` | No method changes the state it is handed. |
-| `bigbadbots_timing` | Every answer arrives within `timeout_ms`; warns when `act()` takes over the rule set's 100 ms `deadline_ms` (stricter than the platform's 250 ms window, §10.3). |
+| `bigbadbots_timing` | Every answer arrives in time on the platform's clock (§10.3): 250 ms per fight tick and one 3 s time bank for all 64. Fails when the bank runs out; warns when `act()` takes from it. |
 | `bigbadbots_exit` | No method raises `SystemExit` or another `BaseException`. |
 | `bigbadbots_crash_every_tick` | `act()` does not crash on every tick. |
 | `dockerfile`, `entry_main` | As for any bot (§4.1): the image starts your bot. |

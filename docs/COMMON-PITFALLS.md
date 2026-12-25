@@ -534,12 +534,13 @@ exception, the bot's `main` exits, and the container terminates — the
 match runner classifies the disconnect as a forfeit and auto-folds the
 seat for every subsequent action.
 
-The Python SDK (`chipzen.client.run_bot`) handles this for you: it
-reconnects with exponential backoff (5 attempts by default, configurable
-via `RetryPolicy`), with the `reconnected` message carrying a
+The Python, JavaScript and Rust SDKs (`run_bot`, `runBot`) handle this for
+you: they reconnect with exponential backoff (5 attempts by default,
+configurable via `RetryPolicy`), with the `reconnected` message carrying a
 `pending_request` so you can finish the in-flight turn without losing
-the budget. If you're using a starter SDK (JS, Rust) or a hand-rolled
-client, you own the reconnect logic.
+the budget. The attempts start again once the match goes on, except in Rust
+for a poker, 2-7 or OFC bot: there they count for the whole match. With a
+hand-rolled client you own the reconnect logic.
 
 The server holds your seat for a while, so reconnect at once:
 
@@ -1382,8 +1383,12 @@ ENTRYPOINT ["python", "/bot/bot.py"]
 
 For Node, set `process.stdout.write` directly or use `console.log` (which
 is line-buffered against TTYs but flushes more aggressively than Python).
-For Rust, prefer `eprintln!` over `println!` for diagnostic output —
-stderr is unbuffered by default.
+For Rust, write diagnostic output to stderr, which is unbuffered by
+default, and use `let _ = writeln!(std::io::stderr(), "...");` (with
+`use std::io::Write;`). `eprintln!` and `println!` panic when nobody
+reads the output any more, for example because the program your bot was
+piped into has ended. In `decide()` such a panic replaces your answer
+with a safe action, every time.
 
 **Cross-references.**
 
@@ -1437,13 +1442,16 @@ method, so while a slow call is still running, later ticks get the default
 too. Once the bank is empty, every tick slower than 250 ms is a default for
 the rest of the match.
 
-**Detect.** `chipzen validate` warns on `bigbadbots_timing` when `act()` takes
-over 100 ms on the fixtures (stricter than the window). Override
+**Detect.** `chipzen validate` runs its 64 fight ticks on this clock:
+`bigbadbots_timing` warns when `act()` takes from the bank and fails when it
+runs out. A match has many more ticks, so take the warning seriously. Override
 `on_decision_latency(latency_ms)` to see live numbers.
 
 **Fix.** Move setup into `on_match_start()` (call `super()` first): build
 lookup tables from `state.rules` once. Keep `act()` to arithmetic over the
-state, with no I/O, no model loading and no per-tick logging. See
+state, with no I/O, no model loading and no per-tick logging. If you search,
+stop in time with `state.time_left_ms()` (releases after Python 0.10.0 and
+JavaScript 0.8.1). The pattern, and the clock:
 [`DEV-MANUAL.md` §10.3](DEV-MANUAL.md#103-the-per-tick-budget).
 
 ### 23. Overriding `on_match_start()` without calling `super()`

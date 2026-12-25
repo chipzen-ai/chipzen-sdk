@@ -10,6 +10,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A seat taken over while `decide()` runs is not taken back.** `decide()` blocks the
+  event loop, and when the answer could no longer be sent, the SDK missed what the server
+  had sent meanwhile and connected again. It now reads that first, so a normal close and a
+  `match_end` count too. Not while the process plays several matches at once: there an
+  answer would have to wait for the other matches' bots.
+- **`runBot` connects again when the connection drops in the middle of a match**, as the
+  Python SDK does. It resolved with `null` and the bot's process ended. A normal close, a
+  seat taken over by another connection (`4000`) and the terminal codes still end the
+  match. When the retries are used up it rejects instead of resolving with `null`.
+- **Big Bad Bots: `validate` uses the platform's clock**: 250 ms per fight tick and one
+  3 s time bank for all its ticks. It warned above 100 ms, which the platform allows,
+  and gave every tick a full bank, so a bot that would run out of time passed.
+- **Big Bad Bots: a remote match keeps its last answer over a reconnect.** A request
+  that is sent again gets the same answer, and the bot is not asked twice. The default
+  for a tick still repeats the last block or step; it was `idle` after a reconnect.
+- **Big Bad Bots: a malformed answer is replaced by the protocol's default**, with the
+  usual line in the log: in a fight the block or step of the tick before, otherwise
+  `idle`. Examples are a bid of `12.5` and an extra parameter. The platform does not ask
+  again after such an answer, and in a fight it counts as `idle`. An answer that is
+  well-formed but not legal still goes out as it is.
+- **Big Bad Bots: the default sent after an `action_rejected` repeats the tick before**
+  the rejected one, not the rejected answer. The platform sends no `action_rejected` for
+  this game today.
+- **A bot keeps playing when its output is closed**, for example after
+  `node bot.js 2>&1 | head`. The next log line, the SDK's or the bot's own, ended
+  the process in the middle of the match. Such a line is lost now, nothing else.
 - **The npm package contains the LICENSE file.**
 - **`validate` warns when the image seems to lack a file the bot imports**
   (`image_files`). A bot split into `bot.js` and `strategy.js` passed, and its image
@@ -89,6 +115,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `verifySeed(commitment, seed, nonce)` checks the seed and nonce revealed after
   the match. Pass a large seed as a string or a `bigint`: `JSON.parse` changes
   its last digits.
+- **Big Bad Bots: the clock, and the time you have left** (#150).
+  `state.clock.windowMs` is the response window of a fight tick and
+  `state.clock.myBankMs` what is left of your time bank, from the platform's
+  response clock (`gameConfig.responseClock`). `state.timeLeftMs()` says how much of
+  `timeoutMs` is left now. The docs told you to work out the bank from
+  `rules.deadline.deadlineMs`, which is 100 ms in rule sets 1.0 to 1.2 while the
+  platform's window is 250 ms. DEV-MANUAL section 10.3 has an example.
+  TypeScript code that writes a whole state or config literal by hand, for example in
+  a test, needs the new members (`clock` and `timeLeftMs`, or `responseClock`);
+  reading them changes nothing.
 
 ## [0.8.1] — 2026-12-24
 

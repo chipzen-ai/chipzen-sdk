@@ -7,7 +7,8 @@
 # binary in the runtime stage. The runtime image contains no readable
 # Rust source for your strategy code — only the stripped binary.
 #
-# See ../../IP-PROTECTION.md for what this protects (and what it doesn't).
+# See https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/rust/IP-PROTECTION.md
+# for what this protects (and what it doesn't).
 #
 # Build:   docker build --platform linux/amd64 -t my-bot:test .
 # Export:  docker save my-bot:test | gzip > my-bot.tar.gz
@@ -20,10 +21,11 @@
 # Stage 1: cargo build --release. The .rs source lives only in this stage and
 # is discarded before the runtime stage starts.
 # -----------------------------------------------------------------------------
-# Base pinned by tag — Dependabot can rotate to digest pinning later. Tag:
-# rust:1-slim (debian-bookworm-based; the runtime stage below also uses
-# debian-bookworm so glibc + libssl line up for the compiled binary).
-FROM rust:1-slim AS builder
+# Base pinned by tag — Dependabot can rotate to digest pinning later. The tag
+# names Debian 12 (bookworm), the release the runtime stage below uses: a
+# binary built on a newer Debian may not start on an older one. Change both
+# stages together.
+FROM rust:1-slim-bookworm AS builder
 
 WORKDIR /build
 

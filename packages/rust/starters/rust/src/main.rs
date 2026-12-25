@@ -16,6 +16,7 @@
 
 use chipzen_bot::{run_bot, run_external_cli, EnvName, RunBotOptions, RunExternalArgs};
 use chipzen_starter_bot::MyBot;
+use std::io::{stderr, Write};
 
 #[tokio::main]
 async fn main() -> Result<(), chipzen_bot::Error> {
@@ -30,7 +31,10 @@ async fn main() -> Result<(), chipzen_bot::Error> {
         .cloned()
         .or_else(|| std::env::var("CHIPZEN_WS_URL").ok())
         .unwrap_or_else(|| {
-            eprintln!("error: CHIPZEN_WS_URL not set and no URL passed on the command line");
+            let _ = writeln!(
+                stderr(),
+                "error: CHIPZEN_WS_URL not set and no URL passed on the command line"
+            );
             std::process::exit(1);
         });
 
@@ -66,11 +70,13 @@ async fn run_external_mode(flags: &[String]) -> Result<(), chipzen_bot::Error> {
                 args.max_matches = flags.get(i).and_then(|v| v.parse().ok());
             }
             "--no-safe-mode" => args.safe_mode = false,
-            other => eprintln!("warning: ignoring unknown flag {other:?}"),
+            other => {
+                let _ = writeln!(stderr(), "warning: ignoring unknown flag {other:?}");
+            }
         }
         i += 1;
     }
     let results = run_external_cli(|| MyBot, args).await?;
-    eprintln!("played {} match(es)", results.len());
+    let _ = writeln!(stderr(), "played {} match(es)", results.len());
     Ok(())
 }

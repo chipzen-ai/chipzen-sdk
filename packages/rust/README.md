@@ -28,7 +28,7 @@ This directory is a Cargo workspace. The crates in it:
 | Crate | What it is |
 |---|---|
 | [`chipzen-bot`](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/rust/chipzen-bot) | The SDK library. `Bot` trait, `Action`/`Card`/`GameState` types, async WebSocket client, and the conformance harness. |
-| `chipzen-sdk` | The `chipzen-sdk` CLI binary — `init` for scaffolding new bot projects, `validate` for pre-upload checks. |
+| `chipzen-sdk` | The `chipzen-sdk` CLI binary — `init` for scaffolding new bot projects (`--template bigbadbots` for Big Bad Bots, in releases after 0.7.0), `validate` for pre-upload checks. |
 
 ## Quick start
 
@@ -54,7 +54,7 @@ impl Bot for MyBot {
 #[tokio::main]
 async fn main() -> Result<(), chipzen_bot::Error> {
     let url = std::env::var("CHIPZEN_WS_URL").expect("CHIPZEN_WS_URL not set");
-    // run_bot returns the match_end payload (or None on a drop); ignore it
+    // run_bot returns the match_end payload (or None if the match closed without one); ignore it
     // here, or inspect the final standings.
     let _match_end = run_bot(&url, MyBot, RunBotOptions::default()).await?;
     Ok(())
@@ -72,6 +72,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 Or let the CLI write a whole project: `cargo install chipzen-sdk`, then
 `chipzen-sdk init my_bot`. Both need a C linker and the OpenSSL headers; on Debian
 and Ubuntu, first run `sudo apt install build-essential pkg-config libssl-dev`.
+Needs Rust 1.88 or newer; run `rustup update`.
 
 ### External-API remote-play
 
@@ -203,6 +204,44 @@ turn does not offer, the SDK sends the protocol's default placement for that
 turn (each card to the row with the most room, ties toward the bottom), and
 does the same when the server rejects an answer.
 
+**Big Bad Bots** (`bigbadbots`, releases after 0.7.0) is robot fighting: buy a
+body, bid for parts, fit them, then fight in real time, one action per tick. It
+has its own trait, `BigBadBotsBot`, with one method per phase and a typed state
+for each. Only `act` is required:
+
+```rust
+use chipzen_bot::bigbadbots::{FightAction, FightState};
+use chipzen_bot::{Action, BigBadBotsBot};
+
+struct MyFighter;
+
+impl BigBadBotsBot for MyFighter {
+    fn act(&mut self, state: &FightState) -> Action {
+        if state.opp.phase.as_deref() == Some("startup") {
+            return Action::act(FightAction::Block); // a hidden move is coming
+        }
+        Action::act(match state.distance > state.me.strike_range {
+            true => FightAction::MoveIn,
+            false => FightAction::PunchHigh,
+        })
+    }
+}
+```
+
+Start it in its wrapper, which also sets `supported_games` for you:
+`run_bot(&url, BigBadBots(MyFighter), options)`, or with a factory
+`run_external_bot(|| BigBadBots(MyFighter), options)`. Remote play is not open for
+Big Bad Bots yet: for now, upload your bot as an image. Read the numbers of the
+match from `state.rules`, and the time from `state.clock` and
+`state.time_left_ms()`: a late answer is replaced by the protocol's default. The
+bot runs on a thread of its own, one per match. To start from a whole project, run `chipzen-sdk init my_bot --template bigbadbots`,
+or see the
+[Rusher starter](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/rust/starters/bigbadbots/rusher).
+The steps to a first bot are in the
+[Rust quickstart](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/BIGBADBOTS-QUICKSTART-RUST.md).
+The messages are in
+[`BIGBADBOTS-GAME-STATE-PROTOCOL.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/protocol/BIGBADBOTS-GAME-STATE-PROTOCOL.md).
+
 `Action` and `ActionKind` are `#[non_exhaustive]`: a `match` on them needs a
 `_` arm, so a future game's action is not a breaking change.
 
@@ -225,6 +264,7 @@ packages/rust/
     │   ├── connect.rs  # connect_to_chipzen — env→lobby-URL helper
     │   ├── config.rs   # chipzen.toml discovery + [external_api] parsing
     │   ├── retry.rs    # RetryPolicy — reconnect/backoff knobs
+    │   ├── bigbadbots/ # Big Bad Bots: trait, typed states, rule sets, checks
     │   ├── error.rs    # Error enum (boxed for small Result size)
     │   └── models.rs   # Card, Action, ActionKind, GameState, parsers
     └── tests/

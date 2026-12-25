@@ -120,9 +120,8 @@ asked at the same moment and neither sees the other's answer first.
 4. **Stay under the per-tick response window**, 250 ms, announced in
    `match_start` as `game_config.response_clock.deadline_ms` (not
    `state.rules.deadline.deadlineMs`, which still shows the rule set's older
-   100 ms). The SDK does not parse `response_clock` yet; read it from the raw
-   message in `onMatchStart(matchInfo)`. The 3 s time bank
-   (`response_clock.time_bank_ms`) is one pot for the whole match, never
+   100 ms). Read it from the raw message in `onMatchStart(matchInfo)`. The 3 s
+   time bank (`response_clock.time_bank_ms`) is one pot for the whole match, never
    refilled between rounds, and is for emergencies. The methods are
    synchronous and JavaScript cannot interrupt them, so a slow `act()` holds
    up every later tick. In `act()`: no file or network I/O, no `await`, no

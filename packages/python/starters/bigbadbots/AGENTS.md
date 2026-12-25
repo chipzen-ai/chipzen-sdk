@@ -36,7 +36,7 @@ Already in a folder that `init` created? Install the SDK and skip the rest.
 # Dockerfile check in `chipzen validate` needs 0.6.0.
 python3 -m venv .venv          # Windows: py -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install "chipzen-bot~=0.6"
+pip install -U chipzen-bot
 
 # The Rusher starter. In chipzen-bot from the release after 0.10.0.
 chipzen-sdk init my-bot --template bigbadbots

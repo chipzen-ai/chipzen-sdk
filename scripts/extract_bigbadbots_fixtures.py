@@ -40,6 +40,10 @@ SDK_SRC = Path(__file__).resolve().parent.parent / "packages" / "python" / "src"
 OUT_DIR = SDK_SRC / "chipzen" / "fixtures" / "bigbadbots"
 #: The JavaScript SDK's bundled copy of the same files (@chipzen-ai/bot).
 JS_OUT_DIR = SDK_SRC.parent.parent / "javascript" / "src" / "data" / "bigbadbots" / "fixtures"
+#: The Rust SDK's (the chipzen-bot crate).
+RUST_OUT_DIR = (
+    SDK_SRC.parent.parent / "rust" / "chipzen-bot" / "src" / "data" / "bigbadbots" / "fixtures"
+)
 
 #: Logs whose every gear-up call (both seats) becomes a fixture: four ordered
 #: pairings of the sample bots, and one match with a forced body.
@@ -66,10 +70,10 @@ BAD_ANSWER_LOG = "mischief"
 #: Layer 1 cap on a bot message (TRANSPORT-PROTOCOL section 3.5).
 MAX_BOT_MESSAGE_BYTES = 4096
 
-#: ``timeout_ms`` of the fixture requests: the provisional per-tick deadline
-#: plus an untouched time bank for ``act``, the illustrative gear-up timeout
-#: for the rest (protocol section 3.4).
-TIMEOUT_MS = {"act": 3100, "choose_body": 1000, "bid": 1000, "fit": 1000}
+#: ``timeout_ms`` of the fixture requests: the platform's response window
+#: plus an untouched time bank for ``act``, its gear-up timeout for the rest
+#: (protocol section 3.4).
+TIMEOUT_MS = {"act": 3250, "choose_body": 1000, "bid": 1000, "fit": 1000}
 
 SERVER_TS = "2026-09-29T12:00:00.000Z"
 
@@ -293,15 +297,16 @@ def main() -> None:
                 }
             )
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    JS_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    for out_dir in (OUT_DIR, JS_OUT_DIR, RUST_OUT_DIR):
+        out_dir.mkdir(parents=True, exist_ok=True)
     for call, items in pairs.items():
         path = OUT_DIR / f"{call}.json"
         lines = ",\n".join("    " + json.dumps(item, sort_keys=True) for item in items)
         text = f'{{\n  "call": "{call}",\n  "pairs": [\n' + lines + "\n  ]\n}\n"
         path.write_text(text, encoding="utf-8", newline="\n")
-        # The JavaScript SDK bundles the same bytes (its tests fail on drift).
-        (JS_OUT_DIR / f"{call}.json").write_text(text, encoding="utf-8", newline="\n")
+        # The other SDKs bundle the same bytes (their tests fail on drift).
+        for out_dir in (JS_OUT_DIR, RUST_OUT_DIR):
+            (out_dir / f"{call}.json").write_text(text, encoding="utf-8", newline="\n")
         counts = {
             k: sum(1 for i in items if i["expect"] == k) for k in ("ok", "corrected", "malformed")
         }

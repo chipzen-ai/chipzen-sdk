@@ -4,7 +4,7 @@ A minimal Chipzen Rust bot project, ready to copy + modify.
 
 The included Dockerfile ships your strategy as a **single statically-
 linked release binary** (via `cargo build --release`), not as readable
-`.rs` source. See [`../../IP-PROTECTION.md`](../../IP-PROTECTION.md)
+`.rs` source. See [IP-PROTECTION.md](https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/rust/IP-PROTECTION.md)
 for what this protects (and what it doesn't).
 
 ## Files
@@ -20,7 +20,8 @@ for what this protects (and what it doesn't).
 
 ## Try it
 
-Copy this directory somewhere outside the SDK repo, then:
+Needs Rust 1.88 or newer; run `rustup update`. Copy this directory somewhere
+outside the SDK repo, then:
 
 ```bash
 # 1. Edit src/lib.rs — replace decide() with your strategy.

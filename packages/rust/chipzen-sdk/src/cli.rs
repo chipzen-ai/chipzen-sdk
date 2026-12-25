@@ -1,11 +1,12 @@
 //! Argument parsing + command dispatch for `chipzen-sdk`.
 
 use crate::package_check::{
-    ask_on_terminal, last_line, not_run_line, package_check, someone_there, Ask, Outcome,
+    ask_on_terminal, last_line, not_run_line, package_check_for, someone_there, Ask, Outcome,
 };
-use crate::scaffold::{scaffold_bot, ScaffoldOptions};
+use crate::scaffold::{scaffold_bigbadbots_bot, scaffold_bot, ScaffoldOptions};
 use crate::validate::{
-    check_compiles, validate_bot, Severity, ValidateOptions, DEFAULT_MAX_UPLOAD_BYTES,
+    check_compiles, is_bigbadbots, validate_bot, Severity, ValidateOptions,
+    DEFAULT_MAX_UPLOAD_BYTES,
 };
 use anyhow::{bail, Context, Result};
 use chipzen_bot::{
@@ -14,6 +15,9 @@ use chipzen_bot::{
 };
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
+
+/// The template `init` writes when none is named.
+const DEFAULT_TEMPLATE: &str = "rust";
 
 const ABOUT: &str = "Chipzen poker bot SDK — scaffold and validate bot projects";
 
@@ -33,10 +37,17 @@ pub enum Command {
         /// Parent directory to create the project in (default: current dir).
         #[arg(long)]
         dir: Option<PathBuf>,
+        /// Which starter to write: 'rust' (poker) or 'bigbadbots'.
+        #[arg(long, value_parser = [DEFAULT_TEMPLATE, "bigbadbots"], default_value = DEFAULT_TEMPLATE)]
+        template: String,
     },
     /// Run pre-upload checks: size, file_structure, cargo_metadata,
     /// imports, bot_impl, decide_method, dockerfile, entry_main, and compile
     /// (`cargo check`, which writes to the project's `target/`).
+    ///
+    /// A Big Bad Bots bot (`impl BigBadBotsBot`) gets act_method in place of
+    /// decide_method, and bigbadbots_dockerfile: the image must start through
+    /// the platform's log-cap wrapper.
     ///
     /// Note: there is no `--check-connectivity` flag (cf. the Python
     /// and JavaScript SDKs). In Rust the protocol-conformance harness
@@ -51,7 +62,9 @@ pub enum Command {
     /// * `three_player_table` — one question with two opponents; a panic fails
     ///
     /// Run your bot through these with `cargo test`: a project from `init`
-    /// has the test at the end of `src/main.rs`.
+    /// has the test at the end of `src/main.rs`. For Big Bad Bots the function
+    /// is `chipzen_bot::bigbadbots::run_bigbadbots_checks`, which hands each
+    /// method requests from recorded matches.
     ///
     /// Last step, the package check: `validate` offers to build your Docker
     /// image, start it the way the platform does and play one recorded hand
@@ -107,7 +120,11 @@ pub enum Command {
 
 pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Command::Init { name, dir } => run_init(&name, dir),
+        Command::Init {
+            name,
+            dir,
+            template,
+        } => run_init(&name, dir, template == "bigbadbots"),
         Command::Validate {
             path,
             max_size_mb,
@@ -199,28 +216,44 @@ fn run_external(
     Ok(())
 }
 
-fn run_init(name: &str, parent_dir: Option<PathBuf>) -> Result<()> {
+fn run_init(name: &str, parent_dir: Option<PathBuf>, bigbadbots: bool) -> Result<()> {
     let opts = ScaffoldOptions { parent_dir };
-    let created =
-        scaffold_bot(name, &opts).with_context(|| format!("scaffolding project {name:?}"))?;
+    let scaffold = match bigbadbots {
+        true => scaffold_bigbadbots_bot,
+        false => scaffold_bot,
+    };
+    let created = scaffold(name, &opts).with_context(|| format!("scaffolding project {name:?}"))?;
     println!("Created bot project: {}", created.display());
     println!();
     println!("Next steps:");
     println!("  cd {name}");
+    println!("  # Needs Rust 1.88 or newer; run `rustup update`");
     println!("  # Debian and Ubuntu: sudo apt install build-essential pkg-config libssl-dev");
     println!("  cargo build");
-    println!("  # Edit decide() in src/main.rs to implement your strategy");
-    println!("  cargo test                       # plays your bot through test hands");
+    if bigbadbots {
+        println!(
+            "  # Edit src/bot.rs: the constants at the top, then act(). Leave log_cap.py as it is"
+        );
+        println!("  cargo test                       # plays your bot through recorded requests");
+    } else {
+        println!("  # Edit decide() in src/main.rs to implement your strategy");
+        println!("  cargo test                       # plays your bot through test hands");
+    }
     println!("  chipzen-sdk validate .");
     println!();
     println!("Then upload it, and the platform runs it:");
-    println!("  docker build --platform linux/amd64 -t {name}:v1 .");
+    let image = name.to_lowercase(); // Docker refuses capitals in an image name
+    println!("  docker build --platform linux/amd64 -t {image}:v1 .");
     println!(
         "  # On Windows, run the next line in Git Bash or WSL: PowerShell corrupts the archive."
     );
-    println!("  docker save {name}:v1 | gzip > {name}.tar.gz");
+    println!("  docker save {image}:v1 | gzip > {name}.tar.gz");
     println!("  # Upload {name}.tar.gz through the Chipzen web UI. See README.md.");
     println!();
+    if bigbadbots {
+        println!("Remote play, from your own computer, is not open for Big Bad Bots yet.");
+        return Ok(());
+    }
     println!("Or run it on this computer as a remote bot, without Docker:");
     println!("  # Create a remote bot and its token in the Chipzen web UI, and put both in a");
     println!("  # chipzen.toml file here:");
@@ -271,8 +304,12 @@ fn run_validate(
         println!("{red}{}{reset}", last_line(fails, None));
         std::process::exit(1);
     }
+    let (game, uncalled, played) = match is_bigbadbots(path) {
+        true => ("bigbadbots", "your bot's methods", "recorded requests"),
+        false => ("nlhe", "decide()", "test hands"),
+    };
     println!(
-        "These checks do not call decide(). To play your bot through test hands, run\n\
+        "These checks do not call {uncalled}. To play your bot through {played}, run\n\
          cargo test. A project from `chipzen-sdk init` has the test at the end of\n\
          src/main.rs. If yours has none, make a new project and copy it from there."
     );
@@ -284,7 +321,7 @@ fn run_validate(
     } else {
         None
     };
-    let outcome = package_check(path, wanted, ask, &["docker"]);
+    let outcome = package_check_for(game, path, wanted, ask, &["docker"]);
     if let (Some(true), Outcome::Skip(reason)) = (wanted, &outcome) {
         println!("{red}{}{reset}", not_run_line(reason));
         std::process::exit(1);

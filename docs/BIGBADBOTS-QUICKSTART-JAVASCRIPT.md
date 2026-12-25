@@ -6,8 +6,8 @@ fights the platform bots.
 This is the JavaScript version of the
 [Big Bad Bots quickstart](BIGBADBOTS-QUICKSTART.md), which uses Python. The
 game, the platform and the loop are the same; only the SDK
-(`@chipzen-ai/bot`), the starter and the commands differ. The Big Bad Bots
-beta supports Python and JavaScript bots.
+(`@chipzen-ai/bot`), the starter and the commands differ. There is a
+[Rust page](BIGBADBOTS-QUICKSTART-RUST.md) too.
 
 **Big Bad Bots** (game type `bigbadbots`) is Chipzen's robot-fighting game, in
 beta. A match is one bot against one bot, in two stages:
@@ -193,10 +193,11 @@ The last question needs Docker; see
 `validate` sees `BigBadBotsBot` and runs the Big Bad Bots checks: it hands
 each of your four methods real `turn_request`s from recorded matches (the
 same ones the Python SDK uses) and judges every answer the way the server
-does. A **malformed** answer (the server would reject it) fails; a
+does. A **malformed** answer (the server cannot use it) fails; a
 **corrected** one (well-shaped but not legal, such as a bid above your
 credits) warns. It also catches a method that calls `process.exit()`, throws
-on every tick, or is slow for the per-tick deadline. For a bot that extends
+on every tick, or is too slow: the checks run on the platform's clock, 250 ms
+per fight tick and one 3 s time bank. For a bot that extends
 plain `Bot` and answers through `decide()`, pass `--game bigbadbots`.
 
 A clean pass means the platform will not reject your bot on protocol
@@ -285,21 +286,16 @@ npx chipzen-sdk run-external bot.js --bot-id <your-bot-id> --token <your-token>
    match**, never refilled between rounds. The platform announces both in
    `match_start` as `game_config.response_clock` (`deadline_ms`,
    `time_bank_ms`, `bank_scope`), not in `state.rules.deadline`, which still
-   shows the rule set's older numbers. The SDK does not parse it yet; read it
-   from the raw message in `onMatchStart()` (call `super.onMatchStart()`
-   first):
-
-   ```js
-   onMatchStart(matchInfo) {
-     super.onMatchStart(matchInfo);
-     const clock = matchInfo.game_config?.response_clock ?? {};
-     this.windowMs = clock.deadline_ms ?? 250;
-   }
-   ```
+   shows the rule set's older numbers. In releases after `@chipzen-ai/bot`
+   0.8.1, `state.clock` has the window (`windowMs`) and what is left of your
+   bank (`myBankMs`), and `state.timeLeftMs()` is the time left for this
+   answer. With 0.8.1 or older, read `matchInfo.game_config.response_clock` in
+   `onMatchStart(matchInfo)` (call `super.onMatchStart(matchInfo)` first).
 
    `state.timeoutMs` is the window plus what is left of your bank. A slow
    `act()` spends the bank for the rest of the match; an empty bank means
-   defaults.
+   defaults. See
+   [§10.3](DEV-MANUAL.md#103-the-per-tick-budget).
 2. **Send `block` again on every tick you want to block.** There is no
    "hold" action: each tick is a new question, and a tick you skip or miss
    plays the server's default.

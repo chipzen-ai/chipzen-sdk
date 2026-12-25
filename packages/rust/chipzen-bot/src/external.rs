@@ -39,9 +39,8 @@
 //! reconnected, which catches a half-open socket after the host sleeps
 //! (chipzen-ai/chipzen-sdk#136).
 
-use crate::bot::Bot;
 use crate::client::{
-    _run_session, default_user_agent, seat_replaced_log, MessageReader, MessageWriter,
+    default_user_agent, match_over_log, seat_replaced_log, MessageReader, MessageWriter,
     SessionContext,
 };
 use crate::close_codes::protocol_close_log;
@@ -54,6 +53,8 @@ use crate::error::Error;
 use crate::lobby_challenges::{ChallengeDesk, INBOUND_CHALLENGES};
 use crate::lobby_liveness::{lobby_silence_log, LobbyLiveness, LobbySilenceTimeout};
 use crate::lobby_retry::{cause_of_error, Cause, LobbyClose, LobbyRetry};
+use crate::play::{AnyBot, Player};
+use crate::replaced::log_line;
 use crate::retry::RetryPolicy;
 use async_trait::async_trait;
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -91,6 +92,22 @@ pub fn _set_lobby_recv_timeout_ms(ms: u64) {
 /// On teardown, how long to let still-in-flight matches finish before
 /// cancelling them, so nothing is left orphaned.
 const MATCH_DRAIN_GRACE: Duration = Duration::from_secs(5);
+
+/// A game with its own clock (Big Bad Bots): the longest wait between two
+/// reconnect attempts, because the clock runs meanwhile.
+const OWN_CLOCK_MAX_BACKOFF_MS: u64 = 4_000;
+
+/// The same: how many connections in a row may bring no new request before the
+/// SDK stops. The server gives a seat back 5 times in a match.
+const MAX_STALLED_CONNECTIONS: u32 = 5;
+
+/// The same: a match connection that is dead without being closed is dropped
+/// within 10 s, and a connection attempt nobody answers is given up after 10 s.
+const OWN_CLOCK_KEEPALIVE: Keepalive = Keepalive {
+    interval: Duration::from_secs(5),
+    pong_timeout: Duration::from_secs(5),
+    open_timeout: Duration::from_secs(10),
+};
 
 const DEFAULT_CLIENT_NAME: &str = "chipzen-sdk-rust";
 
@@ -328,7 +345,8 @@ pub async fn run_external_cli<B, F>(
     args: RunExternalArgs,
 ) -> Result<Vec<MatchResult>, Error>
 where
-    B: Bot,
+    // The compiler shows the next line when the type is no bot.
+    B: AnyBot, // a `Bot` (poker), or another game's wrapper: `BigBadBots(my_bot)`
     F: Fn() -> B + Send + Sync + 'static,
 {
     let config = load_chipzen_config(None)?;
@@ -354,7 +372,7 @@ where
 
 /// Opens lobby + gateway WebSocket connections. Abstracted so tests can
 /// drive [`run_external_with_transport`] against scripted sockets, exactly
-/// as the conformance harness drives [`_run_session`].
+/// as the conformance harness drives `_run_session`.
 ///
 /// A connection is returned as a boxed [`MessageReader`] + [`MessageWriter`]
 /// pair. Implementors must be `Send + Sync + 'static` (a single transport is
@@ -380,6 +398,30 @@ pub trait LobbyTransport: Send + Sync + 'static {
         token: &str,
         user_agent: &str,
     ) -> Result<(Box<dyn MessageReader>, Box<dyn MessageWriter>), Error>;
+
+    /// [`connect_gateway`](Self::connect_gateway) for a game with its own
+    /// clock (Big Bad Bots), which runs on while the connection is dead. The
+    /// real transport pings the server on it every 5 s and gives an error when
+    /// no pong comes within 5 s. The default is `connect_gateway`.
+    async fn connect_gateway_keepalive(
+        &self,
+        url: &str,
+        token: &str,
+        user_agent: &str,
+    ) -> Result<(Box<dyn MessageReader>, Box<dyn MessageWriter>), Error> {
+        self.connect_gateway(url, token, user_agent).await
+    }
+}
+
+/// How a connection notices that the other end is gone.
+#[derive(Clone, Copy)]
+struct Keepalive {
+    /// From one WebSocket ping to the next.
+    interval: Duration,
+    /// How long the pong may take.
+    pong_timeout: Duration,
+    /// How long opening the connection may take.
+    open_timeout: Duration,
 }
 
 /// Production transport: real tokio-tungstenite sockets.
@@ -392,7 +434,7 @@ impl LobbyTransport for WsTransport {
         url: &str,
         user_agent: &str,
     ) -> Result<(Box<dyn MessageReader>, Box<dyn MessageWriter>), Error> {
-        ws_transport::connect(url, user_agent, None).await
+        ws_transport::connect(url, user_agent, None, None).await
     }
 
     async fn connect_gateway(
@@ -401,7 +443,17 @@ impl LobbyTransport for WsTransport {
         token: &str,
         user_agent: &str,
     ) -> Result<(Box<dyn MessageReader>, Box<dyn MessageWriter>), Error> {
-        ws_transport::connect(url, user_agent, Some(token)).await
+        ws_transport::connect(url, user_agent, Some(token), None).await
+    }
+
+    async fn connect_gateway_keepalive(
+        &self,
+        url: &str,
+        token: &str,
+        user_agent: &str,
+    ) -> Result<(Box<dyn MessageReader>, Box<dyn MessageWriter>), Error> {
+        let keepalive = Some(OWN_CLOCK_KEEPALIVE);
+        ws_transport::connect(url, user_agent, Some(token), keepalive).await
     }
 }
 
@@ -441,7 +493,8 @@ pub async fn run_external_bot<B, F>(
     options: RunExternalOptions,
 ) -> Result<Vec<MatchResult>, Error>
 where
-    B: Bot,
+    // The compiler shows the next line when the type is no bot.
+    B: AnyBot, // a `Bot` (poker), or another game's wrapper: `BigBadBots(my_bot)`
     F: Fn() -> B + Send + Sync + 'static,
 {
     run_external_with_transport(factory, options, Arc::new(WsTransport)).await
@@ -458,7 +511,7 @@ pub async fn run_external_with_transport<B, F, T>(
     transport: Arc<T>,
 ) -> Result<Vec<MatchResult>, Error>
 where
-    B: Bot,
+    B: AnyBot,
     F: Fn() -> B + Send + Sync + 'static,
     T: LobbyTransport,
 {
@@ -531,7 +584,9 @@ where
         user_agent,
         policy,
         max_matches: options.max_matches,
-        supported_games: options.supported_games,
+        supported_games: options
+            .supported_games
+            .or_else(|| B::GAME.map(|game| vec![game.to_string()])),
         silence_timeout,
     });
 
@@ -577,7 +632,7 @@ where
         let error = match run {
             Ok(LobbyStatus::Stopped) => break,
             Ok(LobbyStatus::Evicted) => {
-                eprintln!("chipzen-sdk: lobby: evicted (replaced by a newer connection)");
+                log_line!("chipzen-sdk: lobby: evicted (replaced by a newer connection)");
                 break;
             }
             Ok(LobbyStatus::Closed) => None,
@@ -605,7 +660,7 @@ where
             giveup = Some(lobby_giveup(&retry, &close, error));
             break;
         };
-        eprintln!(
+        log_line!(
             "chipzen-sdk: lobby: not connected ({}); trying again in {:.1}s (attempt {})",
             error.map_or_else(|| close.text(), |e| e.to_string()),
             wait.as_secs_f64(),
@@ -723,7 +778,7 @@ async fn run_lobby_once<B, F, T>(
     after_failure: bool,
 ) -> Result<LobbyStatus, Error>
 where
-    B: Bot,
+    B: AnyBot,
     F: Fn() -> B + Send + Sync + 'static,
     T: LobbyTransport,
 {
@@ -749,7 +804,7 @@ where
                 if let Some(answer) = answer {
                     let answer: Value = answer;
                     if writer.send(answer.to_string()).await.is_err() {
-                        eprintln!(
+                        log_line!(
                             "chipzen-sdk: lobby: challenge {}: the connection closed before \
                              the answer was sent",
                             answer["challenge_id"]
@@ -768,7 +823,7 @@ where
             // handshake the dead peer would never answer.
             Err(_elapsed) => {
                 if liveness.expired() {
-                    eprintln!("{}", lobby_silence_log(liveness.silent_for()));
+                    log_line!("{}", lobby_silence_log(liveness.silent_for()));
                     return Ok(LobbyStatus::Closed);
                 }
                 continue;
@@ -802,7 +857,7 @@ where
                 if close.established.is_none() {
                     close.established = Some(tokio::time::Instant::now());
                     if after_failure {
-                        eprintln!("chipzen-sdk: lobby: connected again");
+                        log_line!("chipzen-sdk: lobby: connected again");
                     }
                     desk = challenges.filter(|_| offers(&msg, INBOUND_CHALLENGES));
                     let declared: &[&str] = match desk {
@@ -965,10 +1020,19 @@ fn record_match_outcome(
             stop.store(true, Ordering::SeqCst);
             return;
         }
-        // A terminal 4xxx close (already logged by play_one_match, with the
+        // Already logged by play_one_match, as is a terminal 4xxx close (with the
         // code and reason). The match is over for this bot, as it was when the
         // gateway masked the close as a match_end, so it counts toward
         // `max_matches`.
+        Err(Error::GameUnsupported { .. } | Error::ConnectionLost) => {
+            // Over for this bot, and the lobby may still offer it again.
+            replaced.lock().unwrap().insert(match_id.to_string());
+            completed.fetch_add(1, Ordering::SeqCst);
+            results.lock().unwrap().push(MatchResult {
+                match_id: Some(match_id.to_string()),
+                end: None,
+            });
+        }
         Err(Error::ProtocolClose { .. }) => {
             completed.fetch_add(1, Ordering::SeqCst);
             results.lock().unwrap().push(MatchResult {
@@ -1032,11 +1096,11 @@ async fn play_one_match<B, T>(
     transport: &T,
     gateway_url: &str,
     match_id: &str,
-    mut bot: B,
+    bot: B,
     session: &SessionParams,
 ) -> Result<Option<Value>, Error>
 where
-    B: Bot,
+    B: AnyBot,
     T: LobbyTransport,
 {
     let ctx = SessionContext {
@@ -1052,15 +1116,30 @@ where
         supported_games: session.supported_games.clone(),
     };
 
+    let mut player = bot.sit(session.safe_mode)?;
+    let own_clock = B::Player::OWN_CLOCK;
     let mut attempt: u32 = 0;
+    // Connections in a row that brought no new request.
+    let mut stalled: u32 = 0;
     loop {
-        let connect = transport
-            .connect_gateway(gateway_url, &session.token, &session.user_agent)
-            .await;
+        let (token, user_agent) = (&session.token, &session.user_agent);
+        let connect = if own_clock {
+            transport.connect_gateway_keepalive(gateway_url, token, user_agent)
+        } else {
+            transport.connect_gateway(gateway_url, token, user_agent)
+        }
+        .await;
 
         match connect {
             Ok((mut reader, mut writer)) => {
-                match _run_session(&mut reader, &mut writer, &mut bot, &ctx).await {
+                let played = player.session(&mut reader, &mut writer, &ctx).await;
+                if player.progressed() {
+                    attempt = 0;
+                    stalled = 0;
+                } else {
+                    stalled += 1;
+                }
+                match played {
                     // Clean match_end — done.
                     Ok(Some(end)) => return Ok(Some(end)),
                     // Socket closed without a match_end (a drop). Try to resume.
@@ -1069,13 +1148,18 @@ where
                     Err(e @ Error::BotDecision(_)) => return Err(e),
                     // The seat is held by another connection — never reconnect.
                     Err(e @ Error::SeatReplaced) => {
-                        eprintln!("{}", seat_replaced_log(match_id));
+                        log_line!("{}", seat_replaced_log(match_id));
                         return Err(e);
                     }
                     // A terminal 4xxx close (4013, ...): a reconnect would be
                     // refused the same way. Surface it, never reconnect.
                     Err(e @ Error::ProtocolClose { .. }) => {
-                        eprintln!("{}", protocol_close_log(match_id, &e));
+                        log_line!("{}", protocol_close_log(match_id, &e));
+                        return Err(e);
+                    }
+                    // The server would refuse the next connection too.
+                    Err(e @ (Error::GameUnsupported { .. } | Error::ConnectionLost)) => {
+                        log_line!("{}", match_over_log(match_id, &e));
                         return Err(e);
                     }
                     // Transport/protocol error mid-session — try to resume.
@@ -1088,10 +1172,15 @@ where
         }
 
         attempt += 1;
-        if attempt > session.policy.max_reconnect_attempts {
+        if attempt > session.policy.max_reconnect_attempts
+            || (own_clock && stalled >= MAX_STALLED_CONNECTIONS)
+        {
             return Ok(None); // reconnect budget exhausted — abandon
         }
-        let delay = session.policy.backoff_ms(attempt);
+        let mut delay = session.policy.backoff_ms(attempt);
+        if own_clock {
+            delay = delay.min(OWN_CLOCK_MAX_BACKOFF_MS);
+        }
         tokio::time::sleep(Duration::from_millis(delay)).await;
     }
 }
@@ -1118,12 +1207,16 @@ async fn drain_and_cancel(match_tasks: &mut JoinSet<()>) {
 // ---------------------------------------------------------------------------
 
 mod ws_transport {
-    use super::{bot_token_subprotocols, MessageReader, MessageWriter};
+    use super::{bot_token_subprotocols, Keepalive, MessageReader, MessageWriter};
     use crate::error::Error;
     use async_trait::async_trait;
     use futures_util::stream::{SplitSink, SplitStream};
     use futures_util::{SinkExt, StreamExt};
+    use std::io;
+    use std::sync::Arc;
     use tokio::net::TcpStream;
+    use tokio::sync::Mutex;
+    use tokio::time::{sleep_until, timeout, Instant};
     use tokio_tungstenite::{
         connect_async,
         tungstenite::client::IntoClientRequest,
@@ -1137,13 +1230,16 @@ mod ws_transport {
     };
 
     type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
+    type Frame = tokio_tungstenite::tungstenite::Result<Message>;
 
     /// Open a WS connection, attaching the `User-Agent` header and, when a
-    /// `token` is supplied, the `Sec-WebSocket-Protocol` token offer.
+    /// `token` is supplied, the `Sec-WebSocket-Protocol` token offer. With a
+    /// `keepalive` the reader pings the server and fails when it is gone.
     pub async fn connect(
         url: &str,
         user_agent: &str,
         token: Option<&str>,
+        keepalive: Option<Keepalive>,
     ) -> Result<(Box<dyn MessageReader>, Box<dyn MessageWriter>), Error> {
         let mut request = url.into_client_request().map_err(Error::from)?;
         let headers = request.headers_mut();
@@ -1172,28 +1268,99 @@ mod ws_transport {
                 .or_insert_with(|| "websocket".parse().expect("static header"));
         }
 
-        let (ws_stream, _) = connect_async(request).await?;
+        let opening = connect_async(request);
+        let (ws_stream, _) = match keepalive {
+            None => opening.await?,
+            Some(keepalive) => timeout(keepalive.open_timeout, opening)
+                .await
+                .map_err(|_| gone("the server did not open the connection in time"))??,
+        };
         let (write_half, read_half) = ws_stream.split();
+        let write_half = Arc::new(Mutex::new(write_half));
         let reader: Box<dyn MessageReader> = Box::new(OwnedWsReader {
             inner: read_half,
             close_code: None,
             close_reason: None,
+            pinger: keepalive.map(|times| Pinger {
+                times,
+                sink: write_half.clone(),
+                next_ping: Instant::now() + times.interval,
+                pong_due: None,
+            }),
         });
         let writer: Box<dyn MessageWriter> = Box::new(OwnedWsWriter { inner: write_half });
         Ok((reader, writer))
+    }
+
+    fn gone(why: &str) -> Error {
+        Error::from(tokio_tungstenite::tungstenite::Error::Io(io::Error::new(
+            io::ErrorKind::TimedOut,
+            why,
+        )))
+    }
+
+    /// Pings the server while the reader waits for a message.
+    struct Pinger {
+        times: Keepalive,
+        sink: Arc<Mutex<SplitSink<WsStream, Message>>>,
+        next_ping: Instant,
+        /// The last ping's pong is still to come, and this is its limit.
+        pong_due: Option<Instant>,
+    }
+
+    impl Pinger {
+        /// The next frame, or an error once a pong is overdue. The caller may
+        /// drop this future and call again: all of its state is in `self`.
+        async fn next(
+            &mut self,
+            stream: &mut SplitStream<WsStream>,
+        ) -> Result<Option<Frame>, Error> {
+            loop {
+                tokio::select! {
+                    biased;
+                    frame = stream.next() => {
+                        if matches!(frame, Some(Ok(Message::Pong(_)))) {
+                            self.pong_due = None;
+                        }
+                        return Ok(frame);
+                    }
+                    () = sleep_until(self.pong_due.unwrap_or(self.next_ping)) => {}
+                }
+                if self.pong_due.is_some() {
+                    return Err(gone("the server does not answer pings"));
+                }
+                timeout(self.times.pong_timeout, self.ping())
+                    .await
+                    .map_err(|_| gone("a ping could not be sent"))??;
+            }
+        }
+
+        async fn ping(&mut self) -> Result<(), Error> {
+            let mut sink = self.sink.lock().await;
+            sink.feed(Message::Ping(Vec::new())).await?;
+            let now = Instant::now();
+            self.next_ping = now + self.times.interval;
+            self.pong_due = Some(now + self.times.pong_timeout);
+            Ok(sink.flush().await?)
+        }
     }
 
     struct OwnedWsReader {
         inner: SplitStream<WsStream>,
         close_code: Option<u16>,
         close_reason: Option<String>,
+        pinger: Option<Pinger>,
     }
 
     #[async_trait]
     impl MessageReader for OwnedWsReader {
         async fn next(&mut self) -> Result<Option<String>, Error> {
             loop {
-                match self.inner.next().await {
+                let frame = match &mut self.pinger {
+                    None => self.inner.next().await,
+                    Some(pinger) => pinger.next(&mut self.inner).await?,
+                };
+                match frame {
                     Some(Ok(Message::Text(t))) => return Ok(Some(t.to_string())),
                     Some(Ok(Message::Ping(_))) => continue,
                     Some(Ok(Message::Close(frame))) => {
@@ -1218,13 +1385,15 @@ mod ws_transport {
     }
 
     struct OwnedWsWriter {
-        inner: SplitSink<WsStream, Message>,
+        inner: Arc<Mutex<SplitSink<WsStream, Message>>>,
     }
 
     #[async_trait]
     impl MessageWriter for OwnedWsWriter {
         async fn send(&mut self, payload: String) -> Result<(), Error> {
             self.inner
+                .lock()
+                .await
                 .send(Message::Text(payload))
                 .await
                 .map_err(Error::from)
@@ -1247,5 +1416,76 @@ mod tests {
             Some(vec!["poker".to_string(), "draw27".to_string()])
         );
         assert_eq!(options.safe_mode, Some(true));
+    }
+
+    /// Reads from a server that sends one text frame, answers `pongs` pings and
+    /// then goes silent. Returns how the reader ended, and after how long.
+    async fn keepalive_against(pongs: u32) -> (Result<Option<String>, Error>, Duration) {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::Message;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            ws.send(Message::Text("first".into())).await.unwrap();
+            for _ in 0..pongs {
+                // Reading a ping queues its pong; the flush sends it.
+                assert!(matches!(ws.next().await, Some(Ok(Message::Ping(_)))));
+                ws.flush().await.unwrap();
+            }
+            std::future::pending::<()>().await;
+        });
+        let times = Keepalive {
+            interval: Duration::from_millis(200),
+            pong_timeout: Duration::from_millis(200),
+            open_timeout: Duration::from_secs(5),
+        };
+        let (mut reader, _writer) = ws_transport::connect(&url, "test", None, Some(times))
+            .await
+            .unwrap();
+        assert_eq!(reader.next().await.unwrap().as_deref(), Some("first"));
+        let started = tokio::time::Instant::now();
+        let ended = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                // As the session does: a wait that is dropped and started again.
+                let wait = tokio::time::timeout(Duration::from_millis(30), reader.next());
+                if let Ok(ended) = wait.await {
+                    return ended;
+                }
+            }
+        })
+        .await
+        .expect("a dead connection was not noticed");
+        server.abort();
+        (ended, started.elapsed())
+    }
+
+    #[tokio::test]
+    async fn a_connection_without_pongs_is_lost_and_one_with_pongs_lives() {
+        let (ended, after) = keepalive_against(0).await;
+        let error = ended.unwrap_err().to_string();
+        assert!(error.contains("does not answer pings"), "{error}");
+        assert!(after >= Duration::from_millis(350), "{after:?}");
+
+        // Three pongs keep it open three intervals longer.
+        let (ended, after) = keepalive_against(3).await;
+        assert!(ended.is_err());
+        assert!(after >= Duration::from_millis(950), "{after:?}");
+    }
+
+    #[tokio::test]
+    async fn a_connection_nobody_opens_is_given_up() {
+        // The kernel accepts the TCP connection; no WebSocket answer comes.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/", listener.local_addr().unwrap());
+        let times = Keepalive {
+            open_timeout: Duration::from_millis(100),
+            ..OWN_CLOCK_KEEPALIVE
+        };
+        let opening = ws_transport::connect(&url, "test", None, Some(times));
+        let opened = tokio::time::timeout(Duration::from_secs(10), opening).await;
+        let error = opened.expect("still waiting").err().unwrap().to_string();
+        assert!(error.contains("did not open"), "{error}");
     }
 }
