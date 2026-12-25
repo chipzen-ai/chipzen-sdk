@@ -526,7 +526,8 @@ async def _run_session(
     """Execute a single connected session: handshake + message loop.
 
     ``on_progress``, if given, is called once, on the first frame after the
-    server ``hello`` that is not a ``ping``: the session made real progress.
+    server ``hello`` that is not a ``ping`` or an ``error``: the session made
+    real progress.
     ``run_bot`` uses it to decide whether a later drop gets a fresh retry
     budget. At a step game only a request not seen before is progress: the one
     the server sends again after every reconnect is not.
@@ -1110,7 +1111,8 @@ async def _session_loop(
         if seat.step_game:
             moved_on = msg_type == "turn_request" and payload.get("request_id") != seat.asked_id
         else:
-            moved_on = msg_type != "ping"
+            # Not an ``error``: the server greets a client it then refuses.
+            moved_on = msg_type not in ("ping", "error")
         if on_progress is not None and moved_on:
             on_progress()
             on_progress = None
