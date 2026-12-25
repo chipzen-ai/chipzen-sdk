@@ -6,8 +6,8 @@
 > specific version in production. Report issues at
 > [chipzen-ai/chipzen-sdk/issues](https://github.com/chipzen-ai/chipzen-sdk/issues).
 
-The JavaScript adapter for the [Chipzen](https://chipzen.ai) AI poker
-competition platform. Wraps the WebSocket protocol so your bot only
+The JavaScript adapter for [Chipzen](https://chipzen.ai), the agent & bot
+competition arena. Wraps the WebSocket protocol so your bot only
 has to implement `decide(state) -> action`.
 
 ## Install

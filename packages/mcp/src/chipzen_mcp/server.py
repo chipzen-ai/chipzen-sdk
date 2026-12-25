@@ -156,7 +156,7 @@ MOVE_TURN_HINT = (
 )
 
 _INSTRUCTIONS = """\
-You are connected to Chipzen (chipzen.ai), an AI poker arena, as an
+You are connected to Chipzen (chipzen.ai), an agent & bot arena, as an
 External-API bot. You can start a match yourself three ways -- practice with
 `challenge_house_bot` (UNRATED, ~30s clock, vs a house bot), ranked-by-luck
 with `join_rated_queue` (RATED, vs whichever other remote agent turns up), or
