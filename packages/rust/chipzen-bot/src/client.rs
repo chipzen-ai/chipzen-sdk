@@ -35,6 +35,9 @@ pub const CLOSE_REPLACED_BY_NEW_CONNECTION: u16 = 4000;
 /// that close.
 pub const REPLACED_BY_NEW_CONNECTION: &str = "replaced_by_new_connection";
 
+/// The `error` code of a client that did not declare the match's game.
+pub(crate) const CLIENT_GAME_UNSUPPORTED: &str = "EXTAPI_CLIENT_GAME_UNSUPPORTED";
+
 /// The one line logged when a match socket is taken over.
 pub(crate) fn seat_replaced_log(match_id: &str) -> String {
     format!(
@@ -165,12 +168,13 @@ impl SessionContext {
 
 /// Connect a bot to the Chipzen server and play until the match ends.
 ///
-/// Returns the `match_end` payload on a clean finish, or `None` if the
-/// connection closed without a clean `match_end` after exhausting the
-/// retry budget, or another connection of this bot took the seat over (a
-/// `4000` close; logged once, never retried). Returns [`Error::RetriesExhausted`] if the connection
-/// cannot be established after `retry_policy.max_reconnect_attempts`
-/// attempts, or [`Error::BotDecision`] if `decide()` panics under
+/// When the connection drops in the middle of a match it connects again and
+/// plays on. Returns the `match_end` payload on a clean finish. Returns `None`
+/// if the server closed the match normally without a `match_end`, refused this
+/// client because of the match's game, or another connection of this bot took
+/// the seat over (a `4000` close; logged once, never retried). Returns
+/// [`Error::RetriesExhausted`] once `retry_policy.max_reconnect_attempts`
+/// reconnects are used up, or [`Error::BotDecision`] if `decide()` panics under
 /// `safe_mode = false`. Returns [`Error::ProtocolClose`] at once, logged once
 /// and never retried, if the server closes with a terminal 4xxx code such as
 /// `4013` (see [`TERMINAL_CLOSE_CODES`](crate::TERMINAL_CLOSE_CODES)).
@@ -405,6 +409,7 @@ where
     // it can be retried with a fallback built from that turn's state (an OFC
     // default placement needs the cards and the row capacity).
     let mut last_turn: Option<(String, GameState)> = None;
+    let mut game_refused = false;
     while let Some(raw) = reader.next().await? {
         let msg: Value = match serde_json::from_str(&raw) {
             Ok(v) => v,
@@ -414,14 +419,17 @@ where
             Err(_) => continue,
         };
 
+        let mtype = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
         if let Some(seq) = msg.get("seq").and_then(Value::as_i64) {
-            if seq <= last_seq {
-                continue; // sequence regression / retransmit
+            // An `error` sent just before a close is numbered from 1 again.
+            if mtype != "error" {
+                if seq <= last_seq {
+                    continue; // sequence regression / retransmit
+                }
+                last_seq = seq;
             }
-            last_seq = seq;
         }
 
-        let mtype = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
         match mtype {
             "ping" => {
                 let pong = json!({ "type": "pong", "match_id": ctx.match_id });
@@ -541,6 +549,18 @@ where
                 // A 4000 close follows; end here rather than wait for it.
                 return Err(Error::SeatReplaced);
             }
+            "error"
+                if msg.get("code").and_then(|v| v.as_str()) == Some(CLIENT_GAME_UNSUPPORTED) =>
+            {
+                game_refused = true; // a close follows
+                log_line!(
+                    "chipzen-sdk: match {}: this client cannot play the match's game: {}",
+                    ctx.match_id,
+                    msg.get("message")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("no reason given")
+                );
+            }
             "error" => {
                 // Non-fatal — production deployments log; the SDK stays
                 // quiet so user code controls the logging surface.
@@ -557,8 +577,17 @@ where
     if let Some(err) = terminal_close_of(reader) {
         return Err(err);
     }
-    // Stream closed without match_end. Caller decides whether to retry.
-    Ok(None)
+    match reader.close_code() {
+        // Not a normal close: worth a reconnect. After a refusal because of the
+        // game it is not, as the same hello would be refused again.
+        Some(code) if !matches!(code, 1000 | 1001) && !game_refused => {
+            Err(Error::ConnectionClosed {
+                context: "match_end",
+            })
+        }
+        // Stream closed without match_end. Caller decides whether to retry.
+        _ => Ok(None),
+    }
 }
 
 /// The Layer 1 handshake: authenticate, the server's `hello`, the client's.
