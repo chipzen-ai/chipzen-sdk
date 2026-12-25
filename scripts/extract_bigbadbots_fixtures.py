@@ -70,10 +70,10 @@ BAD_ANSWER_LOG = "mischief"
 #: Layer 1 cap on a bot message (TRANSPORT-PROTOCOL section 3.5).
 MAX_BOT_MESSAGE_BYTES = 4096
 
-#: ``timeout_ms`` of the fixture requests: the provisional per-tick deadline
-#: plus an untouched time bank for ``act``, the illustrative gear-up timeout
-#: for the rest (protocol section 3.4).
-TIMEOUT_MS = {"act": 3100, "choose_body": 1000, "bid": 1000, "fit": 1000}
+#: ``timeout_ms`` of the fixture requests: the platform's response window
+#: plus an untouched time bank for ``act``, its gear-up timeout for the rest
+#: (protocol section 3.4).
+TIMEOUT_MS = {"act": 3250, "choose_body": 1000, "bid": 1000, "fit": 1000}
 
 SERVER_TS = "2026-09-29T12:00:00.000Z"
 

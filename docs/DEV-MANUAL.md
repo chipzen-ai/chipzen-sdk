@@ -2069,7 +2069,6 @@ with an older one, read `match_info["game_config"]["response_clock"]` in
 - `self.game_config.response_clock` holds the numbers `match_start` announced:
   `deadline_ms`, `time_bank_ms` and `bank_scope`. It is `None` when the server
   does not send them; `state.clock` then uses the rule set's `deadline_ms`.
-  `chipzen validate` sends none, so there the window is 100 ms.
 - After a reconnect, a request that is sent again counts from its new arrival,
   with the `timeout_ms` it then carries. That can be less than before, and
   `my_bank_ms` is then lower than your real bank. A method that was already
@@ -2112,9 +2111,9 @@ tick slower than 250 ms plays the default.
 - Do not log on every tick. A round is hundreds of ticks; a line per tick
   fills your log and costs time.
 - Watch `on_decision_latency(latency_ms)`, and keep an eye on the
-  `bigbadbots_timing` line of `chipzen validate`, which warns when `act()`
-  takes over 100 ms (the rule set's number, so stricter than the 250 ms
-  window).
+  `bigbadbots_timing` line of `chipzen validate`. It runs 64 fight ticks on
+  the platform's clock, warns when `act()` takes from the time bank and fails
+  when the bank runs out. A match has many more ticks.
 
 #### Precompute once, then search until the time is up
 
@@ -2422,7 +2421,7 @@ speaks the protocol some other way, add `--game bigbadbots`.
 | `act_method` | The class implements `act()`. |
 | `bigbadbots_choose_body`, `bigbadbots_bid`, `bigbadbots_fit`, `bigbadbots_act` | Every request in the conformance fixtures (real `turn_request`s from recorded matches, all four calls) gets an answer, judged as the server judges it. **Malformed** (the server cannot use it, §3.7 of the protocol; the SDK sends the default instead) fails; **corrected** (well-shaped but not legal, so the server would fix it and log a violation) warns. |
 | `bigbadbots_state_mutation` | No method changes the state it is handed. |
-| `bigbadbots_timing` | Every answer arrives within `timeout_ms`; warns when `act()` takes over the rule set's 100 ms `deadline_ms` (stricter than the platform's 250 ms window, §10.3). |
+| `bigbadbots_timing` | Every answer arrives in time on the platform's clock (§10.3): 250 ms per fight tick and one 3 s time bank for all 64. Fails when the bank runs out; warns when `act()` takes from it. |
 | `bigbadbots_exit` | No method raises `SystemExit` or another `BaseException`. |
 | `bigbadbots_crash_every_tick` | `act()` does not crash on every tick. |
 | `dockerfile`, `entry_main` | As for any bot (§4.1): the image starts your bot. |

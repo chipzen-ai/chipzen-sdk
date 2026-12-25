@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`run_external_bot` no longer starts a match again that ended for this bot at the same
   moment.** When the lobby repeated `matched` in the instant the bot lost its seat, the
   bot connected again and could take the seat back from the connection that now holds it.
+- **Big Bad Bots: `validate` uses the platform's clock**: 250 ms per fight tick and one
+  3 s time bank for all its ticks. It warned above 100 ms, which the platform allows,
+  and gave every tick a full bank, so a bot that would run out of time passed.
 - **A bot that prints keeps its own answers when its output is closed**, for example
   after `python bot.py 2>&1 | head`. Each `print` to it raised an error inside
   `decide()`, so the SDK answered in the bot's place for the rest of the match. Such a

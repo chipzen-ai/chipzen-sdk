@@ -196,7 +196,8 @@ same ones the Python SDK uses) and judges every answer the way the server
 does. A **malformed** answer (the server cannot use it) fails; a
 **corrected** one (well-shaped but not legal, such as a bid above your
 credits) warns. It also catches a method that calls `process.exit()`, throws
-on every tick, or is slow for the per-tick deadline. For a bot that extends
+on every tick, or is too slow: the checks run on the platform's clock, 250 ms
+per fight tick and one 3 s time bank. For a bot that extends
 plain `Bot` and answers through `decide()`, pass `--game bigbadbots`.
 
 A clean pass means the platform will not reject your bot on protocol
