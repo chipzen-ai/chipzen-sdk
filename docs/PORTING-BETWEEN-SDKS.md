@@ -291,8 +291,8 @@ section 2). Omitting it declares nothing, which the platform reads as
 
 In Python and JavaScript a Big Bad Bots base class (`BigBadBotsBot`)
 declares `["bigbadbots"]` when you pass nothing, and an explicit list
-replaces it. The Rust SDK has no such base class yet. It plays hold'em,
-2-7 Triple Draw and Pineapple OFC tables (see the support table in
+replaces it. In Rust (releases after 0.7.0), implement the `BigBadBotsBot` trait and
+start the bot as `BigBadBots(my_bot)`, which does the same (see the support table in
 DEV-MANUAL §2.8).
 
 ## See also

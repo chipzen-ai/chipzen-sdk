@@ -372,7 +372,7 @@ where
 
 /// Opens lobby + gateway WebSocket connections. Abstracted so tests can
 /// drive [`run_external_with_transport`] against scripted sockets, exactly
-/// as the conformance harness drives [`_run_session`].
+/// as the conformance harness drives `_run_session`.
 ///
 /// A connection is returned as a boxed [`MessageReader`] + [`MessageWriter`]
 /// pair. Implementors must be `Send + Sync + 'static` (a single transport is

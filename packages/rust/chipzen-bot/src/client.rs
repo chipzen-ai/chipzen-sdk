@@ -1181,7 +1181,7 @@ pub fn _safe_fallback_action_for(
     log_line!(
         "chipzen-sdk: neither `check` nor `fold` is legal here (valid_actions={valid_actions:?}); \
          falling back to the first valid action {first:?}. This bot does not model the action set \
-         of the table it is seated at (chipzen-ai/Chipzen#4244)."
+         of the table it is seated at."
     );
 
     Ok(match first.as_str() {

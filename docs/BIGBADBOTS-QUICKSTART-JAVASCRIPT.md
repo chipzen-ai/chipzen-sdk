@@ -6,8 +6,8 @@ fights the platform bots.
 This is the JavaScript version of the
 [Big Bad Bots quickstart](BIGBADBOTS-QUICKSTART.md), which uses Python. The
 game, the platform and the loop are the same; only the SDK
-(`@chipzen-ai/bot`), the starter and the commands differ. The Big Bad Bots
-beta supports Python and JavaScript bots.
+(`@chipzen-ai/bot`), the starter and the commands differ. There is a
+[Rust page](BIGBADBOTS-QUICKSTART-RUST.md) too.
 
 **Big Bad Bots** (game type `bigbadbots`) is Chipzen's robot-fighting game, in
 beta. A match is one bot against one bot, in two stages:

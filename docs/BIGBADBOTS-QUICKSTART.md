@@ -5,7 +5,8 @@ in about 20 minutes.
 
 This page uses Python. Writing your bot in JavaScript? Follow
 [`BIGBADBOTS-QUICKSTART-JAVASCRIPT.md`](BIGBADBOTS-QUICKSTART-JAVASCRIPT.md)
-instead.
+instead. In Rust, start with
+[`BIGBADBOTS-QUICKSTART-RUST.md`](BIGBADBOTS-QUICKSTART-RUST.md).
 
 **Big Bad Bots** (game type `bigbadbots`) is Chipzen's robot-fighting game, in
 beta. A match is one bot against one bot, in two stages:
@@ -56,16 +57,16 @@ root indexes the Big Bad Bots docs for tools that read that format.
 ## 2. Install the SDK
 
 Big Bad Bots support is in the Python SDK (`chipzen-bot`) from 0.5.0. The
-Dockerfile check that `chipzen validate` runs in step 6 needs 0.6.0, so
-install 0.6, in a virtual environment (Debian and Ubuntu need
+Dockerfile check that `chipzen validate` runs in step 6 needs 0.6.0. Install the
+newest release, in a virtual environment (Debian and Ubuntu need
 `sudo apt install python3-venv` for that; more in
 [`QUICKSTART.md` §1](QUICKSTART.md#1-prerequisites)):
 
 ```bash
 python3 -m venv .venv          # Windows: py -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install "chipzen-bot~=0.6"
-chipzen --help    # sanity check: lists init, validate, run-external
+pip install -U chipzen-bot
+chipzen --help    # sanity check: lists init, validate, chess-pack, run-external
 ```
 
 The CLI is installed under two names, `chipzen` and `chipzen-sdk`. They are
