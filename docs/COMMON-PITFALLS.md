@@ -534,12 +534,13 @@ exception, the bot's `main` exits, and the container terminates — the
 match runner classifies the disconnect as a forfeit and auto-folds the
 seat for every subsequent action.
 
-The Python SDK (`chipzen.client.run_bot`) handles this for you: it
-reconnects with exponential backoff (5 attempts by default, configurable
+The Python and JavaScript SDKs (`run_bot`, `runBot`) handle this for you: they
+reconnect with exponential backoff (5 attempts by default, configurable
 via `RetryPolicy`), with the `reconnected` message carrying a
 `pending_request` so you can finish the in-flight turn without losing
-the budget. If you're using a starter SDK (JS, Rust) or a hand-rolled
-client, you own the reconnect logic.
+the budget. For a poker bot, the Rust SDK's `run_bot` reconnects when the
+connection is cut, but not after a close frame. With a hand-rolled client you
+own the reconnect logic.
 
 The server holds your seat for a while, so reconnect at once:
 
