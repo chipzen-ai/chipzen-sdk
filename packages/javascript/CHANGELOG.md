@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`runBot` connects again when the connection drops in the middle of a match**, as the
+  Python SDK does. It resolved with `null` and the bot's process ended. A normal close, a
+  seat taken over by another connection (`4000`) and the terminal codes still end the
+  match. When the retries are used up it rejects instead of resolving with `null`.
 - **Big Bad Bots: `validate` uses the platform's clock**: 250 ms per fight tick and one
   3 s time bank for all its ticks. It warned above 100 ms, which the platform allows,
   and gave every tick a full bank, so a bot that would run out of time passed.
