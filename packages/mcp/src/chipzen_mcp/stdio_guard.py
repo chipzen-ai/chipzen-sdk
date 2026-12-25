@@ -177,8 +177,7 @@ def _best_effort_warn(grace_s: float) -> None:
     to the wedge — and writing to it must never delay the force-exit."""
     with contextlib.suppress(Exception):
         logger.warning(
-            "chipzen-mcp: stdin closed but transport did not exit within %.1fs; "
-            "forcing exit (chipzen-ai/Chipzen#3888 watchdog)",
+            "chipzen-mcp: stdin closed but transport did not exit within %.1fs; forcing exit",
             grace_s,
         )
 

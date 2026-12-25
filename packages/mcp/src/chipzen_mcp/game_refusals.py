@@ -46,9 +46,9 @@ _REFUSALS: dict[str, tuple[str, str]] = {
     ),
     "EXTAPI_GAME_NOT_REMOTE": (
         "game_not_open",
-        "The platform does not take {game} here from remote bots. Trying again does not "
-        "help. Ask challenge_house_bot for a {match} against a Chipzen bot, or play "
-        "another game.",
+        "The platform does not take {game} here from remote bots: it may not be open yet. "
+        "Trying again now does not help. challenge_house_bot may still start a {match}, "
+        "unrated. If not, tell your user, or play another game.",
     ),
     "INVALID_GAME_TYPE": (
         "game_not_available",

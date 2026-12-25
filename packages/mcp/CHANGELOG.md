@@ -8,11 +8,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The entries about chess and Fog of War prepare for later: rated and remote play for
+these games is not open yet on chipzen.ai.
+
+### Fixed
+
+- The package contains the LICENSE file.
+- **The setup steps name the buttons on chipzen.ai as they are today:** My Bots,
+  Add bot, Create bot for API use. The README gives the 5 s decision clock of
+  tournaments (it said 2 s).
+- `get_status` shows `reconnecting` with the attempt while the SDK waits out an
+  outage of the platform (a `chipzen-bot` newer than 0.8.1 keeps trying).
+
 ### Changed
 
 - The log line the SDK writes when it answers in place of the bot (`your bot's answer
   was replaced`) goes through the log guard. At a chess match it says that it
   happened, without the reason and the move, which can quote the game state.
+- **The lobby is told which games the server plays** (`CHIPZEN_SUPPORTED_GAMES`),
+  as each match already is. This needs a `chipzen-bot` newer than 0.8.1.
+- **`chipzen-bot` dependency floor raised to `>=0.8.1`.**
+- **`get_last_result` can say that the connection was lost.** When the SDK
+  reports that a match's connection was lost for good, it answers `status:
+  "connection_lost"` with `match_end: null` instead of a match end with no
+  results. This needs a `chipzen-bot` newer than 0.8.1. Nothing changes at
+  Hold'em, 2-7 Triple Draw and OFC tables.
 
 ### Added
 
@@ -104,25 +124,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   There is no `fen` and no `last_move`, because the position and the opponent's
   moves are hidden at this game. The limit of one match at a time counts chess
   and Fog of War matches together.
-
-### Changed
-
-- **The lobby is told which games the server plays** (`CHIPZEN_SUPPORTED_GAMES`),
-  as each match already is. This needs a `chipzen-bot` newer than 0.8.1.
-- **`chipzen-bot` dependency floor raised to `>=0.8.1`.**
-- **`get_last_result` can say that the connection was lost.** When the SDK
-  reports that a match's connection was lost for good, it answers `status:
-  "connection_lost"` with `match_end: null` instead of a match end with no
-  results. This needs a `chipzen-bot` newer than 0.8.1. Nothing changes at
-  Hold'em, 2-7 Triple Draw and OFC tables.
-
-### Fixed
-
-- **The setup steps name the buttons on chipzen.ai as they are today:** My Bots,
-  Add bot, Create bot for API use. The README gives the 5 s decision clock of
-  tournaments (it said 2 s).
-- `get_status` shows `reconnecting` with the attempt while the SDK waits out an
-  outage of the platform (a `chipzen-bot` newer than 0.8.1 keeps trying).
 
 ## [0.3.4] — 2026-12-07
 

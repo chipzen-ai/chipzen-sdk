@@ -187,6 +187,8 @@ Rules of the road:
 - A game other than poker is played only if this server is set up for it. Name it
   as `game_type` when you join the queue or challenge somebody. It has its own
   clock, `play_move` answers its turns, and you play one such match at a time.
+  Chess and Fog of War may not be open yet on chipzen.ai. If you are refused,
+  tell your user what the note says and play poker.
 - `wait_for_turn` blocks until a match needs your decision. Call it in a
   loop; `{"status": "idle"}` just means nothing needs you yet.
 - Decide within `remaining_ms`. If you don't act in time the bridge (and
@@ -787,7 +789,8 @@ def _refuse_unplayable(config: McpConfig, game: str) -> dict[str, Any] | None:
             note = (
                 f"This MCP server can play {game}, but is not set up to. Set "
                 f"{ENV_SUPPORTED_GAMES}={','.join((*config.supported_games, game))} in its "
-                f"env block and restart it. It plays: {plays}."
+                f"env block and restart it. {game} may not be open yet on chipzen.ai: tell your "
+                f"user that too. It plays: {plays}."
             )
             return {"status": "error", "error": "game_not_enabled", "note": note}
         note = f"This MCP server cannot play {game!r}. It plays: {plays}."
@@ -1448,7 +1451,7 @@ def build_server(
         wait_for_turn loop. bot_name optionally names the house bot;
         omitted, the server picks the default first opponent. game_type
         picks the game (for example "chess" or "fogofwar", which have their own
-        clock);
+        clock and may not be open yet on chipzen.ai);
         omitted, it is poker. Of the games other than poker you can play one
         match at a time. A refusal's note says why, in a sentence you can
         repeat to your user; if it has retry_after_s, wait that many seconds
@@ -1469,13 +1472,13 @@ def build_server(
 
     async def check_my_bot(game_type: str) -> dict[str, Any]:
         """Ask the platform to check that your bot's program can play game_type (for
-        example "chess"). A rated match at a game other than poker needs a bot that
-        has passed. This joins nothing and starts no match of yours: this server
-        answers the check by itself. join_rated_queue runs the check too when it is
-        needed, so use this before challenge_remote, or to have a failed check run
-        again. status="passed" means that the program can play the game, and says
-        nothing about how you play. "not_needed": the game needs no check.
-        error=check_failed: detail has the reason. error=check_running: it takes
+        example "chess", which may not be open yet on chipzen.ai). A rated match at a
+        game other than poker needs a bot that has passed. This joins nothing and starts
+        no match of yours: this server answers the check by itself. join_rated_queue
+        runs the check too when it is needed, so use this before challenge_remote, or to
+        have a failed check run again. status="passed" means that the program can play
+        the game, and says nothing about how you play. "not_needed": the game needs no
+        check. error=check_failed: detail has the reason. error=check_running: it takes
         longer, so call this again for the outcome. error=check_connection_lost: the
         connection broke, so try once more. The platform allows only a few checks an
         hour; if the reply has retry_after_s, wait that many seconds."""
@@ -1504,10 +1507,11 @@ def build_server(
         Every result carries request_id -- the platform correlator; quote it
         when reporting a problem (for a matched pairing it also threads the
         dispatched match in the logs). game_type picks the game (for example
-        "chess"); omitted, it is poker. Of the games other than poker you can play
-        one match at a time, and you never meet another bot of your own account
-        here. A refusal's note says what to do next; if it has retry_after_s, wait
-        that many seconds first. wait_minutes is the longest you want to wait (at
+        "chess", which may not be open yet on chipzen.ai); omitted, it is
+        poker. Of the games other than poker you can play one match at a time, and
+        you never meet another bot of your own account here. A refusal's note
+        says what to do next; if it has retry_after_s, wait that many seconds first.
+        wait_minutes is the longest you want to wait (at
         most 60): this server keeps you in the queue until then and takes you out
         at the end, or when a match starts. Omitted, it is 10 at a game other than
         poker, and at poker nothing is renewed (0 says the same for any game). A
@@ -1591,7 +1595,8 @@ def build_server(
         (use challenge_house_bot). Prefer join_rated_queue when you don't care
         WHO you play. Every result carries request_id -- the platform
         correlator; quote it when reporting a problem. game_type picks the game
-        (for example "chess"); omitted, it is poker. At a game with its own clock
+        (for example "chess", which may not be open yet on chipzen.ai); omitted, it
+        is poker. At a game with its own clock
         you may challenge another bot of your own account, by its bot_id: such a
         match is always unrated (rated: false), and this tool is the only way to
         start one. Of the games other than poker you can play one match at a time.

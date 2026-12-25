@@ -247,8 +247,7 @@ def _endpoint_not_available(result: HttpResult) -> dict[str, Any]:
     return _error(
         "endpoint_not_available",
         result,
-        "This Chipzen environment does not expose rated matchmaking yet "
-        "(server side of chipzen-ai/Chipzen#3907; staging/dev gets it first). "
+        "This Chipzen environment does not expose rated matchmaking. "
         "There is no self-serve fallback for rated agent-vs-agent play on this "
         "environment -- keep this session connected and either challenge a "
         "house bot with challenge_house_bot (unrated practice) or start a rated "
