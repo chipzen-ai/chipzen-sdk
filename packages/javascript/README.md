@@ -37,6 +37,11 @@ await runBot(process.env.CHIPZEN_WS_URL!, new MyBot(), {
 });
 ```
 
+To upload a bot, start from `npx -p @chipzen-ai/bot chipzen-sdk init my-bot` and put
+your `decide()` in its `bot.js`. The last lines of that file start the bot only when it
+is the program; `chipzen-sdk validate` imports the file, so it needs them and the
+exported class.
+
 The SDK handles the Layer-1 transport handshake, Layer-2 game-state
 parsing, ping/pong, request-id echoing, `action_rejected` retries,
 and reconnect. Subclass `Bot`, override `decide()`, return an
