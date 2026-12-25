@@ -99,6 +99,11 @@ configured them for that package, no new environment is needed here.)
      previous version.
 
    All three must agree with the tag you push in step 3.
+
+   **After the next `chipzen-bot` release, not before it:** with
+   `chipzen-bot` 0.10.0 the server starts, but challenges pushed to the agent do not
+   reach it. Raise the `chipzen-bot` floor in `pyproject.toml` to that release in the
+   same PR.
 2. **Verify locally**:
    ```bash
    cd packages/mcp

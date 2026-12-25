@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The package contains the LICENSE file.
+
 ### Changed
 
 - The log line the SDK writes when it answers in place of the bot (`your bot's answer
