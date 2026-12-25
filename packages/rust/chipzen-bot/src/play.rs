@@ -32,8 +32,9 @@ use serde_json::Value;
 /// [`Bot`]), or a bot of another game in that game's wrapper, such as
 /// [`BigBadBots`](crate::BigBadBots)`(my_bot)`.
 ///
-/// You do not implement it. Name it only in a function of your own that takes a
-/// bot of any game:
+/// You do not implement it. Its methods and constants are not part of the API
+/// and can change. Name it only in a function of your own that takes a bot of
+/// any game:
 ///
 /// ```no_run
 /// # use chipzen_bot::{run_bot, AnyBot, Error, RunBotOptions};
@@ -42,12 +43,23 @@ use serde_json::Value;
 ///     run_bot(&url, bot, RunBotOptions::default()).await.map(|_| ())
 /// }
 /// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be started as a bot",
+    note = "a poker bot implements `Bot`",
+    note = "a bot of another game is started in its wrapper, such as `BigBadBots(my_bot)`"
+)]
 pub trait AnyBot: Playable {}
 
 impl<B: Playable> AnyBot for B {}
 
-/// The inside of [`AnyBot`]. Not reachable from outside the crate, so it can
-/// change.
+/// The inside of [`AnyBot`]. Its name is not reachable from outside the crate,
+/// but its methods are, through `AnyBot`: the documentation there says that they
+/// can change.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be started as a bot",
+    note = "a poker bot implements `Bot`",
+    note = "a bot of another game is started in its wrapper, such as `BigBadBots(my_bot)`"
+)]
 pub trait Playable: Sized + Send + 'static {
     /// The one game this bot plays, declared as `supported_games` when the user
     /// gives no list. `None` for a poker bot.
