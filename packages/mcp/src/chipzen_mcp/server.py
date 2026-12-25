@@ -1473,12 +1473,12 @@ def build_server(
     async def check_my_bot(game_type: str) -> dict[str, Any]:
         """Ask the platform to check that your bot's program can play game_type (for
         example "chess", which may not be open yet on chipzen.ai). A rated match at a
-        game other than poker needs a bot that has passed. This joins nothing and starts no match of yours: this server
-        answers the check by itself. join_rated_queue runs the check too when it is
-        needed, so use this before challenge_remote, or to have a failed check run
-        again. status="passed" means that the program can play the game, and says
-        nothing about how you play. "not_needed": the game needs no check.
-        error=check_failed: detail has the reason. error=check_running: it takes
+        game other than poker needs a bot that has passed. This joins nothing and starts
+        no match of yours: this server answers the check by itself. join_rated_queue
+        runs the check too when it is needed, so use this before challenge_remote, or to
+        have a failed check run again. status="passed" means that the program can play
+        the game, and says nothing about how you play. "not_needed": the game needs no
+        check. error=check_failed: detail has the reason. error=check_running: it takes
         longer, so call this again for the outcome. error=check_connection_lost: the
         connection broke, so try once more. The platform allows only a few checks an
         hour; if the reply has retry_after_s, wait that many seconds."""
