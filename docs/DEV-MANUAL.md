@@ -668,8 +668,9 @@ one challenge at a time. A panic counts as `None`.
   - JavaScript: `BigBadBotsBot` lists its game by itself. Otherwise pass
     `runExternalBot(bot, { ..., supportedGames: [...] })`. This SDK does not play
     chess or Fog of War.
-  - Rust: set `supported_games` on `RunExternalOptions` or `RunExternalArgs`. This
-    SDK does not play any game with its own clock yet, so do not list one.
+  - Rust: the `BigBadBots(..)` wrapper lists its game by itself. Otherwise set
+    `supported_games` on `RunExternalOptions` or `RunExternalArgs`. This SDK does not
+    play chess or Fog of War.
 - **How long it has.** 10 seconds, less when the challenge expires sooner. A
   late answer or an exception counts as `None`. In Python it runs in its own
   thread, also while your bot plays. When you pass the bot class, it runs on an
@@ -770,7 +771,7 @@ can still play a game by speaking its Layer 2 spec directly.
 | 2-7 Triple Draw | Yes (0.4.0) | Yes (`decideDraw`, 0.5.0) | Yes (`decide_draw`, 0.4.0) |
 | Pineapple OFC | Yes (0.4.0) | Yes (`decidePlacement`, 0.5.0) | Yes (`decide_placement`, 0.4.0) |
 | Chess, Fog of War | Yes (0.8.0, `ChessBot`, `FogOfWarBot`) | Later | Later |
-| Big Bad Bots | Yes (0.5.0, `BigBadBotsBot`, §10) | Yes (0.4.0, `BigBadBotsBot`) | Coming after Python |
+| Big Bad Bots | Yes (0.5.0, `BigBadBotsBot`, §10) | Yes (0.4.0, `BigBadBotsBot`) | Yes (after 0.7.0, `BigBadBotsBot`) |
 
 ---
 
@@ -982,9 +983,8 @@ three players. The check fails, with the reason and the bot's last output, when:
   macOS, or `CHIPZEN_UCI_ENGINE` names another build) does not start or gives no
   usable move inside the image. This part takes about 2 minutes more.
 
-It works for poker, chess, Fog of War and Big Bad Bots with the Python SDK, for
-poker and Big Bad Bots with the JavaScript SDK, and for poker with the Rust SDK. In
-Big Bad Bots a
+It works for poker, chess, Fog of War and Big Bad Bots with the Python SDK, and for
+poker and Big Bad Bots with the JavaScript and Rust SDKs. In Big Bad Bots a
 fitting is only checked for its shape; the folder checks look at which part goes
 in which slot.
 

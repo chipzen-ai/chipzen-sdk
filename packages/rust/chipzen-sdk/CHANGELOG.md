@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stderr is closed and so could stop a remote bot before it played. In an older project,
   write `let _ = writeln!(std::io::stderr(), "...");` instead, with `use std::io::Write;`.
 - The published crate contains the LICENSE file.
+- The `docker` commands that `init` prints work for a name with capitals, such as
+  `MyBot`, and a poker project's `.gitignore` leaves out the `.tar.gz` you upload.
 - **`init` refuses a name that cargo refuses**: one that starts with a digit or a
   dash, and reserved names such as `fn` and `test`. With a digit
   first it created a project that cargo rejects.
