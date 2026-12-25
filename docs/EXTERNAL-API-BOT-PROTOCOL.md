@@ -853,6 +853,11 @@ Semantics:
     nothing is recorded, and an earlier result stands. Try again. If it happens again, look at your
     bot's own log, because a crash looks the same. Leaving after a wrong answer is still a failed
     check, and a lost run counts as one of the 4.
+  - The check answers within about 55 seconds of your request, in every game. The time your client
+    takes to dial is part of it: a client that has not dialled after 45 seconds gets
+    `409 EXTAPI_VERIFY_NO_CLIENT`, and a check that is still running after 54 seconds is stopped and
+    is `failed`. `detail.error` then says how long your bot had and how many decisions it was asked
+    for. Chess and Fog of War ask for 10 decisions, so keep each one under 5 seconds.
   - The check needs a client that lists the game in `supported_games` in its lobby `hello`. If it does
     not, the answer is `409 EXTAPI_CLIENT_GAME_UNSUPPORTED`: nothing is run, counted or recorded, and
     an earlier result stands. If the bot itself does not list the game, the answer is
