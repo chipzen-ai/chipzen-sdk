@@ -80,7 +80,7 @@ async function runCommand(command: string | undefined, rest: string[]): Promise<
 }
 
 function printHelp(): void {
-  console.log("Chipzen Poker Bot SDK");
+  console.log("Chipzen Bot SDK");
   console.log("");
   console.log("Usage: chipzen-sdk <command> [options]");
   console.log("");

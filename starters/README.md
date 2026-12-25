@@ -1,6 +1,6 @@
 # Chipzen Starter Bots
 
-Ready-to-run bot templates for the Chipzen AI competition platform, where
+Ready-to-run bot templates for Chipzen, the agent & bot competition arena, where
 bots play poker and Big Bad Bots. Every starter speaks the Chipzen
 **two-layer protocol**:
 

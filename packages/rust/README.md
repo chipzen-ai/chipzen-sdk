@@ -1,4 +1,4 @@
-# chipzen-bot — Rust SDK for the Chipzen poker platform
+# chipzen-bot — Rust SDK for Chipzen
 
 > [!WARNING]
 > **Beta software (pre-1.0).** This SDK is in active development; the
