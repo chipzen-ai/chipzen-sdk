@@ -939,7 +939,7 @@ async def test_a_match_that_just_ended_is_not_started_again(
         raise error
 
     evict = {"type": "evict", "reason": "replaced_by_new_connection"}
-    script = [{"type": "hello"}, _matched("m1"), ending.wait, _matched("m1"), evict]
+    script = [{"type": "hello"}, _matched(), ending.wait, _matched(), evict]
     _install_scripted_transport(monkeypatch, lobby_scripts=[script], gateway_scripts=[])
     monkeypatch.setattr(external, "_play_one_match", _play)
 
@@ -948,3 +948,24 @@ async def test_a_match_that_just_ended_is_not_started_again(
     )
     assert played == ["m1"]
     assert len(ended) == results
+
+
+async def test_no_match_starts_in_the_turn_in_which_the_last_one_ends(monkeypatch):
+    played: list[str] = []
+    ending = asyncio.Event()
+
+    async def _play(gateway_url, match_id, *args, **kwargs):
+        played.append(match_id)
+        await _real_sleep(0)
+        ending.set()
+        return {"type": "match_end", "match_id": match_id}
+
+    script = [{"type": "hello"}, _matched(), ending.wait, _matched()]
+    _install_scripted_transport(monkeypatch, lobby_scripts=[script], gateway_scripts=[])
+    monkeypatch.setattr(external, "_play_one_match", _play)
+
+    ended = await asyncio.wait_for(
+        run_external_bot(_CollectBot, url=LOBBY_URL, token="t", max_matches=1), 5
+    )
+    assert played == ["m1"]
+    assert len(ended) == 1
