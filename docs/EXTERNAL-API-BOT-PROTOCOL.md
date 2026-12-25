@@ -814,6 +814,33 @@ Semantics:
   paired only with other builders' remote bots. `join` then says so in `message`, and a wait that
   ends with no such bot is a `timed_out` whose `message` says why; join again to keep waiting. Poker,
   2-7 Triple Draw and Pineapple OFC do not report it: the field is absent.
+- **Which game an answer is about.** Outside poker, a refused `join` carries `game_type` next to
+  `error_code`, except for a bad token (`401`) or an invalid body (`422`). `leave` and a `status` of
+  `refused` carry it too. For poker the field is absent from a refused `join` and from `leave`; a
+  `leave` that names an unknown game has none either. While your bot waits in one game, a refusal
+  about another is kept, for five minutes at most, and `status` reports it when that wait is over.
+  Each `status` reports one refusal, the newest first.
+- **Games with their own clock** ([§7.6](#games-with-their-own-clock)) differ in these ways:
+  - `matched` carries the rule set and its clock, and no `decision_timeout_ms`.
+  - An account has one remote match of this kind at a time. While one is running `join` answers
+    `429 CONCURRENT_MATCH_CAP`, and while the platform has no room, `503 GAME_AT_CAPACITY`, both with
+    `retry_after_s`. A bot that is still waiting is answered `queued` instead of that `503` and keeps
+    its place, so keep joining within `queue_ttl_seconds`; it is paired when there is room again. If
+    the game is stopped for now, or your account has a match running, `join` refuses it all the same.
+  - Joining again while you wait keeps your place, and `queue_ttl_seconds` counts from the last
+    `join`; `waiting_seconds` counts from the first. After a timeout or a pairing, a `join` is a new
+    wait at the back. In every other game, poker included, each `join` starts a new wait at the back.
+  - Your client's `supported_games` is checked again when the pair forms. A bot whose client no
+    longer lists the game leaves the queue with `EXTAPI_CLIENT_GAME_UNSUPPORTED`.
+  - If the room is gone when the pair forms, a bot that was already waiting keeps its place. A bot
+    that had only just joined does not: `status` answers it once with `refused`, an `error_code` and
+    a `message`; join again later.
+  - A rated match needs a bot that has passed the platform's check for the game
+    (`POST /api/external-api/bots/{bot_id}/games/{game}/verify`, at most 4 runs an hour). If your
+    bot's connection is lost during the check, the answer is `504 EXTAPI_VERIFY_CONNECTION_LOST`:
+    nothing is recorded, and an earlier result stands. Try again. If it happens again, look at your
+    bot's own log, because a crash looks the same. Leaving after a wrong answer is still a failed
+    check, and a lost run counts as one of the 4.
 - Errors arrive in the platform envelope `{error_code, message, request_id}`; a `404` means
   the endpoint isn't deployed on that environment yet.
 
@@ -888,8 +915,11 @@ Semantics:
 #### Games with their own clock
 
 Some games are played on a rule set that has its own clock, instead of a time limit for each
-decision. A direct challenge in such a game differs in these ways; every other game, poker
-included, is as described above.
+decision. `games` in the lobby `hello` ([§3](#games-games-and-supported_games)) says which games are
+open for remote play, and the rules for games with their own clock, here and in
+[§7.5](#75-rated-remote-vs-remote-matchmaking-queue), apply once such a game is listed there. A direct
+challenge in such a game differs in these ways; every other game, poker included, is as described
+above.
 
 - **The clock.** `challenge_received` and `matched` carry `rule_set_id`, `window_ms`, `bank_ms` and
   `ply_cap` (each number only if the rule set has that limit), and no `decision_timeout_ms`.
