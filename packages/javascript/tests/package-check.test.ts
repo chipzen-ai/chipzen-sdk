@@ -7,7 +7,6 @@
  */
 
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -38,11 +37,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 let logDir: string;
 
-beforeEach(async () => {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  vi.stubEnv("PKGCHECK_PORT", String((server.address() as AddressInfo).port));
-  await new Promise((resolve) => server.close(resolve));
+beforeEach(() => {
   logDir = mkdtempSync(path.join(tmpdir(), "chipzen-package-"));
   vi.stubEnv("FAKE_DOCKER_LOG", path.join(logDir, "log"));
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -182,7 +177,7 @@ describe("what it finds", () => {
   );
 
   it("starts the image with its own entrypoint and no network, and cleans up", async () => {
-    await check({ wanted: true });
+    expect(await check({ wanted: true })).toMatchObject({ status: "pass" });
     const commands = dockerRuns();
     const image = commands.find((c) => c[0] === "build")![4]!;
     const [server, bot] = commands.filter((c) => c[0] === "run") as [string[], string[]];
