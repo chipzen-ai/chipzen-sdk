@@ -12,7 +12,7 @@ license = "Apache-2.0"
 authors = [
     { name = "Chipzen Ltd", email = "support@chipzen.ai" },
 ]
-keywords = ["agent", "bot", "ai", "arena", "poker", "mcp", "model-context-protocol", "chipzen"]
+keywords = ["agent", "bot", "ai", "competition", "arena", "poker", "mcp", "model-context-protocol", "chipzen"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: Developers",

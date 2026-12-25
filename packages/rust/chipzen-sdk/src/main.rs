@@ -1,4 +1,4 @@
-//! `chipzen-sdk` CLI — scaffold and validate Chipzen bots.
+//! CLI for the Chipzen bot SDK: scaffold and validate bot projects.
 //!
 //! Thin shim over the library at `chipzen_sdk::cli`. Mirrors the
 //! Python (`chipzen-sdk`) and JavaScript (`chipzen-sdk`) CLIs so a
