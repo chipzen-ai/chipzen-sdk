@@ -9,7 +9,7 @@ import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Bot } from "../src/bot.js";
-import { runBot } from "../src/client.js";
+import { _runSession, runBot } from "../src/client.js";
 import { Action } from "../src/models.js";
 import { RetryPolicy } from "../src/retry.js";
 
@@ -46,6 +46,9 @@ const END = { type: "match_end", match_id: "m1", reason: "complete" };
 
 class Slow extends Bot {
   ends = 0;
+  onRoundResult(): void {
+    this.decide();
+  }
   decide(): Action {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
     return Action.check();
@@ -91,6 +94,7 @@ describe("what came while the bot decided", () => {
   it.each([
     ["the error frame", [TURN, PING, TAKEN], 4000],
     ["only the close", [TURN, PING, PING], 4000],
+    ["after a slow hook", [{ type: "round_result" }, PING, PING, TAKEN], 4000],
   ])("a takeover is not taken back: %s", async (_name, frames, code) => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await play(frames, code)).toEqual({ result: null, connections: 1, ends: 0 });
@@ -105,4 +109,33 @@ describe("what came while the bot decided", () => {
     const played = await play([TURN, PING, END], 1000);
     expect(played).toEqual({ result: END, connections: 1, ends: 1 });
   });
+});
+
+it("an answer does not wait for another match's bot", async () => {
+  const log: string[] = [];
+  const session = (name: string, frames: object[]) => {
+    class Logged extends Bot {
+      decide(): Action {
+        log.push(`${name} decides`);
+        return Action.check();
+      }
+    }
+    const socket = {
+      send: (data: string) => {
+        if (JSON.parse(data).type === "turn_action") log.push(`${name} answers`);
+      },
+      close: () => {},
+    };
+    const left = [...frames];
+    // Each frame in a callback of its own, as from a socket.
+    const next = () =>
+      new Promise<string | null>((resolve) =>
+        setImmediate(() => resolve(left.length ? JSON.stringify(left.shift()) : null)),
+      );
+    const context = { matchId: name, token: null, ticket: null, clientName: "t", clientVersion: "0" };
+    return _runSession(socket, new Logged(), context, { next });
+  };
+  const frames = [{ type: "hello", selected_version: "1.0" }, TURN, END];
+  await Promise.all([session("a", frames), session("b", frames)]);
+  expect(log).toEqual(["a decides", "a answers", "b decides", "b answers"]);
 });

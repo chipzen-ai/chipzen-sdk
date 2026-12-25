@@ -439,6 +439,23 @@ export async function _runSession(
    */
   readerOverride?: AsyncMessageReader,
 ): Promise<Record<string, unknown> | null> {
+  openSessions += 1;
+  try {
+    return await playSession(ws, bot, ctx, readerOverride);
+  } finally {
+    openSessions -= 1;
+  }
+}
+
+/** The sessions this process has open now: more than one in remote play. */
+let openSessions = 0;
+
+async function playSession(
+  ws: WebSocket | SessionWebSocket,
+  bot: Bot,
+  ctx: SessionContext,
+  readerOverride?: AsyncMessageReader,
+): Promise<Record<string, unknown> | null> {
   const reader = readerOverride ?? new _NodeWebSocketReader(ws as WebSocket);
   const safeMode = ctx.safeMode ?? true;
   let onProgress = ctx.onProgress;
@@ -579,7 +596,7 @@ export async function _runSession(
     }
     switch (type) {
       case "ping":
-        await sendJson(ws, { type: "pong", match_id: ctx.matchId });
+        await sendAnswer(ws, { type: "pong", match_id: ctx.matchId });
         break;
 
       case "match_start": {
@@ -654,7 +671,7 @@ export async function _runSession(
         const validActions = (msg.valid_actions as string[] | undefined) ?? ["fold"];
         const rejectedState = lastTurn?.requestId === requestId ? lastTurn.state : undefined;
         const fallback = _safeFallbackAction(validActions, rejectedState);
-        await sendJson(ws, {
+        await sendAnswer(ws, {
           type: "turn_action",
           match_id: ctx.matchId,
           request_id: requestId,
@@ -1197,16 +1214,18 @@ export function _extractMatchId(url: string): string {
 }
 
 /**
- * Send the answer to a request, once what arrived while the bot worked it out
- * was read. `decide()` blocks the event loop, and a send that fails would close
- * the socket with a takeover (4000) or a `match_end` still unread.
+ * Send an answer, once what arrived while the bot blocked the event loop was
+ * read. A send that fails would close the socket with a takeover (4000) or a
+ * `match_end` still unread.
+ *
+ * Not while other matches are open: the wait would include their bots' thinking.
  */
 async function sendAnswer(
   ws: WebSocket | SessionWebSocket,
   msg: Record<string, unknown>,
 ): Promise<void> {
   // The first turn ends the round the bot blocked; sockets are read in the next.
-  for (let turn = 0; turn < 2; turn++) {
+  for (let turn = 0; turn < 2 && openSessions === 1; turn++) {
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
   await sendJson(ws, msg);
