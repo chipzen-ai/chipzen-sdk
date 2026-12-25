@@ -227,6 +227,7 @@ fn run_init(name: &str, parent_dir: Option<PathBuf>, bigbadbots: bool) -> Result
     println!();
     println!("Next steps:");
     println!("  cd {name}");
+    println!("  # Needs Rust 1.88 or newer; run `rustup update`");
     println!("  # Debian and Ubuntu: sudo apt install build-essential pkg-config libssl-dev");
     println!("  cargo build");
     if bigbadbots {

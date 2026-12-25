@@ -175,11 +175,11 @@ def _cargo_workspace_version(path: Path) -> str:
 
 # Files outside a starters dir that also pin a package from its registry,
 # checked whenever they exist (issue #239: the JavaScript reference bot sat on
-# ^0.3.0). The Rust reference bot is not listed yet: it pins 0.3 and the Rust
-# package is at 0.4.0, which is its own change.
+# ^0.3.0).
 EXTRA_MANIFESTS = {
     NPM_NAME: ("examples/reference-bot-js/package.json",),
     "chipzen-bot (crates.io)": (
+        "examples/reference-bot-rust/Cargo.toml",
         "packages/rust/chipzen-sdk/Cargo.toml",
         "packages/rust/chipzen-sdk/src/scaffold.rs",
         "packages/rust/README.md",

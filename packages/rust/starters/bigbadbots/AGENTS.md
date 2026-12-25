@@ -31,7 +31,7 @@ measure win rate locally. Your local gate is `cargo test` and
 
 ## Setup
 
-Needs stable Rust with cargo, and Docker. On Debian and Ubuntu also
+Needs Rust 1.88 or newer (run `rustup update`) and Docker. On Debian and Ubuntu also
 `build-essential`, `pkg-config` and `libssl-dev`. Already in a folder that
 `init` created? Skip this.
 

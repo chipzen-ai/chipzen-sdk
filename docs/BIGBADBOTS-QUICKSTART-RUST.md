@@ -22,8 +22,8 @@ only what is different in Rust. For the rest, read:
 
 ## 1. Create your bot
 
-You need **Rust** (stable, with cargo), **Docker** and a **Chipzen account**. On
-Debian and Ubuntu, first run
+You need **Rust 1.88** or newer (run `rustup update`), **Docker** and a
+**Chipzen account**. On Debian and Ubuntu, first run
 `sudo apt install build-essential pkg-config libssl-dev`.
 
 ```bash

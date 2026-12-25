@@ -82,6 +82,7 @@ The Rust starter has moved to
 now that the Rust SDK ships on crates.io. Use it via:
 
 ```bash
+# Needs Rust 1.88 or newer; run `rustup update`
 # Debian and Ubuntu first need: sudo apt install build-essential pkg-config libssl-dev
 cargo install chipzen-sdk
 chipzen-sdk init my-bot   # scaffold a project that uses the SDK
