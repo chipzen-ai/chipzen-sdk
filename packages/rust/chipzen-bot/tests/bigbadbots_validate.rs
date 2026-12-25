@@ -6,14 +6,15 @@ use chipzen_bot::bigbadbots::{
 };
 use chipzen_bot::{Action, BigBadBotsBot, ConformanceCheck, ConformanceSeverity as Severity};
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 struct Plain;
 impl BigBadBotsBot for Plain {
     fn act(&mut self, state: &FightState) -> Action {
-        // The recorded requests' own clock: 3100 ms, 100 of them free.
+        // The platform's clock, not the rule set's own 100 ms.
         let clock = state.clock.unwrap();
-        assert_eq!((clock.window_ms, clock.my_bank_ms), (100, 3000));
+        assert_eq!((clock.window_ms, clock.my_bank_ms), (250, 3000));
         assert_eq!(state.rules.as_ref().unwrap().id, "bigbadbots-1.0");
         Action::act(FightAction::Block)
     }
@@ -145,11 +146,7 @@ fn the_example_config_is_the_protocol_docs() {
     let text = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
     let found = text.split("```json\n").skip(1).any(|rest| {
         let block = rest.split("\n```").next().unwrap();
-        let mut example: Value = serde_json::from_str(block).unwrap();
-        if let Some(config) = example.as_object_mut() {
-            config.remove("response_clock"); // the checks do not send one
-        }
-        example == game_config()
+        serde_json::from_str::<Value>(block).unwrap() == game_config()
     });
     assert!(found);
 }
@@ -205,23 +202,34 @@ fn a_faulty_bot_is_told_what_is_wrong() {
 }
 
 #[test]
-fn a_slow_tick_is_a_warning_past_the_window_and_a_failure_past_the_timeout() {
-    struct Slow(u64);
+fn the_ticks_run_on_the_platforms_clock_with_one_time_bank() {
+    /// Takes these times for its first ticks, and notes the bank it is told.
+    struct Slow(Vec<u64>, Arc<Mutex<Vec<i64>>>);
     impl BigBadBotsBot for Slow {
-        fn act(&mut self, _: &FightState) -> Action {
-            std::thread::sleep(Duration::from_millis(std::mem::take(&mut self.0)));
+        fn act(&mut self, state: &FightState) -> Action {
+            self.1.lock().unwrap().push(state.clock.unwrap().my_bank_ms);
+            std::thread::sleep(Duration::from_millis(self.0.pop().unwrap_or(0)));
             Action::act(FightAction::Idle)
         }
     }
-    let first_tick = load_fixtures()
-        .into_iter()
-        .find(|fixture| fixture.request["state"]["phase"] == "fight")
-        .unwrap();
-    let timeout = first_tick.request["timeout_ms"].as_u64().unwrap();
-    assert!(timeout > 500);
-    let timing = |ms| named(&run_bigbadbots_checks(Slow(ms)), "bigbadbots_timing").clone();
-    let check = timing(130);
+    let banks = Arc::new(Mutex::new(Vec::new()));
+    let timing = |takes: &[u64]| {
+        banks.lock().unwrap().clear();
+        let checks = run_bigbadbots_checks(Slow(takes.to_vec(), banks.clone()));
+        named(&checks, "bigbadbots_timing").clone()
+    };
+    // Over the rule set's 100 ms, inside the platform's window.
+    assert_eq!(timing(&[130]).severity, Severity::Pass);
+
+    let check = timing(&[1700]);
     assert_eq!(check.severity, Severity::Warn);
-    assert!(check.message.contains("100 ms response window 1 times"));
-    assert_eq!(timing(timeout + 50).severity, Severity::Fail);
+    assert!(check.message.contains("250 ms response window 1 times"));
+    let banks = banks.lock().unwrap().clone();
+    assert_eq!(banks[0], 3000);
+    assert!((1000..=1550).contains(&banks[1]), "{}", banks[1]);
+
+    // Each alone would fit; together they need more than the bank holds.
+    let check = timing(&[1900, 1900]);
+    assert_eq!(check.severity, Severity::Fail);
+    assert!(check.message.contains("timeout_ms 1 times"));
 }

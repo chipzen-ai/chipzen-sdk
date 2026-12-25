@@ -346,9 +346,8 @@ pub fn load_fixtures() -> Vec<Fixture> {
 
 /// The `match_start.game_config` the checks open with: the protocol doc's
 /// published, abridged example (section 4.1). A bot must answer legally with
-/// only these sections; a real match sends the full table. It has no
-/// `response_clock`: the recorded requests ran on the rule set's own window, and
-/// their `timeout_ms` says so.
+/// only these sections; a real match sends the full table. The clock is
+/// `response_clock` (section 3.4), not the rule set's own `deadline`.
 pub fn game_config() -> Value {
     json!({
         "variant": STATE_SHAPE,
@@ -376,7 +375,8 @@ pub fn game_config() -> Value {
                 "late_answer": "drop",
                 "miss_counts_toward_forfeit": true
             }
-        }
+        },
+        "response_clock": {"deadline_ms": 250, "time_bank_ms": 3000, "bank_scope": "match"}
     })
 }
 
@@ -411,7 +411,9 @@ fn examples(items: &[String]) -> String {
 
 /// Hand every recorded request to `bot` and judge each answer.
 ///
-/// The bot first gets a `match_start` with [`game_config`]. The result holds
+/// The bot first gets a `match_start` with [`game_config`]. The fight ticks run
+/// on one clock, as in a match: each has the response window plus what the ticks
+/// before left of the time bank. The result holds
 /// one `bigbadbots_<call>` per call and `bigbadbots_timing`; also
 /// `bigbadbots_match_start` when that hook panicked, and
 /// `bigbadbots_crash_every_tick` when every fight tick did. A method that
@@ -456,27 +458,30 @@ pub fn run_bigbadbots_checks<B: BigBadBotsBot>(mut bot: B) -> Vec<ConformanceChe
         );
     }
 
-    let mut window_ms = 0;
+    let clock = config.response_clock.as_ref().expect("the example has one");
+    let (window_ms, mut bank_ms) = (clock.deadline_ms, clock.time_bank_ms);
     let mut reports = CALLS.map(|call| (call, Report::default()));
-    for Fixture { request, .. } in load_fixtures() {
+    for Fixture { mut request, .. } in load_fixtures() {
+        let call = call_of(&request).expect("the bundled fixtures have a phase");
+        if call == "act" {
+            request["timeout_ms"] = json!(window_ms + bank_ms);
+        }
         let state = parse_bigbadbots_turn_request(&request)
             .expect("the bundled fixtures parse")
             .with_game_config(&config);
-        let call = call_of(&request).expect("the bundled fixtures have a phase");
         let report = reports.iter_mut().find(|(name, _)| *name == call);
         let report = &mut report.expect("a call").1;
-        if let super::BigBadBotsTurnState::Fight(fight) = &state {
-            window_ms = fight.clock.map_or(0, |clock| clock.window_ms);
-        }
         report.asked += 1;
         let begun = Instant::now();
         let decided = catch_unwind(AssertUnwindSafe(|| ask(&mut bot, &state)));
         let ms = begun.elapsed().as_secs_f64() * 1000.0;
         report.slowest_ms = report.slowest_ms.max(ms);
-        if ms > state.timeout_ms() as f64 {
-            report.over_timeout += 1;
-        } else if call == "act" && ms > window_ms as f64 {
+        let late = ms.ceil() as i64 > state.timeout_ms();
+        report.over_timeout += usize::from(late);
+        let over_ms = ms.ceil() as i64 - window_ms;
+        if call == "act" && over_ms > 0 {
             report.over_window += 1;
+            bank_ms = if late { 0 } else { bank_ms - over_ms };
         }
         let id = state.request_id();
         match decided {
@@ -553,15 +558,18 @@ pub fn run_bigbadbots_checks<B: BigBadBotsBot>(mut bot: B) -> Vec<ConformanceChe
         .collect();
     if !late.is_empty() {
         let message = format!(
-            "{}. A late answer is dropped and the call's default applies.",
-            late.join("; ")
+            "{}. A late answer is dropped and the call's default applies. A fight tick has \
+             {window_ms} ms, plus what is left of a time bank of {} ms for the whole match.",
+            late.join("; "),
+            clock.time_bank_ms
         );
         add(Severity::Fail, "timing", message);
     } else if act.over_window > 0 {
         let message = format!(
-            "act() took over the {window_ms} ms response window {} times (slowest {:.0} ms). \
-             Each one spends your time bank, which is per match and never refilled.",
-            act.over_window, act.slowest_ms
+            "act() took over the {window_ms} ms response window {} times in {} ticks (slowest \
+             {:.0} ms) and left {bank_ms} of the {} ms time bank. The bank is per match and \
+             never refills; once it is gone, every slower tick is missed.",
+            act.over_window, act.asked, act.slowest_ms, clock.time_bank_ms
         );
         add(Severity::Warn, "timing", message);
     } else {

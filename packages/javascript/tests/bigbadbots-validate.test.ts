@@ -313,31 +313,58 @@ describe("runBigBadBotsChecks", () => {
     expect(byName(results, "bigbadbots_act")[0]?.severity).toBe("pass");
   });
 
-  it("warns when act() is slow for the per-tick deadline", async () => {
+  /** `bigbadbots_timing` for an `act` that takes `takes(state)` ms, on a fake clock. */
+  async function timingWhenActTakes(takes: (state: FightState) => number) {
     vi.useFakeTimers({ toFake: ["performance"] });
     try {
-      class Slow extends BigBadBotsBot {
-        act(): Action {
-          vi.advanceTimersByTime(150);
+      class Timed extends BigBadBotsBot {
+        act(state: FightState): Action {
+          vi.advanceTimersByTime(takes(state));
           return Action.act("idle");
         }
       }
-      const [pair] = await loadBigBadBotsFixtures("act");
-      const results = await runBigBadBotsChecks(new Slow(), {
-        fixtures: [{ ...pair!, request: { ...pair!.request, timeout_ms: 1000 } }],
-      });
-      expect(byName(results, "bigbadbots_timing")[0]).toMatchObject({
-        severity: "warn",
-        message: expect.stringContaining("100ms per-tick deadline"),
-      });
-      const { message } = byName(results, "bigbadbots_timing")[0]!;
-      expect(message).toContain(
-        "spends your time bank, which is per match and never refills between rounds",
-      );
-      expect(message).not.toContain("round's time bank");
+      return byName(await runBigBadBotsChecks(new Timed()), "bigbadbots_timing")[0]!;
     } finally {
       vi.useRealTimers();
     }
+  }
+
+  it.each([
+    [200, "pass"], // over the rule set's 100 ms, inside the platform's window
+    [250, "pass"],
+    [290, "warn"], // 64 ticks take 2,560 ms of the bank
+    [310, "fail"], // they need 3,840 ms, more than the bank holds
+  ])("runs the ticks on the platform's clock: %i ms each", async (ms, expected) => {
+    const { severity, message } = await timingWhenActTakes(() => ms);
+    expect(severity).toBe(expected);
+    if (severity !== "pass") expect(message).toMatch(/250ms.*3000ms/);
+  });
+
+  it("spends the time bank over the ticks", async () => {
+    const [first, second] = await loadBigBadBotsFixtures("act");
+    const slow = new Set([first!.request.request_id]);
+    const takes = (state: FightState) => (slow.has(state.requestId) ? 2000 : 1);
+    expect(await timingWhenActTakes(takes)).toMatchObject({
+      severity: "warn",
+      message: expect.stringContaining("1 times in 64 ticks (slowest 2000ms) and left 1250 of"),
+    });
+    slow.add(second!.request.request_id); // alone it would fit too
+    expect(await timingWhenActTakes(takes)).toMatchObject({
+      severity: "fail",
+      message: expect.stringContaining("timeout_ms 1 times"),
+    });
+  });
+
+  it("does not fail a bot that watches its bank", async () => {
+    const banks: number[] = [];
+    const { severity } = await timingWhenActTakes(({ clock }) => {
+      banks.push(clock!.myBankMs);
+      return clock!.windowMs + Math.floor(clock!.myBankMs / 2);
+    });
+    expect(severity).toBe("warn");
+    expect(banks[0]).toBe(3000);
+    expect(banks[1]).toBe(1500);
+    expect(banks.at(-1)).toBeLessThan(10);
   });
 
   it("accepts a plain decide() bot (validate --game bigbadbots)", async () => {
