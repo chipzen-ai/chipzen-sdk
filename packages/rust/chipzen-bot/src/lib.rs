@@ -44,6 +44,9 @@
 //!
 //! [`docs/protocol/`]: https://github.com/chipzen-ai/chipzen-sdk/tree/main/docs/protocol
 
+// They panic when the output is closed, which would end a match. Use `log_line!`.
+#![deny(clippy::print_stderr, clippy::print_stdout, clippy::dbg_macro)]
+
 /// Compiles the Rust in the Big Bad Bots guides. `cargo test` in the repo runs
 /// this; the published crate has neither file.
 #[cfg(doctest)]

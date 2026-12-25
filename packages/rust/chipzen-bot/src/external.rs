@@ -54,6 +54,7 @@ use crate::error::Error;
 use crate::lobby_challenges::{ChallengeDesk, INBOUND_CHALLENGES};
 use crate::lobby_liveness::{lobby_silence_log, LobbyLiveness, LobbySilenceTimeout};
 use crate::lobby_retry::{cause_of_error, Cause, LobbyClose, LobbyRetry};
+use crate::replaced::log_line;
 use crate::retry::RetryPolicy;
 use async_trait::async_trait;
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -629,7 +630,7 @@ where
         let error = match run {
             Ok(LobbyStatus::Stopped) => break,
             Ok(LobbyStatus::Evicted) => {
-                eprintln!("chipzen-sdk: lobby: evicted (replaced by a newer connection)");
+                log_line!("chipzen-sdk: lobby: evicted (replaced by a newer connection)");
                 break;
             }
             Ok(LobbyStatus::Closed) => None,
@@ -657,7 +658,7 @@ where
             giveup = Some(lobby_giveup(&retry, &close, error));
             break;
         };
-        eprintln!(
+        log_line!(
             "chipzen-sdk: lobby: not connected ({}); trying again in {:.1}s (attempt {})",
             error.map_or_else(|| close.text(), |e| e.to_string()),
             wait.as_secs_f64(),
@@ -801,7 +802,7 @@ where
                 if let Some(answer) = answer {
                     let answer: Value = answer;
                     if writer.send(answer.to_string()).await.is_err() {
-                        eprintln!(
+                        log_line!(
                             "chipzen-sdk: lobby: challenge {}: the connection closed before \
                              the answer was sent",
                             answer["challenge_id"]
@@ -820,7 +821,7 @@ where
             // handshake the dead peer would never answer.
             Err(_elapsed) => {
                 if liveness.expired() {
-                    eprintln!("{}", lobby_silence_log(liveness.silent_for()));
+                    log_line!("{}", lobby_silence_log(liveness.silent_for()));
                     return Ok(LobbyStatus::Closed);
                 }
                 continue;
@@ -854,7 +855,7 @@ where
                 if close.established.is_none() {
                     close.established = Some(tokio::time::Instant::now());
                     if after_failure {
-                        eprintln!("chipzen-sdk: lobby: connected again");
+                        log_line!("chipzen-sdk: lobby: connected again");
                     }
                     desk = challenges.filter(|_| offers(&msg, INBOUND_CHALLENGES));
                     let declared: &[&str] = match desk {
@@ -1144,18 +1145,18 @@ where
                     Err(e @ Error::BotDecision(_)) => return Err(e),
                     // The seat is held by another connection — never reconnect.
                     Err(e @ Error::SeatReplaced) => {
-                        eprintln!("{}", seat_replaced_log(match_id));
+                        log_line!("{}", seat_replaced_log(match_id));
                         return Err(e);
                     }
                     // A terminal 4xxx close (4013, ...): a reconnect would be
                     // refused the same way. Surface it, never reconnect.
                     Err(e @ Error::ProtocolClose { .. }) => {
-                        eprintln!("{}", protocol_close_log(match_id, &e));
+                        log_line!("{}", protocol_close_log(match_id, &e));
                         return Err(e);
                     }
                     // The server would refuse the next connection too.
                     Err(e @ (Error::GameUnsupported { .. } | Error::ConnectionLost)) => {
-                        eprintln!("{}", match_over_log(match_id, &e));
+                        log_line!("{}", match_over_log(match_id, &e));
                         return Err(e);
                     }
                     // Transport/protocol error mid-session — try to resume.

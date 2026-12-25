@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Big Bad Bots: the default sent after an `action_rejected` repeats the tick before**
   the rejected one, not the rejected answer. The platform sends no `action_rejected` for
   this game today.
+- **A bot keeps playing when its output is closed**, for example after
+  `node bot.js 2>&1 | head`. The next log line, the SDK's or the bot's own, ended
+  the process in the middle of the match. Such a line is lost now, nothing else.
 - **The npm package contains the LICENSE file.**
 - **`validate` warns when the image seems to lack a file the bot imports**
   (`image_files`). A bot split into `bot.js` and `strategy.js` passed, and its image

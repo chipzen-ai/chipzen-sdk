@@ -26,7 +26,9 @@ const SECRET_LENGTH: usize = 8;
 /// Folders, which belong in a message such as "No such file".
 const NOT_SECRET: &[&str] = &["HOME", "PWD", "OLDPWD"];
 
-/// `eprintln!` that does not panic when stderr is closed.
+/// `eprintln!` that does not panic when stderr is closed. The library logs with
+/// nothing else: a panic on a log line ends the match, and in the lobby all of
+/// them. `lib.rs` denies the clippy lints for the usual macros.
 macro_rules! log_line {
     ($($text:tt)*) => {{
         use std::io::Write;

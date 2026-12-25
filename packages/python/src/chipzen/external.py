@@ -68,6 +68,7 @@ from chipzen.client import (
     own_games,
 )
 from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError
+from chipzen.closed_output import survive_closed_output
 from chipzen.config import ChipzenConfig, load_chipzen_config, resolve_token
 from chipzen.connect import EnvName, connect_to_chipzen
 from chipzen.lobby_challenges import (
@@ -1075,6 +1076,7 @@ async def run_external_bot(
             reached at all within the retry budget, or the connection was lost
             and ``max_reconnect_attempts`` is 0.
     """
+    survive_closed_output()
     if config is None:
         config = load_chipzen_config()
 
