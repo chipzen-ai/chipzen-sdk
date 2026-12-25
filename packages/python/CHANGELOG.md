@@ -73,6 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`state.time_left_ms()` for chess and Fog of War**: how much of this move's time (the
+  free window and your bank) is left right now, as in Big Bad Bots. The bot's
+  `send_margin_ms` is part of it, so a search has to stop above that. CHESS-BOTS.md
+  section 3 has an example.
 - **`run_external_bot` tells the lobby which games the bot plays**
   (`supported_games` in the lobby client `hello`), so the platform can refuse a
   match your client cannot play before it starts. A `ChessBot`, `FogOfWarBot` or
