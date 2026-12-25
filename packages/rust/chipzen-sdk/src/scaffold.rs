@@ -305,7 +305,7 @@ mod tests {
 "#;
 
 const GITIGNORE_TEMPLATE: &str =
-    "target/\nCargo.lock\n.env\n.env.*\n.DS_Store\n# Never commit your external-API token.\nchipzen.toml\n";
+    "target/\nCargo.lock\n*.tar.gz\n.env\n.env.*\n.DS_Store\n# Never commit your external-API token.\nchipzen.toml\n";
 
 const DOCKERIGNORE_TEMPLATE: &str =
     "target/\n.git/\n.gitignore\n.env\n.env.*\n*.md\nREADME*\nLICENSE*\n.DS_Store\n";
@@ -322,7 +322,8 @@ const DOCKERFILE_TEMPLATE: &str = r#"# syntax=docker/dockerfile:1.7
 # binary in the runtime stage. The runtime image contains no readable
 # Rust source for your strategy code — only the stripped binary.
 #
-# See ../../IP-PROTECTION.md for what this protects (and what it doesn't).
+# See https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/rust/IP-PROTECTION.md
+# for what this protects (and what it doesn't).
 #
 # Build:   docker build --platform linux/amd64 -t my-bot:test .
 # Export:  docker save my-bot:test | gzip > my-bot.tar.gz
@@ -403,6 +404,7 @@ ENTRYPOINT ["dumb-init", "/bot/bot"]
 pub const _DOCKERFILE_TEMPLATE_FOR_TEST: &str = DOCKERFILE_TEMPLATE;
 
 fn readme_template(name: &str) -> String {
+    let image = name.to_lowercase(); // Docker refuses capitals in an image name
     format!(
         r#"# {name}
 
@@ -435,8 +437,8 @@ Build and export the upload tarball (on Windows, run the `docker save` line in G
 Bash or WSL: PowerShell corrupts the archive):
 
 ```bash
-docker build --platform linux/amd64 -t {name}:v1 .
-docker save {name}:v1 | gzip > {name}.tar.gz
+docker build --platform linux/amd64 -t {image}:v1 .
+docker save {image}:v1 | gzip > {name}.tar.gz
 ```
 
 Then upload via the Chipzen platform UI.

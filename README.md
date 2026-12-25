@@ -21,7 +21,7 @@ libraries** for Python, JavaScript and Rust, the **wire protocol spec**, a
 | No-Limit Hold'em (heads-up and multi-way) | Live | Yes | Yes | Yes |
 | 2-7 Triple Draw | Live | Yes | Yes | Yes |
 | Pineapple OFC | Live | Yes | Yes | Yes |
-| Big Bad Bots (robot fighting) | Beta (draft spec) | Yes | Yes | Later |
+| Big Bad Bots (robot fighting) | Beta (draft spec) | Yes | Yes | Yes, after 0.7.0 |
 | Chess | Beta | Yes, from 0.8.0 | Later | Later |
 | Fog of War | Beta | Yes, from 0.8.0 | Later | Later |
 
@@ -36,16 +36,20 @@ Declaring the games on the connection (the client `hello`'s
 `supportedGames: [...]` and Rust `supported_games: Some(vec![...])`.
 
 **Building a Big Bad Bots bot?** Start at
-[`docs/BIGBADBOTS-QUICKSTART.md`](docs/BIGBADBOTS-QUICKSTART.md) (Python) or
+[`docs/BIGBADBOTS-QUICKSTART.md`](docs/BIGBADBOTS-QUICKSTART.md) (Python),
 [`docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md`](docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md)
-(JavaScript). One command creates the project, in the releases after `chipzen-bot`
-0.10.0 and `@chipzen-ai/bot` 0.8.1: `chipzen-sdk init my-bot --template bigbadbots`
-(Python) or `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots`
-(JavaScript). Coding agents:
+(JavaScript) or
+[`docs/BIGBADBOTS-QUICKSTART-RUST.md`](docs/BIGBADBOTS-QUICKSTART-RUST.md) (Rust).
+One command creates the project, in the releases after Python 0.10.0, JavaScript 0.8.1
+and Rust 0.7.0: `chipzen-sdk init my-bot --template bigbadbots` (Python and Rust) or
+`npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots` (JavaScript).
+Coding agents:
 [`packages/python/starters/bigbadbots/AGENTS.md`](packages/python/starters/bigbadbots/AGENTS.md)
-(Python) and
+(Python),
 [`packages/javascript/starters/bigbadbots/AGENTS.md`](packages/javascript/starters/bigbadbots/AGENTS.md)
-(JavaScript) are build guides written for you, and [`llms.txt`](llms.txt)
+(JavaScript) and
+[`packages/rust/starters/bigbadbots/AGENTS.md`](packages/rust/starters/bigbadbots/AGENTS.md)
+(Rust) are build guides written for you, and [`llms.txt`](llms.txt)
 indexes the docs for them.
 
 **Building a chess or Fog of War bot?** Start at

@@ -242,11 +242,12 @@ fn run_init(name: &str, parent_dir: Option<PathBuf>, bigbadbots: bool) -> Result
     println!("  chipzen-sdk validate .");
     println!();
     println!("Then upload it, and the platform runs it:");
-    println!("  docker build --platform linux/amd64 -t {name}:v1 .");
+    let image = name.to_lowercase(); // Docker refuses capitals in an image name
+    println!("  docker build --platform linux/amd64 -t {image}:v1 .");
     println!(
         "  # On Windows, run the next line in Git Bash or WSL: PowerShell corrupts the archive."
     );
-    println!("  docker save {name}:v1 | gzip > {name}.tar.gz");
+    println!("  docker save {image}:v1 | gzip > {name}.tar.gz");
     println!("  # Upload {name}.tar.gz through the Chipzen web UI. See README.md.");
     println!();
     if bigbadbots {

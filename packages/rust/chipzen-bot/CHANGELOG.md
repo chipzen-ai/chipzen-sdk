@@ -13,9 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Big Bad Bots** (#155). Implement `BigBadBotsBot`: `act()` for the fight, and
   optionally `choose_body()`, `bid()` and `fit()`, which default to the protocol's own
   answers. Start it in its wrapper, `run_bot(&url, BigBadBots(my_bot), options)` or
-  `run_external_bot(|| BigBadBots(MyBot), options)`; the game is declared for you. The SDK keeps the clock of every request, answers pings while your
-  bot thinks, and sends the protocol's default when an answer is late or malformed, or
-  a method panics. The server does not ask again after a malformed answer: in a fight it
+  `run_external_bot(|| BigBadBots(MyBot), options)`; the game is declared for you.
+  Remote play is not open for this game yet: for now, upload your bot as an image. The
+  SDK keeps the clock of every request, answers pings while your bot thinks, and sends
+  the protocol's default when an answer is late or malformed, or a method panics. The server does not ask again after a malformed answer: in a fight it
   plays `idle`, and a bot that was blocking drops its guard. After a reconnect the SDK
   sends the same answer again. In remote play a match connection that is
   dead without being closed is noticed within 10 s and opened again, because the clock
@@ -57,6 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`ActionKind` can no longer be cast with `as`** (`kind as usize`), because the new
+  `ActionKind::Act` carries the fight action. Use a `match`, or `kind.as_str()` as the key.
 - **Needs Rust 1.88 or newer**, instead of 1.75: packages the SDK depends on need it, so
   a fresh build with an older Rust already failed. Run `rustup update`.
 - **`run_conformance_checks` has a fifth scenario, `three_player_table`** (#369): one
