@@ -692,11 +692,12 @@ async def _session_loop(
         ``arrived_at`` is the :func:`time.monotonic` value when it was received.
         """
         nonlocal step_arrived_at
-        step_arrived_at = arrived_at
         request_id = request.get("request_id")
         seat.asked_id = request_id
         has_id = isinstance(request_id, str)
         repeated = has_id and request_id in asked
+        if not repeated:
+            step_arrived_at = arrived_at
         if has_id:
             asked.add(str(request_id))
         if has_id and not repeated and seat.answered(request_id):

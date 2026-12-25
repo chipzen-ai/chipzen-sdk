@@ -192,7 +192,7 @@ class TimedSearch(ChessBot):
             score = self.score(state, move)
             if best_score is None or score > best_score:
                 best, best_score = move, score
-        return best
+        return best  # the first legal move if there was no time at all
 
     def score(self, state, move):
         return 0  # your evaluation of one move

@@ -81,24 +81,43 @@ async def test_in_a_match_it_counts_from_the_arrival(game, parse, base, monkeypa
     assert 0 < left[1] <= 2900
 
 
-async def test_the_guides_search_stops_in_time_and_keeps_the_bank(caplog):
+@pytest.mark.parametrize(("window_ms", "bank_ms"), [(400, 5000), (400, 0)])
+def test_the_guides_search_stops_in_time_and_keeps_the_bank(monkeypatch, window_ms, bank_ms):
     (code,) = re.findall(r"```python\n([^`]+class TimedSearch[^`]+)```", GUIDE.read_text("utf-8"))
     names: dict = {}
     exec(code, names)  # noqa: S102 - our own guide
+    now = [1000.0]
+    monkeypatch.setattr(chipzen.chess, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
     scored: list[str] = []
 
     class Slow(names["TimedSearch"]):
         def score(self, state, move):
             scored.append(move)
-            time.sleep(0.03)
+            now[0] += 0.03
             return len(scored)  # the last one scored is the best
 
-    request = test_chess._with_clock(test_chess._requests()[0], 400, 5000)
-    legal = request["state"]["legal_moves"]
-    assert len(legal) * 30 > 400  # it cannot score them all in the window
-    started = time.monotonic()
-    ws, _ = await test_chess._play(Slow(), test_chess._session(request))
-    assert time.monotonic() - started < 0.4
-    assert 0 < len(scored) < len(legal)
-    assert test_chess._moves_sent(ws) == [scored[-1]]
-    assert "sending" not in caplog.text  # no fallback
+    request = test_chess._with_clock(test_chess._requests()[0], window_ms, bank_ms)
+    state = parse_chess_turn_request(request)
+    bot = Slow()
+    assert bot.decide(state).params == {"move": scored[-1]}
+    assert 1 < len(scored) < len(state.legal_moves)
+    assert state.time_left_ms() >= bank_ms + bot.send_margin_ms
+
+
+async def test_a_request_that_comes_twice_does_not_restart_the_count():
+    left: list[int] = []
+
+    class Bot(ChessBot):
+        def choose_move(self, state):
+            time.sleep(0.1)
+            return state.legal_moves[1]
+
+        def fallback_move(self, state):
+            left.append(state.time_left_ms())
+            return state.legal_moves[0]
+
+    request = test_chess._with_clock(test_chess._requests()[0], 1000, 2000)
+    rejection = test_chess._rejection(request)
+    await test_chess._play(Bot(), test_chess._session(request, request, rejection))
+    assert len(left) == 1
+    assert 0 < left[0] <= 2900

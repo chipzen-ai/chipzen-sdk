@@ -240,9 +240,12 @@ class _AnswerClock:
         """How much of ``timeout_ms`` is left now, in whole milliseconds, never below 0.
 
         That is what is left of the free window and your bank together, counted
-        on a monotonic clock from when the SDK received this request. The
-        network's way there and back is not in it: the server's count started
-        when it sent the request, and runs until your answer is there.
+        on a monotonic clock from when the SDK received this request. A request
+        sent again after a reconnect counts from its new arrival. The network's
+        way there and back is not in it: the server's count started when it sent
+        the request, and runs until your answer is there. A request that comes in
+        while one of your hooks blocks the SDK is only seen after the hook, and
+        the value is then too high by that wait.
 
         The bot's ``send_margin_ms`` (150 by default) **is** in it: the SDK
         stops waiting for ``choose_move`` when that much is left, and sends the
