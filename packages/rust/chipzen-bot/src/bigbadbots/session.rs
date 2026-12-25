@@ -8,12 +8,12 @@
 //! answer. So the answer is kept and sent again, and a decision still running
 //! is waited for, never started twice.
 
+use super::bot::{ask, malformed};
 use super::config::BigBadBotsGameConfig;
 use super::rules::{rule_set_warnings, RuleSet};
 use super::state::{parse_arrived, Arrival, BigBadBotsTurnState, FightAction, MatchContext};
 use super::wire::StateParseError;
-use super::{bot::malformed, fallback_action, STATE_SHAPE};
-use crate::bot::Bot;
+use super::{fallback_action, BigBadBotsBot, STATE_SHAPE};
 use crate::client::{
     call_hook, handshake, panic_message, send_turn_action, FallbackAction, MessageReader,
     MessageWriter, SessionContext, CLOSE_REPLACED_BY_NEW_CONNECTION, REPLACED_BY_NEW_CONNECTION,
@@ -21,7 +21,9 @@ use crate::client::{
 use crate::close_codes::terminal_close_of;
 use crate::error::Error;
 use crate::models::Action;
+use crate::play::Player;
 use crate::replaced::{log_line, without_panic_message, ReplacedAnswers};
+use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::{HashSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -73,7 +75,7 @@ enum Job {
     },
 }
 
-fn work<B: Bot>(
+fn work<B: BigBadBotsBot>(
     mut bot: B,
     safe_mode: bool,
     todo: jobs::Receiver<Job>,
@@ -105,9 +107,9 @@ fn work<B: Bot>(
             } => {
                 let decided = catch_unwind(AssertUnwindSafe(|| {
                     if show_panic {
-                        bot._decide_bigbadbots(&state)
+                        ask(&mut bot, &state)
                     } else {
-                        without_panic_message(|| bot._decide_bigbadbots(&state))
+                        without_panic_message(|| ask(&mut bot, &state))
                     }
                 }));
                 let _ = reply.send(decided.map_err(|payload| panic_message(payload.as_ref())));
@@ -142,7 +144,7 @@ struct Decision {
 }
 
 /// What the client keeps of one match while its connection changes.
-pub(crate) struct Seat {
+pub struct Seat {
     todo: jobs::Sender<Job>,
     /// Panics in hooks, without `safe_mode`.
     failures: mpsc::UnboundedReceiver<Error>,
@@ -163,7 +165,7 @@ pub(crate) struct Seat {
     /// What `last_fight` was before the last answer, in case that is rejected.
     fight_before: Option<(i64, FightAction)>,
     /// Whether the current connection brought a request not seen before.
-    pub(crate) progressed: bool,
+    progressed: bool,
 }
 
 /// A message's `game_config`. An unreadable `response_clock` must not cost the
@@ -189,7 +191,7 @@ fn read_game_config(message: &Value) -> Result<BigBadBotsGameConfig, StateParseE
 
 impl Seat {
     /// Start the bot's thread.
-    pub(crate) fn new<B: Bot>(bot: B, safe_mode: bool) -> Result<Self, Error> {
+    pub(crate) fn new<B: BigBadBotsBot>(bot: B, safe_mode: bool) -> Result<Self, Error> {
         let (todo, jobs) = jobs::channel();
         let (failed, failures) = mpsc::unbounded_channel();
         std::thread::Builder::new()
@@ -413,10 +415,29 @@ impl<R: MessageReader, W: MessageWriter> Link<'_, R, W> {
     }
 }
 
+#[async_trait]
+impl Player for Seat {
+    const OWN_CLOCK: bool = true;
+
+    fn progressed(&mut self) -> bool {
+        std::mem::take(&mut self.progressed)
+    }
+
+    async fn session<R: MessageReader, W: MessageWriter>(
+        &mut self,
+        reader: &mut R,
+        writer: &mut W,
+        ctx: &SessionContext,
+    ) -> Result<Option<Value>, Error> {
+        let mut replaced = ReplacedAnswers::new(ctx.token.as_deref(), ctx.ticket.as_deref());
+        run(reader, writer, self, ctx, &mut replaced).await
+    }
+}
+
 /// Play one connection of a match: handshake, then the message loop until
 /// `match_end`. The return values are those of
 /// [`_run_session`](crate::client::_run_session).
-pub(crate) async fn run<R: MessageReader, W: MessageWriter>(
+async fn run<R: MessageReader, W: MessageWriter>(
     reader: &mut R,
     writer: &mut W,
     seat: &mut Seat,

@@ -22,8 +22,8 @@ only what is different in Rust. For the rest, read:
 
 ## 1. Create your bot
 
-You need **Rust** (stable, with cargo), **Docker** and a **Chipzen account**. On
-Debian and Ubuntu, first run
+You need **Rust 1.88** or newer (run `rustup update`), **Docker** and a
+**Chipzen account**. On Debian and Ubuntu, first run
 `sudo apt install build-essential pkg-config libssl-dev`.
 
 ```bash
@@ -70,6 +70,10 @@ impl BigBadBotsBot for MyFighter {
 
 `choose_body` and `fit` have defaults too: the first body on the offer, and each slot
 filled with the first part that fits.
+
+`src/main.rs` starts the bot in its wrapper, `BigBadBots(MyFighter)`, with `run_bot` or
+`run_external_cli`. Without the wrapper it does not compile: a bare bot there is a poker
+bot, the `Bot` trait.
 
 **Read every number from `state.rules`**, never hard-code one. The sections every bot
 needs are typed; `params` is the full table. `rules` is `None` only when the table could

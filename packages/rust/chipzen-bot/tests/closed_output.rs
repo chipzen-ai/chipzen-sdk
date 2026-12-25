@@ -7,9 +7,9 @@
 use async_trait::async_trait;
 use chipzen_bot::bigbadbots::{load_fixtures, FightAction, FightState};
 use chipzen_bot::{
-    run_bot, run_external_with_transport, Action, BigBadBotsBot, Bot, ChipzenConfig, Error,
-    GameState, InboundChallenge, LobbySilenceTimeout, LobbyTransport, MessageReader, MessageWriter,
-    RetryPolicy, RunBotOptions, RunExternalOptions,
+    run_bot, run_external_with_transport, Action, AnyBot, BigBadBots, BigBadBotsBot, Bot,
+    ChipzenConfig, Error, GameState, InboundChallenge, LobbySilenceTimeout, LobbyTransport,
+    MessageReader, MessageWriter, RetryPolicy, RunBotOptions, RunExternalOptions,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -304,7 +304,7 @@ fn actions(frames: &[Value]) -> Vec<&str> {
 /// Play these connections with `run_bot`: its result, and the frames the bot
 /// sent on each.
 async fn play(
-    bot: impl Bot,
+    bot: impl AnyBot,
     connections: Vec<Vec<Step>>,
 ) -> (Result<Option<Value>, Error>, Vec<Vec<Value>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -385,13 +385,17 @@ async fn a_whole_poker_match() {
 async fn a_whole_big_bad_bots_match() {
     with_closed_output("a_whole_big_bad_bots_match", async {
         let (connections, expected) = fight_match();
-        let (result, sent) = play(Fighter, connections).await;
+        let (result, sent) = play(BigBadBots(Fighter), connections).await;
         assert_eq!(result.unwrap().unwrap()["type"], "match_end");
         assert_eq!([actions(&sent[0]), actions(&sent[1])], expected);
 
-        let (result, _) = play(Fighter, vec![vec![hello()]]).await;
+        let (result, _) = play(BigBadBots(Fighter), vec![vec![hello()]]).await;
         assert!(matches!(result, Ok(None)), "{result:?}");
-        let (result, _) = play(Fighter, vec![vec![fight_hello(), unsupported()]]).await;
+        let (result, _) = play(
+            BigBadBots(Fighter),
+            vec![vec![fight_hello(), unsupported()]],
+        )
+        .await;
         assert!(
             matches!(result, Err(Error::GameUnsupported { .. })),
             "{result:?}"
@@ -572,7 +576,7 @@ fn challenge(id: &str, expires_in_seconds: f64, auto_accepted: bool) -> Step {
 
 /// Play what the platform offers until it evicts the bot. Returns which
 /// matches came to a `match_end`.
-async fn play_remotely<B: Bot>(
+async fn play_remotely<B: AnyBot>(
     platform: &Arc<Platform>,
     factory: impl Fn() -> B + Send + Sync + 'static,
 ) -> HashMap<String, bool> {
@@ -689,7 +693,7 @@ async fn a_remote_big_bad_bots_bot_whose_lobby_reconnects() {
         long[1].insert(1, Lobbies(2));
         let refused = vec![fight_hello(), unsupported()];
         let platform = platform(lobby, vec![("m1", long), ("unsupported", vec![refused])]);
-        let results = play_remotely(&platform, || Fighter).await;
+        let results = play_remotely(&platform, || BigBadBots(Fighter)).await;
         let expected_results = [("m1", true), ("unsupported", false)];
         assert_eq!(
             results,
