@@ -15,9 +15,15 @@ import {
   parseBigBadBotsTurnRequest,
   StateParseError,
 } from "./bigbadbots.js";
-import { BigBadBotsBot, fallbackAction, isAnswerShaped } from "./bigbadbots_bot.js";
+import {
+  _checkedAnswer,
+  type _WireAnswer,
+  BigBadBotsBot,
+  fallbackAction,
+} from "./bigbadbots_bot.js";
 import type { Bot } from "./bot.js";
 import { _protocolCloseFor, _protocolCloseLog, ProtocolCloseError } from "./close_codes.js";
+import { _surviveClosedOutput } from "./closed_output.js";
 import {
   _turnSeatContext,
   Action,
@@ -165,6 +171,7 @@ export async function runBot(
   bot: Bot,
   options: RunBotOptions = {},
 ): Promise<Record<string, unknown> | null> {
+  _surviveClosedOutput();
   const matchId = options.matchId ?? _extractMatchId(url);
   const token = options.token ?? null;
   const ticket = options.ticket ?? null;
@@ -182,6 +189,7 @@ export async function runBot(
   // meant a server that accepts and then closes before its hello was retried
   // forever (chipzen-sdk#244).
   let retries = 0;
+  const bigBadBots = new _BigBadBotsSeat();
   for (;;) {
     let ws: WebSocket | null = null;
     let progressed = false;
@@ -199,6 +207,7 @@ export async function runBot(
         clientVersion,
         safeMode,
         supportedGames: options.supportedGames ?? null,
+        bigBadBots,
         onProgress: () => {
           progressed = true;
         },
@@ -271,6 +280,11 @@ interface SessionContext {
    * whether a later drop gets a fresh retry budget.
    */
   onProgress?: () => void;
+  /**
+   * What a Big Bad Bots match keeps across its connections: pass the same one
+   * to every session of a match. Without it the session starts afresh.
+   */
+  bigBadBots?: _BigBadBotsSeat;
 }
 
 /**
@@ -474,7 +488,7 @@ export async function _runSession(
 
   const replaced = new ReplacedAnswers([ctx.token, ctx.ticket]);
   const bbb = isBigBadBots
-    ? new _BigBadBotsTurns(ws, bot, reader, ctx.matchId, safeMode, replaced)
+    ? new _BigBadBotsTurns(ws, bot, reader, ctx.matchId, safeMode, replaced, ctx.bigBadBots)
     : null;
 
   // --- Message loop -----------------------------------------------------
@@ -685,19 +699,39 @@ export async function _runSession(
 // ---------------------------------------------------------------------------
 
 /**
+ * What the client remembers of one Big Bad Bots match while its connection
+ * changes: one per match, never shared between two. After a reconnect the server
+ * sends the pending request again, with the same `request_id` and the time left,
+ * because it never read the answer. So the answer is kept and sent again.
+ */
+export class _BigBadBotsSeat {
+  /** The last request answered, while an `action_rejected` for it can be retried. */
+  request: Record<string, unknown> | null = null;
+  /** The last answer, and the request it is for. */
+  answer: { requestId: unknown; wire: _WireAnswer } | null = null;
+  /** The time the last answer took, until the bot's hook was told. */
+  unreportedMs: number | null = null;
+  /**
+   * The previous fight action, as applied, keyed by round: the server's
+   * default for a missed tick repeats it if it was block/move_in/move_out
+   * and resets every round (protocol section 3.5).
+   */
+  lastFight: { round: unknown; action: string | null } = { round: null, action: null };
+  /** What `lastFight` was before the last answer, in case that is rejected. */
+  fightBefore: { round: unknown; action: string | null } = this.lastFight;
+}
+
+/**
  * The Big Bad Bots side of one session: only used when the server hello
  * declares `state_shape: "bigbadbots"`. Exported for tests; not part of the
  * supported API.
  */
 export class _BigBadBotsTurns {
   /**
-   * The previous fight action, as applied, keyed by round: the server's
-   * default for a missed tick repeats it if it was block/move_in/move_out
-   * and resets every round (protocol section 3.5).
+   * The requests this connection has received. One the bot has answered comes
+   * again on a new connection because the answer never arrived.
    */
-  private lastFight: { round: unknown; action: string | null } = { round: null, action: null };
-  /** The last request answered, kept so an `action_rejected` for it can be retried with its default. */
-  private lastRequest: Record<string, unknown> | null = null;
+  private readonly asked = new Set<string>();
 
   constructor(
     private readonly ws: WebSocket | SessionWebSocket,
@@ -706,26 +740,26 @@ export class _BigBadBotsTurns {
     private readonly matchId: string,
     private readonly safeMode: boolean,
     private readonly replaced: ReplacedAnswers = new ReplacedAnswers(),
+    private readonly seat: _BigBadBotsSeat = new _BigBadBotsSeat(),
   ) {}
 
   private previousFightAction(request: Record<string, unknown>): string | null {
     const state = request.state as Record<string, unknown> | undefined;
     const round = state && typeof state === "object" ? state.round : undefined;
-    if (this.lastFight.round !== null && this.lastFight.round === round) {
-      return this.lastFight.action;
-    }
+    const { lastFight } = this.seat;
+    if (lastFight.round !== null && lastFight.round === round) return lastFight.action;
     return null;
   }
 
   /** The protocol default for a request, in place of an answer of the bot's. */
-  private replacement(request: Record<string, unknown>): { action: Action | null; sent: string } {
-    const action = fallbackAction(request, this.previousFightAction(request));
+  private replacement(request: Record<string, unknown>): { action: _WireAnswer | null; sent: string } {
+    const action = fallbackAction(request, this.previousFightAction(request))?.toWire() ?? null;
     return { action, sent: action?.action ?? "nothing" };
   }
 
-  private fallback(request: Record<string, unknown>, why: string): Action | null {
+  private fallback(request: Record<string, unknown>, why: string): _WireAnswer | null {
     const { action } = this.replacement(request);
-    const sent = action ? JSON.stringify(action.toWire()) : "(none: the server applies its own)";
+    const sent = action ? JSON.stringify(action) : "(none: the server applies its own)";
     console.warn(
       `chipzen-sdk: Big Bad Bots request ${String(request.request_id)}: ${why}; ` +
         `sending the protocol default ${sent}`,
@@ -738,8 +772,8 @@ export class _BigBadBotsTurns {
    *
    * Never sends a silent wrong action. The default (section 3.5) replaces
    * the bot's answer, and stderr says so, when the payload fails to parse,
-   * `decide` throws (`safeMode`), `decide` returns something that is not
-   * one of `valid_actions`, or the request already waited out its budget
+   * `decide` throws (`safeMode`), `decide` returns something malformed
+   * ({@link _checkedAnswer}), or the request already waited out its budget
    * (`timeout_ms` less {@link BIGBADBOTS_SEND_MARGIN_MS}) behind earlier
    * work, in which case the bot is not called. `decide` is synchronous and
    * cannot be interrupted, so an answer that comes back past its budget is
@@ -748,7 +782,7 @@ export class _BigBadBotsTurns {
    * failure, a throw or a malformed answer is a {@link BotDecisionError}; a
    * slow answer is not.
    */
-  decide(request: Record<string, unknown>): { action: Action | null; latencyMs: number } {
+  decide(request: Record<string, unknown>): { action: _WireAnswer | null; latencyMs: number } {
     const arrived = this.reader.receivedAt?.();
     const start = Date.now();
     const waited = arrived === undefined ? 0 : Math.max(start - arrived, 0);
@@ -772,11 +806,11 @@ export class _BigBadBotsTurns {
       return { action: this.fallback(request, why), latencyMs: elapsed() };
     }
 
-    let action: unknown;
+    let returned: unknown;
     try {
       // `Bot.decide` is typed for poker; at this table it takes the Big Bad
       // Bots model (`BigBadBotsBot.decide` accepts both).
-      action = (this.bot.decide as (s: unknown) => unknown).call(this.bot, state);
+      returned = (this.bot.decide as (s: unknown) => unknown).call(this.bot, state);
     } catch (err) {
       if (err instanceof BotDecisionError) throw err;
       if (!this.safeMode) {
@@ -787,9 +821,11 @@ export class _BigBadBotsTurns {
       return { action, latencyMs: elapsed() };
     }
 
-    if (!isAnswerShaped(action, state.validActions)) {
-      const what = action instanceof Action ? action.action : kindOf(action);
-      const message = `decide() returned ${what}, not one of ${state.validActions.join(", ")}`;
+    let action: _WireAnswer;
+    try {
+      action = _checkedAnswer(returned, state.validActions);
+    } catch (err) {
+      const message = `decide() returned ${(err as Error).message}`;
       if (!this.safeMode) throw new BotDecisionError(message);
       const { action: sentAction, sent } = this.replacement(request);
       this.replaced.report(message, sent);
@@ -807,21 +843,53 @@ export class _BigBadBotsTurns {
     return { action, latencyMs };
   }
 
-  /** Answer one `turn_request` (or a `reconnected.pending_request`). */
+  /**
+   * Answer one `turn_request` (or a `reconnected.pending_request`), or send its
+   * kept answer again.
+   */
   async answer(request: Record<string, unknown>): Promise<void> {
+    const { seat } = this;
+    const requestId = request.request_id;
+    if (typeof requestId === "string" && !this.asked.has(requestId)) {
+      this.asked.add(requestId);
+      if (seat.answer?.requestId === requestId) {
+        // With the time left now.
+        if (seat.request?.request_id === requestId) seat.request = request;
+        await this.sendKept();
+        return;
+      }
+    }
     const { action, latencyMs } = this.decide(request);
-    this.lastRequest = request;
+    if (seat.request?.request_id !== requestId) seat.fightBefore = seat.lastFight;
+    seat.request = request;
     if (action === null) return;
+    // Kept before it is sent: a lost connection does not say what arrived.
+    this.keep(request, action);
+    seat.unreportedMs = latencyMs;
+    await this.sendKept();
+  }
+
+  /** `wire` is the answer to `request` from here on, and in a fight what the server repeats on the next miss. */
+  private keep(request: Record<string, unknown>, wire: _WireAnswer): void {
+    this.seat.answer = { requestId: request.request_id, wire };
     const state = request.state as Record<string, unknown> | undefined;
     if (state && typeof state === "object" && state.phase === "fight") {
-      this.lastFight = { round: state.round, action: action.action };
+      this.seat.lastFight = { round: state.round, action: wire.action };
     }
+  }
+
+  private async sendKept(): Promise<void> {
+    const { seat } = this;
+    if (seat.answer === null) return;
     await sendJson(this.ws, {
       type: "turn_action",
       match_id: this.matchId,
-      request_id: request.request_id, // MUST echo
-      ...action.toWire(),
+      request_id: seat.answer.requestId, // MUST echo
+      ...seat.answer.wire,
     });
+    const latencyMs = seat.unreportedMs;
+    if (latencyMs === null) return;
+    seat.unreportedMs = null;
     _callHook("onDecisionLatency", () => this.bot.onDecisionLatency(latencyMs), this.safeMode);
   }
 
@@ -836,20 +904,19 @@ export class _BigBadBotsTurns {
       `chipzen-sdk: action rejected (${String(msg.reason)}): ${String(msg.message ?? "")} -- ` +
         `${String(msg.remaining_ms ?? 0)}ms remaining`,
     );
-    const rejected = this.lastRequest;
+    const { seat } = this;
+    const rejected = seat.request;
     if (rejected === null || rejected.request_id !== requestId) {
       console.warn(`chipzen-sdk: no retry for rejected request ${String(requestId)}`);
       return;
     }
-    this.lastRequest = null;
+    seat.request = null;
+    // The default repeats the tick before this one, not the rejected answer.
+    seat.lastFight = seat.fightBefore;
     const retry = this.fallback(rejected, "the answer was rejected");
     if (retry === null) return;
-    await sendJson(this.ws, {
-      type: "turn_action",
-      match_id: this.matchId,
-      request_id: requestId,
-      ...retry.toWire(),
-    });
+    this.keep(rejected, retry);
+    await this.sendKept();
   }
 
   /**
@@ -859,9 +926,10 @@ export class _BigBadBotsTurns {
   noteTurnResult(msg: Record<string, unknown>): void {
     const details = msg.details as Record<string, unknown> | undefined;
     if (!details || typeof details !== "object" || details.phase !== "fight") return;
-    this.lastFight = {
-      round: "round" in details ? details.round : this.lastFight.round,
-      action: typeof details.action === "string" ? details.action : this.lastFight.action,
+    const { lastFight } = this.seat;
+    this.seat.lastFight = {
+      round: "round" in details ? details.round : lastFight.round,
+      action: typeof details.action === "string" ? details.action : lastFight.action,
     };
   }
 }

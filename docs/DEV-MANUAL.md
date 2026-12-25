@@ -1987,8 +1987,8 @@ What the class does for you:
   `state.rules` (§10.7). **If you override `on_match_start()` or
   `on_reconnected()`, call `super()` first**, or `state.rules` is `None`.
 - **Times every call** and sends the protocol default when your method is
-  late, raises (under `safe_mode`, the default), or returns something that is
-  not one of `valid_actions` (§10.3).
+  late, raises (under `safe_mode`, the default), or returns something that
+  does not have the shape of an answer to the call (§10.3).
 
 **Checking the seed** (releases after Python 0.9.0 and JavaScript 0.8.1).
 `self.game_config.seed_commitment` is the server's commitment to the match seed

@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`init --template bigbadbots`** writes the Big Bad Bots starter, Rusher (#155). Without
+  `--template`, `init` writes the poker starter as before. In the library,
+  `cli::Command::Init` has the new field `template` for it.
+- **`validate` checks a Big Bad Bots bot** (#155): that it has `fn act`, and that its
+  Dockerfile starts the bot through the platform's log-cap wrapper. The package check
+  plays it a recorded Big Bad Bots match.
+
 ### Fixed
 
 - **The package check fails a bot whose `decide()` panics** (#367). The SDK answers
@@ -20,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`validate --package-check` ends with exit code 1 when the check cannot run**
   (#372), for example without Docker, and says so. It ended with 0, which a script
   reads as passed. Without the option it is still a skip.
+- **The `src/main.rs` that `init` writes no longer uses `eprintln!`**, which panics when
+  stderr is closed and so could stop a remote bot before it played. In an older project,
+  write `let _ = writeln!(std::io::stderr(), "...");` instead, with `use std::io::Write;`.
 - The published crate contains the LICENSE file.
 - **`init` refuses a name that cargo refuses**: one that starts with a digit or a
   dash, and reserved names such as `fn` and `test`. With a digit
@@ -27,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`init`'s Dockerfile builds on Debian 12, the release it runs on.** It named
+  `rust:1-slim`, which has moved to Debian 13. That works for the starter, but a bot that
+  uses a newer system function would build and then not start. In an older project, change
+  the first `FROM` to `rust:1-slim-bookworm`.
 - **The package check also asks a question at a table of three players** (#369). It
   starts the bot a second time for it. A bot that panics with more than one opponent
   now fails.
