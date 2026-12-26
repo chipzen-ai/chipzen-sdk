@@ -902,7 +902,7 @@ Reconnecting is only possible when the server `hello` listed `reconnect` in `cap
 - Rate limiting counters are tracked per `participant_id`, not per connection. Counters survive reconnection.
 - The reconnection grace period starts when the server detects the disconnect. If the grace period expires, the participant forfeits.
 - Sequence numbers continue from the last value on the previous connection.
-- During the grace period, if it is the disconnected participant's turn, the turn timeout is paused only on the **first** reconnection per match. Subsequent reconnections do not pause the timer.
+- Reconnecting does not pause the turn clock. A turn that was waiting when the connection dropped can be held for a short time and is then sent again after the reconnect, with the same `request_id`. Do not count on extra time: the clock may start again or may have kept running, so answer at once. In turn-based games, turns that come up while the participant is away get the auto-action at once.
 
 ### 11.3 Reconnection Budget
 
@@ -935,7 +935,7 @@ If a bot message fails JSON parsing or schema validation, the server sends an `e
 
 1. Server detects WebSocket close or transport failure.
 2. Reconnection grace period begins.
-3. If the disconnected participant's turn is active, the turn timeout is paused.
+3. If the disconnected participant's turn is active, it is held for a short time where the match allows it, then auto-acted (section 11.2).
 4. If the grace period expires without reconnection, the participant forfeits all remaining rounds.
 5. Other participants are notified of the forfeit and the match continues or ends accordingly.
 
