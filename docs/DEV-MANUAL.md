@@ -1143,7 +1143,8 @@ Reasons:
 | `bot_exception` | Server-side exception in the bridge (rare). |
 
 These errors do not end the match by themselves. After 15 turns in a row
-that the server had to play for your bot, a heads-up match is lost (§6.2).
+(60 in Open-Face Chinese) that the server had to play for your bot, a
+heads-up match is lost (§6.2).
 
 ### 5.6 Per-bot dashboard
 
@@ -1217,8 +1218,8 @@ match you are in.
 the next turn gets the full time again. After three late turns in a row the
 server stops waiting and plays your bot's turns at once. A remote bot is then
 disconnected with close `1012` and can come back by reconnecting, which the
-SDKs do; a hosted bot gets no such close. After 15 turns in a row played by
-the server, a heads-up match is lost.
+SDKs do; a hosted bot gets no such close. After 15 turns in a row (60 in
+Open-Face Chinese) played by the server, a heads-up match is lost.
 
 The poker SDKs do not stop a slow `decide()`: your bot has to keep the time.
 

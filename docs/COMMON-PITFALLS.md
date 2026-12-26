@@ -114,8 +114,8 @@ see your bot check or fold.
 
 An answer that arrives after that is dropped. The next turn gets the full
 budget again. After three late turns in a row the server stops waiting for
-your bot and plays its turns at once; after 15 turns in a row played by the
-server, a heads-up match is lost. The poker SDKs do not cut off a slow
+your bot and plays its turns at once; after 15 turns in a row (60 in
+Open-Face Chinese) played by the server, a heads-up match is lost. The poker SDKs do not cut off a slow
 `decide()` for you.
 
 **How to detect.**
@@ -549,6 +549,8 @@ The server holds your seat for a while, so reconnect at once:
 - **Any other remote match:** 120 seconds per drop.
 - In both, at most 3 returns per match. Turns that come up while you are away
   are played for you.
+- **Chess, Fog of War and Big Bad Bots:** no turn is held and the clock runs on.
+  At most 5 returns per match.
 
 Details: `docs/EXTERNAL-API-BOT-PROTOCOL.md` §8.6.
 
@@ -559,7 +561,8 @@ Details: `docs/EXTERNAL-API-BOT-PROTOCOL.md` §8.6.
 - API log: `bot_connector_disconnected_midmatch` (this is the canonical
   `bot_errors` reason).
 - The match ends early as a loss for your bot: after 15 turns in a row
-  that the server had to play for it, a heads-up match is lost.
+  (60 in Open-Face Chinese) that the server had to play for it, a heads-up
+  match is lost.
 
 **How to fix.**
 
@@ -597,7 +600,8 @@ async def main(url, token):
 
 Key points:
 
-- Cap retries (3-5 is reasonable; the server accepts 3 returns per match).
+- Cap retries (3-5 is reasonable; the server accepts 3 returns per match,
+  5 in chess, Fog of War and Big Bad Bots).
 - Exponential backoff with a cap (don't hammer the server on
   back-to-back failures).
 - Reset the counter after a clean connect, otherwise the second drop in

@@ -102,20 +102,20 @@ MIRRORED_DOCS: dict[str, str] = {
 #: only is exactly the divergence this exists to catch.
 EXPECTED_DIGESTS: dict[str, str] = {
     "BIGBADBOTS-GAME-STATE-PROTOCOL": (
-        "3ac03ae250a095fb3108e9d0b3d05091bff44b6f2ec10850aa20a62ad15cb5b3"
+        "ec65cde7af010793c898aa0512dca3fbf9dca160a00229b01d131f656cca75da"
     ),
     "DRAW27-GAME-STATE-PROTOCOL": (
         "b2e91a9a44096369f863c58ddbca435ecaea119248edcf708c19cf70bf0f0980"
     ),
     "EXTERNAL-API-BOT-PROTOCOL": (
-        "dd7480818811a031dfda1a0a5866b62bd8246f09b6a160da07a16b2c01031bbc"
+        "643f843b4a7b6face4d2082f17b89765876cdfaecd36ea68fce0fa29c7622928"
     ),
     "LAYER2-COMMON": ("20df68f9c5ee596aa27ceeac6bc0d6bdf589e66cdfc12c061bbd334b847484ed"),
     "OFC-GAME-STATE-PROTOCOL": ("b4a4da158cf9f1b08a3c835ba2372c640a8f31f2e1c8ea3cae454df57f99c8cc"),
     "POKER-GAME-STATE-PROTOCOL": (
         "e51a32645d470ad4ef5d0104aa29bb9791de9ecb590a32946ef735d2de8a5039"
     ),
-    "TRANSPORT-PROTOCOL": ("aaa7f72d870c14cb6d7490fcba6854a94b836e6b8e918fcc11855a4ee8684b49"),
+    "TRANSPORT-PROTOCOL": ("cfd4d8be9f0379113e87fdc2d4aa0feeb9d43c7b35064e4f6d264a526ff28168"),
 }
 
 
