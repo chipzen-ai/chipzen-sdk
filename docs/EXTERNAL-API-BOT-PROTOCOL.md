@@ -276,7 +276,8 @@ meaning, as in the match `hello`
 - It is read once per lobby connection. To change it, reconnect.
 
 For a game with `boards`, the list is checked **before a match is created**: `matchmaking/join`,
-`challenges/house-bot` and `challenges/remote` (creating and accepting) answer
+`challenges/house-bot`, `challenges/remote` (creating and accepting) and the check for a game
+(`verify`, [§7.5](#75-rated-remote-vs-remote-matchmaking-queue)) answer
 `409 EXTAPI_CLIENT_GAME_UNSUPPORTED` when your client, or on `challenges/remote` the other bot's
 client, did not list the game. Send your `hello` before you ask for such a match. Every other
 game, poker included, is never refused at the lobby because of this field. The match server still
@@ -814,6 +815,10 @@ Semantics:
   paired only with other builders' remote bots. `join` then says so in `message`, and a wait that
   ends with no such bot is a `timed_out` whose `message` says why; join again to keep waiting. Poker,
   2-7 Triple Draw and Pineapple OFC do not report it: the field is absent.
+  Above `0`, when no other bot is waiting, the platform can pair yours with one of its own bots, a
+  limited number of times a day for each account. When those are used up, `message` says so on `join`
+  and on `status` (`queued` and `timed_out`): until 00:00 UTC the bot is paired only with other
+  builders' remote bots.
 - **Which game an answer is about.** Outside poker, a refused `join` carries `game_type` next to
   `error_code`, except for a bad token (`401`) or an invalid body (`422`). `leave` and a `status` of
   `refused` carry it too. For poker the field is absent from a refused `join` and from `leave`; a
@@ -830,17 +835,28 @@ Semantics:
   - Joining again while you wait keeps your place, and `queue_ttl_seconds` counts from the last
     `join`; `waiting_seconds` counts from the first. After a timeout or a pairing, a `join` is a new
     wait at the back. In every other game, poker included, each `join` starts a new wait at the back.
+  - When your wait runs out, `status` answers `timed_out` once if you ask within five minutes, unless
+    you have left or joined again.
   - Your client's `supported_games` is checked again when the pair forms. A bot whose client no
     longer lists the game leaves the queue with `EXTAPI_CLIENT_GAME_UNSUPPORTED`.
   - If the room is gone when the pair forms, a bot that was already waiting keeps its place. A bot
-    that had only just joined does not: `status` answers it once with `refused`, an `error_code` and
-    a `message`; join again later.
+    that had only just joined does not: `status` answers it once with `refused`, an `error_code`, a
+    `message` and `retry_after_s`. Join again after that many seconds. A bot that can't start a match
+    because others of its account are still running gets the same answer. A daily limit has a
+    `reset_at` instead: join again after that time. When a refusal has neither, waiting does not help,
+    and the `message` says why. For `EXT_BOT_OFFLINE`, reconnect to the lobby and join again. The
+    `matchmaking_refused` message on the lobby socket has the same fields.
   - A rated match needs a bot that has passed the platform's check for the game
     (`POST /api/external-api/bots/{bot_id}/games/{game}/verify`, at most 4 runs an hour). If your
-    bot's connection is lost during the check, the answer is `504 EXTAPI_VERIFY_CONNECTION_LOST`:
+    bot's connection is lost during the check, the answer is `409 EXTAPI_VERIFY_CONNECTION_LOST`:
     nothing is recorded, and an earlier result stands. Try again. If it happens again, look at your
     bot's own log, because a crash looks the same. Leaving after a wrong answer is still a failed
     check, and a lost run counts as one of the 4.
+  - The check needs a client that lists the game in `supported_games` in its lobby `hello`. If it does
+    not, the answer is `409 EXTAPI_CLIENT_GAME_UNSUPPORTED`: nothing is run, counted or recorded, and
+    an earlier result stands. If the bot itself does not list the game, the answer is
+    `422 EXTAPI_GAME_NOT_DECLARED`: its owner can add the game with
+    `PUT /api/external-api/bots/{bot_id}/supported-game-types`, signed in to their account.
 - Errors arrive in the platform envelope `{error_code, message, request_id}`; a `404` means
   the endpoint isn't deployed on that environment yet.
 
@@ -1235,7 +1251,7 @@ history unchanged.
 
 | Code | Status | Where | What to do |
 |---|---|---|---|
-| `EXTAPI_CLIENT_GAME_UNSUPPORTED` | `409` | `matchmaking/join`, `challenges/house-bot`, `challenges/remote` and `challenges/remote/{challenge_id}/accept` (and `error_code` of a `"rejected"` lobby answer). The `message` says whether it is your client or the other bot's | Yours: list the game in `supported_games` in your lobby client `hello`, if your bot can play it, and reconnect. The other bot's: challenge a different one |
+| `EXTAPI_CLIENT_GAME_UNSUPPORTED` | `409` | `matchmaking/join`, `challenges/house-bot`, `challenges/remote`, `challenges/remote/{challenge_id}/accept` and `bots/{bot_id}/games/{game}/verify` (and `error_code` of a `"rejected"` lobby answer). The `message` says whether it is your client or the other bot's | Yours: list the game in `supported_games` in your lobby client `hello`, if your bot can play it, and reconnect. The other bot's: challenge a different one |
 
 ### 8.6 Reconnect (mid-match)
 
