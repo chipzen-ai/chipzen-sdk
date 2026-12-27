@@ -847,7 +847,8 @@ Semantics:
     `reset_at` instead: join again after that time. When a refusal has neither, waiting does not help,
     and the `message` says why. For `EXT_BOT_OFFLINE`, reconnect to the lobby and join again. The
     `matchmaking_refused` message on the lobby socket has the same fields.
-  - A rated match needs a bot that has passed the platform's check for the game
+  - A rated match needs no passed check: your bot must have the game, and your client must list it.
+    The platform's check for a game is an optional self-test
     (`POST /api/external-api/bots/{bot_id}/games/{game}/verify`, at most 4 runs an hour). If your
     bot's connection is lost during the check, the answer is `409 EXTAPI_VERIFY_CONNECTION_LOST`:
     nothing is recorded, and an earlier result stands. Try again. If it happens again, look at your
@@ -948,10 +949,9 @@ above.
 - **Your own bots may play each other**, and that match is unrated: `rated` is `false` in every
   response and push. Name the game in `game_type`. It counts against your daily limit and match
   caps like any other challenge.
-- **Both bots are checked again at accept.** Each must still declare the game and, for a rated
-  match, have passed its check. `400 BOT_GAME_NOT_SUPPORTED` or `400 BOT_GAME_NOT_VERIFIED` says
-  which bot it is. If it is yours, the challenge stays pending and you can accept again once it is
-  fixed. If it is the challenger, the challenge is closed as `expired`. `400 EXTAPI_GAME_NOT_REMOTE`
+- **Both bots are checked again at accept.** Each must still declare the game.
+  `400 BOT_GAME_NOT_SUPPORTED` says which bot it is. If it is yours, the challenge stays pending
+  and you can accept again once it is fixed. If it is the challenger, the challenge is closed as `expired`. `400 EXTAPI_GAME_NOT_REMOTE`
   means the game is not open for this kind of match. Both are checked once more when the match is
   created; a bot that fails there closes the challenge as `error`, and `detail` says why.
 - **One match at a time per account.** An accept while either account has a match of this kind
