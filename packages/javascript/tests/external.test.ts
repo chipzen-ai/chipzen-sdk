@@ -350,13 +350,13 @@ describe("connection resolution", () => {
       gatewayScripts: [fullMatch()],
     });
     await runExternalBot(new CollectBot(), {
-      botId: "abc",
+      botId: "1b4e28ba-2fa1-11d2-883f-0016d3cca427",
       env: "staging",
       config: cfg({ token: "cz_extbot_x" }),
       maxMatches: 1,
       transport,
     });
-    expect(calls.lobby[0]).toBe("wss://staging.chipzen.ai/ws/external/bot/abc");
+    expect(calls.lobby[0]).toBe("wss://staging.chipzen.ai/ws/external/bot/1b4e28ba-2fa1-11d2-883f-0016d3cca427");
   });
 });
 

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 import sys
+import traceback
 from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -39,9 +40,7 @@ from chipzen.connect import (
 )
 from chipzen.retry import DEFAULT_RETRY_POLICY, RetryPolicy
 
-# Sample bot id used across the test file. UUID-shaped but the helper
-# doesn't validate the format — any non-empty string is accepted —
-# so this is mostly to make the resulting URLs look realistic.
+# Sample bot id used across the test file. The helper accepts only a UUID.
 BOT_ID = "abc12345-6789-4def-9012-3456789abcde"
 
 
@@ -402,6 +401,66 @@ def test_non_string_bot_id_raises(monkeypatch, tmp_path):
 
     with pytest.raises(ValueError, match="bot_id"):
         connect_to_chipzen(bot_id=12345, env="prod")  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def _no_config(monkeypatch, tmp_path):
+    _bypass_config_discovery(monkeypatch, tmp_path)
+    _clear_chipzen_env(monkeypatch)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["MyBot", "<bot-uuid>", "MYID", "x", " ", BOT_ID[:-1], f"https://chipzen.ai/bots/{BOT_ID}"],
+)
+def test_a_bot_id_that_is_not_a_uuid_is_named(_no_config, value):
+    with pytest.raises(ValueError) as exc:
+        connect_to_chipzen(value)
+    assert str(exc.value) == (
+        f"`{value.strip()[:60]}{'...' if len(value) > 60 else ''}` is not a bot id. Copy the id "
+        "from your bot's page: it looks like 1b4e28ba-2fa1-11d2-883f-0016d3cca427."
+    )
+
+
+def test_a_very_long_bot_id_is_cut(_no_config):
+    with pytest.raises(ValueError) as exc:
+        connect_to_chipzen("y" * 5000)
+    assert f"`{'y' * 60}...` is not a bot id" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "cz_extbot_s3cret",
+        " CZ_EXTBOT_s3cret",
+        "wss://x/cz_extbot_s3cret",
+        "y" * 80 + "cz_extbot_s3cret",
+    ],
+)
+def test_a_token_given_as_the_bot_id_is_never_shown(_no_config, value):
+    with pytest.raises(ValueError, match="The token was given where the bot id belongs") as exc:
+        connect_to_chipzen(value)
+    shown = "".join(traceback.format_exception_only(exc.value))
+    assert "s3cret" not in shown and "extbot" not in shown.lower()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        BOT_ID.upper(),
+        BOT_ID.replace("-", ""),
+        "{%s}" % BOT_ID,
+        f"urn:uuid:{BOT_ID}",
+        f" {BOT_ID}\n",
+    ],
+)
+def test_every_spelling_the_platform_reads_is_accepted(_no_config, value):
+    assert connect_to_chipzen(value).url == f"wss://chipzen.ai/ws/external/bot/{value.strip()}"
+
+
+def test_a_url_in_the_config_needs_no_valid_bot_id(_no_config):
+    config = ChipzenConfig(path=Path("/x"), url="ws://localhost:1/ws/external/bot/b")
+    assert connect_to_chipzen("b", config=config).url == config.url
 
 
 # ---------------------------------------------------------------------------

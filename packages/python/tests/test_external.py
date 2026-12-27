@@ -313,8 +313,17 @@ async def test_explicit_token_overrides_config(monkeypatch):
 async def test_bot_id_plus_env_builds_lobby_url(monkeypatch):
     calls = _install_transport(monkeypatch, [_server_hello_lobby(), _matched()])
     cfg = ChipzenConfig(path=Path("x"), token="cz_extbot_x")
-    await run_external_bot(_CollectBot(), bot_id="abc", env="staging", config=cfg, max_matches=1)
-    assert calls["lobby"][0] == "wss://staging.chipzen.ai/ws/external/bot/abc"
+    bot_id = "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
+    await run_external_bot(_CollectBot(), bot_id=bot_id, env="staging", config=cfg, max_matches=1)
+    assert calls["lobby"][0] == f"wss://staging.chipzen.ai/ws/external/bot/{bot_id}"
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_bot_id_never_connects(monkeypatch):
+    calls = _install_transport(monkeypatch, [_server_hello_lobby(), _matched()])
+    with pytest.raises(ValueError, match="`MyBot` is not a bot id"):
+        await run_external_bot(_CollectBot(), bot_id="MyBot", token="cz_extbot_x")
+    assert not calls["lobby"]
 
 
 # ---------------------------------------------------------------------------

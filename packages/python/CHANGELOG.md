@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A wrong bot id is named as the problem.** `run_external_bot` stops before it
+  connects when the bot id is not a UUID, such as the bot's name or a placeholder, and
+  says where to find the id. It tried about 6 times and then blamed something else. If the token was given in
+  its place, the message says so and does not show it. A lobby that refuses the bot id
+  in a `url` is not tried again either.
 - **`run_external_bot` no longer starts a match again that ended for this bot at the same
   moment.** When the lobby repeated `matched` in the instant the bot lost its seat, the
   bot connected again and could take the seat back from the connection that now holds it.

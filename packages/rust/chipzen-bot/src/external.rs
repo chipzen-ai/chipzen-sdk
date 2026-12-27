@@ -481,12 +481,13 @@ impl LobbyTransport for WsTransport {
 /// * [`Error::Protocol`] if no token can be resolved, neither a `url` nor a
 ///   `bot_id` is given or in `chipzen.toml`, or `lobby_silence_timeout`
 ///   is `After(Duration::ZERO)`.
+/// * [`Error::InvalidBotId`] if the `bot_id` is not a UUID.
 /// * [`Error::RetriesExhausted`] if the lobby refused every try, for example
 ///   because the token is not valid, until the retry budget ran out. A lobby
 ///   that could not be reached at all gives the last connection error.
 /// * [`Error::LobbyClosed`] if the server ended the session with a final close,
-///   such as 4002 (token revoked), or the connection was lost and
-///   `max_reconnect_attempts` is 0.
+///   such as 4002 (token revoked) or 4001 for a wrong bot id in `url`, or the
+///   connection was lost and `max_reconnect_attempts` is 0.
 /// * [`Error::BotDecision`] if `decide()` panics under `safe_mode = false`.
 pub async fn run_external_bot<B, F>(
     factory: F,

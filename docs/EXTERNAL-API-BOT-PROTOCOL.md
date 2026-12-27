@@ -1103,7 +1103,7 @@ the match is rated, and which decision clock is enforced).
 | `1008` | policy violation | Too many connection attempts from your IP (connect rate-limit). You see HTTP 403, see below |
 | `1013` | try again later | The platform could not check your token because of a fault on its side. Your token is not the problem: keep trying, with growing waits |
 | `4000` | heartbeat failed / replaced | Missed a pong (reason "Heartbeat failed"), **or** a newer connection for the same bot evicted this one (reason "Replaced by new connection") |
-| `4001` | auth failed | Missing/invalid/malformed token, or token's bot is not the URL `bot_id`. Older platform versions also send it for a fault on the platform's side |
+| `4001` | auth failed | Missing/invalid/malformed token, or token's bot is not the URL `bot_id`. The reason starts with `Invalid bot_id` when the URL holds something that is not a bot id, such as the bot's name: do not reconnect, correct the id. Older platform versions refuse that with HTTP 403. They also send `4001` for a fault on the platform's side |
 | `4002` | token revoked | The token was revoked while the lobby connection was open |
 
 > **Reconnecting to the lobby.** After a session that worked, keep trying: grow the wait to about

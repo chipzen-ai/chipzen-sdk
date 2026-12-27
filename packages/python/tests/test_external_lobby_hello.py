@@ -96,7 +96,9 @@ def test_run_external_declares_the_bots_game(monkeypatch, tmp_path, bot_file, de
     (lobby,) = _install_lobbies(monkeypatch, [_SERVER_HELLO, _EVICT])
     path = tmp_path / "my_bot.py"
     path.write_text(f"from chipzen import Bot, ChessBot\n\n\n{bot_file}")
-    run_external_cli([str(path), "--bot-id", "b1", "--token", TOKEN])
+    run_external_cli(
+        [str(path), "--bot-id", "1b4e28ba-2fa1-11d2-883f-0016d3cca427", "--token", TOKEN]
+    )
     [hello] = _hellos(lobby)
     assert hello.get("supported_games") == declared
     assert ("supported_games" in hello) == (declared is not None)

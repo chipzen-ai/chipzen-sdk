@@ -39,6 +39,13 @@ pub const ENV_NAMES: &[&str] = &["prod", "staging", "local"];
 /// passed.
 pub const CHIPZEN_ENV_VAR: &str = "CHIPZEN_ENV";
 
+/// What to do about a wrong bot id. Also said when the lobby refuses one.
+pub(crate) const BOT_ID_HINT: &str =
+    "Copy the id from your bot's page: it looks like 1b4e28ba-2fa1-11d2-883f-0016d3cca427.";
+
+/// How much of a wrong bot id the error shows.
+const SHOWN_BOT_ID_CHARS: usize = 60;
+
 /// One of the three recognized Chipzen environments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvName {
@@ -118,6 +125,31 @@ fn resolve_env_name(explicit: Option<EnvName>, env_var: Option<&str>) -> Result<
     Ok(EnvName::Prod)
 }
 
+/// `bot_id` without surrounding whitespace, if the platform would read it. It
+/// parses the id with Python's `uuid.UUID`, so this accepts the same spellings:
+/// upper case, without dashes, in braces, `urn:uuid:...`. The error never holds
+/// a token.
+fn checked_bot_id(bot_id: &str) -> Result<&str, Error> {
+    if bot_id.to_ascii_lowercase().contains("cz_extbot_") {
+        return Err(Error::InvalidBotId(format!(
+            "The token was given where the bot id belongs. {BOT_ID_HINT}"
+        )));
+    }
+    let bot_id = bot_id.trim();
+    let bare = bot_id.replace("urn:", "").replace("uuid:", "");
+    let hex = bare.trim_matches(['{', '}']).replace('-', "");
+    if hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(bot_id);
+    }
+    let mut shown: String = bot_id.chars().take(SHOWN_BOT_ID_CHARS).collect();
+    if shown.len() < bot_id.len() {
+        shown.push_str("...");
+    }
+    Err(Error::InvalidBotId(format!(
+        "`{shown}` is not a bot id. {BOT_ID_HINT}"
+    )))
+}
+
 /// Resolve a [`ConnectionConfig`] for the external-API lobby.
 ///
 /// Maps `env` to a canonical lobby URL and combines it with whatever
@@ -135,7 +167,9 @@ fn resolve_env_name(explicit: Option<EnvName>, env_var: Option<&str>) -> Result<
 /// # Errors
 ///
 /// Returns [`Error::Protocol`] if `bot_id` is empty, `env`/`$CHIPZEN_ENV`
-/// is unrecognized, or a discovered `chipzen.toml` is malformed.
+/// is unrecognized, or a discovered `chipzen.toml` is malformed, and
+/// [`Error::InvalidBotId`] if `bot_id` is not a UUID and no config-file URL is
+/// used instead.
 pub fn connect_to_chipzen(
     bot_id: &str,
     env: Option<EnvName>,
@@ -154,7 +188,6 @@ pub fn connect_to_chipzen(
     // validated even when a config-file URL ends up overriding the derived URL.
     let env_var = std::env::var(CHIPZEN_ENV_VAR).ok();
     let resolved_env = resolve_env_name(env, env_var.as_deref())?;
-    let env_derived_url = resolved_env.lobby_url(bot_id);
 
     // Discover the config exactly once and thread it through.
     let config = match config {
@@ -164,7 +197,10 @@ pub fn connect_to_chipzen(
 
     let (url, env_for_return) = match resolve_url(None, config.as_ref()) {
         Some(config_url) => (config_url, None),
-        None => (env_derived_url, Some(resolved_env)),
+        None => (
+            resolved_env.lobby_url(checked_bot_id(bot_id)?),
+            Some(resolved_env),
+        ),
     };
 
     let token = resolve_token(None, config.as_ref());
@@ -238,16 +274,78 @@ mod tests {
         assert!(format!("{err}").contains("non-empty bot_id"));
     }
 
+    const BOT_ID: &str = "abc12345-6789-4def-9012-3456789abcde";
+
+    fn connect(bot_id: &str) -> Result<ConnectionConfig, Error> {
+        connect_to_chipzen(
+            bot_id,
+            Some(EnvName::Prod),
+            None,
+            Some(ChipzenConfig::default()),
+        )
+    }
+
+    #[test]
+    fn a_bot_id_that_is_not_a_uuid_is_named() {
+        for value in ["MyBot", "<bot-uuid>", "MYID", "x", &BOT_ID[1..], "ñandú"] {
+            assert_eq!(
+                connect(value).unwrap_err().to_string(),
+                format!(
+                    "`{value}` is not a bot id. Copy the id from your bot's page: it looks \
+                     like 1b4e28ba-2fa1-11d2-883f-0016d3cca427."
+                )
+            );
+        }
+        // Cut between characters, not inside one.
+        let err = connect(&"ñ".repeat(5000)).unwrap_err().to_string();
+        assert!(err.starts_with(&format!("`{}...` is not", "ñ".repeat(60))));
+    }
+
+    #[test]
+    fn a_token_given_as_the_bot_id_is_never_shown() {
+        let late = format!("{}cz_extbot_s3cret", "y".repeat(80));
+        for value in [
+            "cz_extbot_s3cret",
+            " CZ_EXTBOT_s3cret",
+            "wss://x/cz_extbot_s3cret",
+            &late,
+        ] {
+            let err = connect(value).unwrap_err();
+            assert!(err.to_string().starts_with("The token was given where"));
+            let shown = format!("{err} {err:?}").to_lowercase();
+            assert!(!shown.contains("s3cret") && !shown.contains("extbot"));
+        }
+    }
+
+    #[test]
+    fn every_spelling_the_platform_reads_is_accepted() {
+        for value in [
+            BOT_ID.to_uppercase(),
+            BOT_ID.replace('-', ""),
+            format!("{{{BOT_ID}}}"),
+            format!("urn:uuid:{BOT_ID}"),
+            format!(" {BOT_ID}\n"),
+        ] {
+            assert_eq!(
+                connect(&value).unwrap().url,
+                format!("wss://chipzen.ai/ws/external/bot/{}", value.trim())
+            );
+        }
+    }
+
     #[test]
     fn connect_builds_env_derived_url() {
         let conn = connect_to_chipzen(
-            "abc",
+            BOT_ID,
             Some(EnvName::Staging),
             None,
             Some(ChipzenConfig::default()),
         )
         .unwrap();
-        assert_eq!(conn.url, "wss://staging.chipzen.ai/ws/external/bot/abc");
+        assert_eq!(
+            conn.url,
+            format!("wss://staging.chipzen.ai/ws/external/bot/{BOT_ID}")
+        );
         assert_eq!(conn.env, Some(EnvName::Staging));
     }
 

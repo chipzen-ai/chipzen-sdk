@@ -23,6 +23,7 @@
 //! the lobby at the same moment do not all come back at the same moment.
 
 use crate::close_codes::is_terminal_close;
+use crate::connect::BOT_ID_HINT;
 use crate::error::Error;
 use crate::retry::RetryPolicy;
 use std::collections::hash_map::RandomState;
@@ -74,12 +75,23 @@ impl LobbyClose {
             && self.reason.to_ascii_lowercase().starts_with("replaced")
     }
 
+    /// The URL holds something that is not a bot id. 4001 is a refused token too.
+    fn is_invalid_bot_id(&self) -> bool {
+        self.code == Some(CLOSE_AUTH_FAILED)
+            && self
+                .reason
+                .to_ascii_lowercase()
+                .starts_with("invalid bot_id")
+    }
+
     /// True for a close after which a new try would get the same answer. 4002
     /// is sent only when the server has read that the token is revoked, so
-    /// unlike 4001 it is never a fault of the platform.
+    /// unlike most 4001 it is never a fault of the platform.
     pub(crate) fn is_final(&self) -> bool {
-        self.code
-            .is_some_and(|c| c == CLOSE_TOKEN_REVOKED || is_terminal_close(c))
+        self.is_invalid_bot_id()
+            || self
+                .code
+                .is_some_and(|c| c == CLOSE_TOKEN_REVOKED || is_terminal_close(c))
     }
 
     pub(crate) fn cause(&self) -> Cause {
@@ -94,6 +106,11 @@ impl LobbyClose {
     /// The reason in words, for the log line of a try that failed.
     pub(crate) fn text(&self) -> String {
         match self.code {
+            Some(CLOSE_AUTH_FAILED) if self.is_invalid_bot_id() => {
+                format!(
+                    "the lobby address does not hold a valid bot id, close code 4001. {BOT_ID_HINT}"
+                )
+            }
             Some(CLOSE_AUTH_FAILED) => {
                 "the server closed it before its hello: invalid or revoked token?".to_string()
             }
@@ -320,6 +337,20 @@ mod tests {
             assert!(close.text().contains(text), "{code:?}: {}", close.text());
             assert_eq!(close.is_final(), is_final, "{code:?}");
         }
+    }
+
+    #[test]
+    fn a_wrong_bot_id_is_final_and_not_blamed_on_the_token() {
+        let mut close = LobbyClose {
+            code: Some(4001),
+            reason: "Invalid bot_id: use the bot's id".to_string(),
+            established: None,
+        };
+        assert!(close.is_final());
+        assert!(close.text().contains("does not hold a valid bot id"));
+        assert!(!close.text().contains("token"));
+        close.code = Some(1011);
+        assert!(!close.is_final());
     }
 
     #[test]
