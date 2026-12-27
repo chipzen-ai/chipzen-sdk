@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The company name in the package metadata is corrected to Chipzen Ltd.
 - **`ActionKind` can no longer be cast with `as`** (`kind as usize`), because the new
   `ActionKind::Act` carries the fight action. Use a `match`, or `kind.as_str()` as the key.
 - **Needs Rust 1.88 or newer**, instead of 1.75: packages the SDK depends on need it, so

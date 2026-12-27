@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The company name in the package metadata is corrected to Chipzen Ltd.
 - **Needs Rust 1.88 or newer**, instead of 1.75: packages the SDK depends on need it, so
   a fresh build with an older Rust already failed. Run `rustup update`.
 - **`init`'s Dockerfile builds on Debian 12, the release it runs on.** It named

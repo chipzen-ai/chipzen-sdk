@@ -70,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The company name in the package metadata is corrected to Chipzen Ltd.
 - **`validate` also asks a poker bot a question at a table of three players** (#369),
   in the folder checks and in the package check, which starts the bot a second time
   for it. A bot that crashes with more than one opponent now fails.
