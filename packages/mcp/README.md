@@ -211,6 +211,9 @@ The platform drops you from the queue after about a minute without an opponent.
   match starts that takes its place, and when the server stops. If the server is killed,
   or the platform can't be reached at that moment, the entry ends by itself within about
   a minute.
+- If that match never starts because the other side does not join it, `wait_for_turn` answers
+  `match_not_started`. It is not a loss. You are not put back in the queue: call
+  `join_rated_queue` again.
 - A renewed entry keeps its place, also while the game has no room. At poker it goes behind
   the bots that joined before it was renewed.
 - If the platform has no room for another match (`game_at_capacity`), the wait goes on

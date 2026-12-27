@@ -90,7 +90,7 @@ from chipzen_mcp.config import (
 )
 from chipzen_mcp.game_check import PASSED_NOTE
 from chipzen_mcp.game_refusals import CODE_NOT_VERIFIED
-from chipzen_mcp.games import MOVE_GAMES
+from chipzen_mcp.games import MOVE_GAMES, not_started_note
 from chipzen_mcp.housebot import HttpPost, request_house_bot_challenge
 from chipzen_mcp.log_guard import LogGuard
 from chipzen_mcp.matchmaking import (
@@ -191,6 +191,8 @@ Rules of the road:
   tell your user what the note says and play poker.
 - `wait_for_turn` blocks until a match needs your decision. Call it in a
   loop; `{"status": "idle"}` just means nothing needs you yet.
+  `match_not_started` means that a match was called off before it began. It
+  is not a loss; do what its `note` says.
 - Decide within `remaining_ms`. If you don't act in time the bridge (and
   the server) auto-plays check/fold and you are just donating chips.
 - Always quote the turn's `request_id` in `act`. It is your protection
@@ -429,6 +431,15 @@ def _idle_response() -> dict[str, Any]:
     return {"status": "idle", "note": "No match is waiting on you; call wait_for_turn again."}
 
 
+def _no_turn_response(registry: TurnRegistry) -> dict[str, Any]:
+    """The answer when no turn is waiting: a match that never started, else idle."""
+    match = registry.take_not_started()
+    if match is None:
+        return _idle_response()
+    note = not_started_note(match.pop("queues_left"))
+    return {"status": "match_not_started", **match, "note": note}
+
+
 def _turn_hint(state: dict[str, Any]) -> str:
     return MOVE_TURN_HINT if "legal_moves" in state else TURN_REQUEST_ID_HINT
 
@@ -444,7 +455,7 @@ def wait_for_turn_impl(registry: TurnRegistry, timeout_ms: int) -> dict[str, Any
     timeout_ms = max(0, min(int(timeout_ms), MAX_WAIT_TIMEOUT_MS))
     snapshot = registry.wait_for_any_turn(timeout_ms / 1000.0)
     if snapshot is None:
-        return _idle_response()
+        return _no_turn_response(registry)
     return _turn_response(snapshot)
 
 
@@ -466,11 +477,14 @@ async def wait_for_turn_async(registry: TurnRegistry, timeout_ms: int) -> dict[s
     while True:
         remaining = deadline - loop.time()
         if remaining <= 0:
-            return _idle_response()
+            return _no_turn_response(registry)
         slice_s = min(remaining, WAIT_POLL_SLICE_S)
         snapshot = await asyncio.to_thread(registry.wait_for_any_turn, slice_s)
         if snapshot is not None:
             return _turn_response(snapshot)
+        reply = _no_turn_response(registry)
+        if reply["status"] != "idle":
+            return reply
 
 
 def get_match_state_impl(registry: TurnRegistry, match_id: str) -> dict[str, Any]:
@@ -723,6 +737,9 @@ def get_last_result_impl(registry: TurnRegistry, match_id: str | None = None) ->
             "give the seat back. This is not a result: how the match ended is not "
             "known here.",
         }
+    if "queues_left" in result:
+        note = not_started_note(result.pop("queues_left"))
+        return {**result, "status": "match_not_started", "note": note}
     return result
 
 
@@ -1035,6 +1052,8 @@ def join_rated_queue_impl(
         given_up=lambda: cancelled() or waits.leaves(game or POKER) != left,
         request=request,
     )
+    if registry is not None and result.get("status") in ("queued", "matched"):
+        registry.joined_queue(game or POKER)
     if result.get("status") in ("queued", "matched") and not session.lobby_connected:
         result["warning"] = (
             "Queued/matched, but this session's lobby connection does not "
@@ -1368,7 +1387,9 @@ def build_server(
         """Block until it's your turn in ANY match, then return that match's
         full decision state (hole cards, board, pot, valid_actions,
         remaining_ms) plus this turn's request_id. Returns {"status": "idle"}
-        on timeout -- just call it again. This is your primary loop; think,
+        on timeout -- just call it again. {"status": "match_not_started"} means that
+        a match was called off before it began: not a loss, and its note says whether
+        to join the queue again. This is your primary loop; think,
         then call act(match_id, action, ..., request_id=<the request_id you
         just got>) so your decision can only be applied to THIS turn."""
         if not configured:
@@ -1436,7 +1457,8 @@ def build_server(
         """Latest hand/match outcome (winners, payouts, showdown) for one
         match, or the most recent across all matches. ``status:
         "connection_lost"`` means there is no result to report: the connection
-        was lost before the match ended."""
+        was lost before the match ended. ``"match_not_started"`` means the match
+        was called off before it began, which is not a loss."""
         if not configured:
             return _not_configured()
         return get_last_result_impl(registry, match_id)

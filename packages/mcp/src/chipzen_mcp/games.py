@@ -33,3 +33,20 @@ def clock_note(game: str) -> str:
 def rated_word(rated: object) -> str:
     """How to name a match: "rated" only if the platform said so."""
     return "a rated" if rated is True else "an unrated"
+
+
+def not_started_note(queues_left: list[str]) -> str:
+    """What the agent is told of a match that was called off before it started.
+
+    ``queues_left``: the rated queues the bot is not in any more because of it.
+    """
+    note = (
+        "This match never started, because the other side did not join it. Nothing was "
+        "played, and it is not a loss."
+    )
+    if queues_left:
+        note += (
+            f" Your bot is not in the {' or '.join(queues_left)} queue any more. Call "
+            "join_rated_queue to wait for another opponent."
+        )
+    return note

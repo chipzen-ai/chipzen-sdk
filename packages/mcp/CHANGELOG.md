@@ -13,6 +13,13 @@ these games is not open yet on chipzen.ai.
 
 ### Fixed
 
+- **The agent is told when a match never started.** If the other side does not join a
+  match, `wait_for_turn` answers `status: "match_not_started"` once, and
+  `get_last_result` says the same: it is not a loss. If the match came from the rated
+  queue, the bot is not in it any more, and the note says to call `join_rated_queue`
+  again; so does `rated_queue_status`. Until now the agent only read that a match had
+  started. At poker, such a match also stayed active in `list_matches`, and its end was
+  filed under an empty `match_id`.
 - The package contains the LICENSE file.
 - **The setup steps name the buttons on chipzen.ai as they are today:** My Bots,
   Add bot, Create bot for API use. The README gives the 5 s decision clock of

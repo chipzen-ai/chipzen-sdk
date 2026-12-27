@@ -84,7 +84,7 @@ class MoveBridgeBot(MoveListBot):
     def _learn_match(self, message: dict) -> None:
         self._match_id = str(message.get("match_id") or self._match_id)
         if self._match_id:
-            self._registry.match_started(self._match_id, game_type=self.match_game_type)
+            self._registry.match_started(self._match_id, game_type=self.match_game_type, began=True)
 
     def on_round_result(self, message: dict) -> None:
         shown = show(message.get("result"), fields_of(self.match_game_type).round_result)
