@@ -12,7 +12,9 @@ and connect it: see
 
 This repo is everything you need to build a bot for it: **client
 libraries** for Python, JavaScript and Rust, the **wire protocol spec**, a
-**reference bot**, and the **developer manual**.
+**reference bot**, and the **developer manual**. For C++ there is no client
+library, but a ready No-Limit Hold'em starter bot that you can upload or run
+on your own machine: [`starters/cpp`](starters/cpp).
 
 ## Games
 
