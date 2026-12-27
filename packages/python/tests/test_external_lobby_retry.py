@@ -29,6 +29,7 @@ LOBBY_URL = "ws://test/ws/external/bot/b"
 HELLO = {"type": "hello", "endpoint": "lobby"}
 EVICT = {"type": "evict", "reason": "replaced_by_new_connection"}
 REFUSED = Close(4001, "Invalid token")
+WRONG_BOT_ID = Close(4001, "Invalid bot_id: use the bot's id, a UUID, not its name")
 UNAVAILABLE = Close(1013, "Try again later")
 REPLACED = Close(4000, "Replaced by new connection")
 
@@ -142,6 +143,14 @@ def test_each_close_code_has_its_own_reason(code, cause, text, final):
     assert close.final is final
 
 
+def test_a_wrong_bot_id_is_final_and_not_blamed_on_the_token():
+    close = LobbyClose(code=4001, reason=WRONG_BOT_ID.reason)
+    assert close.final
+    assert "does not hold a valid bot id" in close.text()
+    assert "token" not in close.text()
+    assert not LobbyClose(code=1011, reason=WRONG_BOT_ID.reason).final
+
+
 @pytest.mark.parametrize(
     ("status", "cause"),
     [
@@ -245,6 +254,14 @@ async def test_a_token_refused_from_the_start_ends_with_the_old_message(monkeypa
     assert len(lobby.connects) == 6
     assert lobby.now < 16
     assert "invalid or revoked token?" in caplog.text
+
+
+async def test_a_wrong_bot_id_ends_the_bot_at_the_first_refusal(monkeypatch, caplog):
+    lobby = _Lobby(monkeypatch, [[WRONG_BOT_ID]])
+    with pytest.raises(ConnectionRefusedError, match="valid bot id.*Copy the id") as exc:
+        await _run()
+    assert len(lobby.connects) == 1
+    assert "token" not in str(exc.value) + caplog.text
 
 
 async def test_a_token_refused_once_and_then_accepted_plays_on(monkeypatch):

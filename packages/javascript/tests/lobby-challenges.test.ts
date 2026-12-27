@@ -417,7 +417,7 @@ describe("whose hook", () => {
         `import { Bot } from ${JSON.stringify(botModule)};\n` +
           `export class MyBot extends Bot { decide() {} ${body} }\n`,
       );
-      await runExternalCli([file, "--token", "t", "--bot-id", "b1"]);
+      await runExternalCli([file, "--token", "t", "--bot-id", "1b4e28ba-2fa1-11d2-883f-0016d3cca427"]);
       const hook = cli.options.onChallenge as ((c: InboundChallenge) => unknown) | null;
       expect(hook !== null).toBe(hasHook);
       if (hook) expect(hook(parseInboundChallenge(CHALLENGE))).toBe(true);

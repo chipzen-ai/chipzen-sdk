@@ -364,7 +364,7 @@ export function printRunExternalHelp(): void {
   console.log("  chipzen-sdk run-external my-bot.js");
   console.log("  chipzen-sdk run-external my-bot.js --env staging");
   console.log("  CHIPZEN_ENV=staging chipzen-sdk run-external my-bot.js");
-  console.log("  chipzen-sdk run-external my-bot.js --token cz_extbot_xyz --bot-id abc123");
+  console.log("  chipzen-sdk run-external my-bot.js --token cz_extbot_xyz --bot-id <your-bot-id>");
   console.log("  chipzen-sdk run-external my-bot.js --bot-class TightAggressive");
 }
 

@@ -43,6 +43,10 @@ function writeFile(name: string, body: string): string {
   return filePath;
 }
 
+const BOT_ID = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
+const OTHER_BOT_ID = "9b2d7c10-5e4f-4a3b-8c6d-0123456789ab";
+const THIRD_BOT_ID = "3f0a4c5e-7d21-4b8a-9e63-ba9876543210";
+
 function cfg(fields: Partial<ChipzenConfig>): ChipzenConfig {
   return { path: "/x", token: null, url: null, botId: null, ...fields };
 }
@@ -201,29 +205,29 @@ describe("resolveConnection", () => {
   });
 
   it("builds an env-derived url when no config url", () => {
-    const c = cfg({ token: "cz_extbot_cfg", botId: "bot-uuid-1234" });
+    const c = cfg({ token: "cz_extbot_cfg", botId: BOT_ID });
     const r = resolveConnection({ config: c, env: "staging", token: null, botId: null });
-    expect(r.url).toBe("wss://staging.chipzen.ai/ws/external/bot/bot-uuid-1234");
+    expect(r.url).toBe(`wss://staging.chipzen.ai/ws/external/bot/${BOT_ID}`);
     expect(r.token).toBe("cz_extbot_cfg");
   });
 
   it("env-derived default is prod", () => {
-    const c = cfg({ botId: "bot-id-x" });
+    const c = cfg({ botId: BOT_ID });
     const r = resolveConnection({ config: c, env: null, token: null, botId: null });
-    expect(r.url).toBe("wss://chipzen.ai/ws/external/bot/bot-id-x");
+    expect(r.url).toBe(`wss://chipzen.ai/ws/external/bot/${BOT_ID}`);
   });
 
   it("$CHIPZEN_ENV used when no explicit env", () => {
     process.env.CHIPZEN_ENV = "local";
-    const c = cfg({ botId: "bot-id-x" });
+    const c = cfg({ botId: BOT_ID });
     const r = resolveConnection({ config: c, env: null, token: null, botId: null });
-    expect(r.url).toBe("ws://localhost:8001/ws/external/bot/bot-id-x");
+    expect(r.url).toBe(`ws://localhost:8001/ws/external/bot/${BOT_ID}`);
   });
 
   it("explicit bot-id overrides config bot_id", () => {
-    const c = cfg({ botId: "from-config" });
-    const r = resolveConnection({ config: c, env: "prod", token: null, botId: "from-arg" });
-    expect(r.url).toBe("wss://chipzen.ai/ws/external/bot/from-arg");
+    const c = cfg({ botId: OTHER_BOT_ID });
+    const r = resolveConnection({ config: c, env: "prod", token: null, botId: BOT_ID });
+    expect(r.url).toBe(`wss://chipzen.ai/ws/external/bot/${BOT_ID}`);
   });
 
   it("no url + no bot_id raises", () => {
@@ -240,17 +244,17 @@ describe("resolveConnection", () => {
   });
 
   it("reads CHIPZEN_BOT_ID and CHIPZEN_EXTBOT_TOKEN; the file, then flags, win", () => {
-    vi.stubEnv("CHIPZEN_BOT_ID", "env-bot");
+    vi.stubEnv("CHIPZEN_BOT_ID", BOT_ID);
     vi.stubEnv("CHIPZEN_EXTBOT_TOKEN", "cz_extbot_env");
     const resolve = (config: ChipzenConfig | null, token: string | null, botId: string | null) => {
       const r = resolveConnection({ config, env: "prod", token, botId });
       return [r.url.split("/").pop(), r.token];
     };
-    expect(resolve(null, null, null)).toEqual(["env-bot", "cz_extbot_env"]);
-    const file = cfg({ token: "cz_extbot_file", botId: "file-bot" });
-    expect(resolve(file, null, null)).toEqual(["file-bot", "cz_extbot_file"]);
-    expect(resolve(file, "cz_extbot_flag", "flag-bot")).toEqual(["flag-bot", "cz_extbot_flag"]);
-    expect(resolve(cfg({ botId: "file-bot" }), null, null)).toEqual(["file-bot", "cz_extbot_env"]);
+    expect(resolve(null, null, null)).toEqual([BOT_ID, "cz_extbot_env"]);
+    const file = cfg({ token: "cz_extbot_file", botId: OTHER_BOT_ID });
+    expect(resolve(file, null, null)).toEqual([OTHER_BOT_ID, "cz_extbot_file"]);
+    expect(resolve(file, "cz_extbot_flag", THIRD_BOT_ID)).toEqual([THIRD_BOT_ID, "cz_extbot_flag"]);
+    expect(resolve(cfg({ botId: OTHER_BOT_ID }), null, null)).toEqual([OTHER_BOT_ID, "cz_extbot_env"]);
     expect(resolve(cfg({ url: "wss://x.example/b/url-bot" }), null, null)).toEqual([
       "url-bot",
       "cz_extbot_env",
@@ -258,8 +262,8 @@ describe("resolveConnection", () => {
   });
 
   it("no config + explicit bot-id works", () => {
-    const r = resolveConnection({ config: null, env: "prod", token: "cz_extbot_arg", botId: "bot-x" });
-    expect(r.url).toBe("wss://chipzen.ai/ws/external/bot/bot-x");
+    const r = resolveConnection({ config: null, env: "prod", token: "cz_extbot_arg", botId: BOT_ID });
+    expect(r.url).toBe(`wss://chipzen.ai/ws/external/bot/${BOT_ID}`);
     expect(r.token).toBe("cz_extbot_arg");
   });
 });
@@ -291,13 +295,16 @@ describe("loadBotModule", () => {
 // ---------------------------------------------------------------------------
 
 /** Run the CLI capturing the exit code; process.exit is stubbed to throw. */
-async function runCliExpectExit(args: string[]): Promise<number> {
+async function runCliExpectExit(
+  args: string[],
+  onError: (line: string) => void = () => {},
+): Promise<number> {
   const exitErr = new Error("__exit__");
   const exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
     (exitErr as Error & { code?: number }).code = code ?? 0;
     throw exitErr;
   }) as never);
-  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(onError);
   vi.spyOn(console, "log").mockImplementation(() => {});
   try {
     await runExternalCli(args);
@@ -325,11 +332,25 @@ describe("runExternalCli setup errors", () => {
     expect(code).toBe(2);
   });
 
+  it.each([
+    ["MyBot", "`MyBot` is not a bot id."],
+    ["cz_extbot_s3cret", "The token was given where the bot id belongs."],
+  ])("a wrong --bot-id exits 2 and says why: %s", async (botId, message) => {
+    const f = writeFile("ok.mjs", "export const x = 1;\n");
+    let printed = "";
+    const code = await runCliExpectExit([f, "--bot-id", botId, "--token", "cz_extbot_x"], (line) => {
+      printed += line;
+    });
+    expect(code).toBe(2);
+    expect(printed).toContain(message);
+    expect(printed).not.toContain("s3cret");
+  });
+
   it("a missing bot file with a resolvable URL exits 2 at load", async () => {
     const code = await runCliExpectExit([
       path.join(tmpRoot, "missing.mjs"),
       "--bot-id",
-      "x",
+      BOT_ID,
       "--token",
       "cz_extbot_x",
     ]);
@@ -338,7 +359,7 @@ describe("runExternalCli setup errors", () => {
 
   it("no Bot subclass in the file exits 2", async () => {
     const f = writeFile("nobot.mjs", "export function helper() { return 42; }\n");
-    const code = await runCliExpectExit([f, "--bot-id", "x", "--token", "cz_extbot_x"]);
+    const code = await runCliExpectExit([f, "--bot-id", BOT_ID, "--token", "cz_extbot_x"]);
     expect(code).toBe(2);
   });
 });

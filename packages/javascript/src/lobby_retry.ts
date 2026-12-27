@@ -25,6 +25,7 @@
  */
 
 import { TERMINAL_CLOSE_CODES } from "./close_codes.js";
+import { BOT_ID_HINT } from "./connect.js";
 import type { RetryPolicy } from "./retry.js";
 
 /** The long waits: the first one, and the longest. */
@@ -77,15 +78,23 @@ export class LobbyClose {
     return this.code === CLOSE_REPLACED && this.reason.toLowerCase().startsWith("replaced");
   }
 
+  /** The URL holds something that is not a bot id. 4001 is a refused token too. */
+  get invalidBotId(): boolean {
+    return (
+      this.code === CLOSE_AUTH_FAILED && this.reason.toLowerCase().startsWith("invalid bot_id")
+    );
+  }
+
   /**
    * True for a close after which a new try would get the same answer. 4002 is
    * sent only when the server has read that the token is revoked, so unlike
-   * 4001 it is never a fault of the platform.
+   * most 4001 it is never a fault of the platform.
    */
   get final(): boolean {
     return (
-      this.code !== undefined &&
-      (this.code === CLOSE_TOKEN_REVOKED || TERMINAL_CLOSE_CODES.has(this.code))
+      this.invalidBotId ||
+      (this.code !== undefined &&
+        (this.code === CLOSE_TOKEN_REVOKED || TERMINAL_CLOSE_CODES.has(this.code)))
     );
   }
 
@@ -105,6 +114,9 @@ export class LobbyClose {
 
   /** The reason in words, for the log line of a try that failed. */
   text(): string {
+    if (this.invalidBotId) {
+      return `the lobby address does not hold a valid bot id, close code 4001. ${BOT_ID_HINT}`;
+    }
     switch (this.code) {
       case CLOSE_AUTH_FAILED:
         return "the server closed it before its hello: invalid or revoked token?";

@@ -414,7 +414,8 @@ def test_the_cli_hands_over_the_bots_hook(monkeypatch, tmp_path, body, has_hook)
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(run_external, "run_external_bot", fake_run)
-    run_external.run_external_cli([str(bot_file), "--token", "t", "--bot-id", "b1"])
+    bot_id = "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
+    run_external.run_external_cli([str(bot_file), "--token", "t", "--bot-id", bot_id])
     hook = given["on_challenge"]
     assert (hook is not None) is has_hook
     if hook:

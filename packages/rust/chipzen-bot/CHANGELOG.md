@@ -77,6 +77,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A wrong bot id is named as the problem.** `run_external_bot` stops before it
+  connects when the bot id is not a UUID, such as the bot's name or a placeholder, and
+  says where to find the id. It tried about 6 times and then blamed something else. If the token was given in
+  its place, the message says so and does not show it. A lobby that refuses the bot id
+  in a `url` is not tried again either. The new error is `Error::InvalidBotId`.
 - **`run_bot` connects a poker bot again when the server closes the connection in the
   middle of a match** with a code such as 1011 or 1012, as it already did after a cut. It
   returned `Ok(None)`. A normal close, a seat taken over by another connection (`4000`),
