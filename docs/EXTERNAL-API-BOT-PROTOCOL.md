@@ -861,8 +861,8 @@ Semantics:
   - The check needs a client that lists the game in `supported_games` in its lobby `hello`. If it does
     not, the answer is `409 EXTAPI_CLIENT_GAME_UNSUPPORTED`: nothing is run, counted or recorded, and
     an earlier result stands. If the bot itself does not list the game, the answer is
-    `422 EXTAPI_GAME_NOT_DECLARED`: its owner can add the game with
-    `PUT /api/external-api/bots/{bot_id}/supported-game-types`, signed in to their account.
+    `422 EXTAPI_GAME_NOT_DECLARED`. Choose the games when you create the bot; for another game,
+    create a new bot.
 - Errors arrive in the platform envelope `{error_code, message, request_id}`; a `404` means
   the endpoint isn't deployed on that environment yet.
 
