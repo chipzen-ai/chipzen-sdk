@@ -27,7 +27,7 @@ from typing import Any
 
 from chipzen_mcp.bridge import POKER
 from chipzen_mcp.config import McpConfig
-from chipzen_mcp.games import clock_note
+from chipzen_mcp.games import clock_note, not_started_note
 from chipzen_mcp.matchmaking import (
     HttpRequest,
     limited,
@@ -122,6 +122,10 @@ class RatedWaits:
         self._threads: list[threading.Thread] = []
         #: How a wait ended, until ``status`` has told it once.
         self._ended: dict[str, dict[str, Any]] = {}
+        #: The last join of each game that no match has followed yet.
+        self._joined: dict[str, _Wait] = {}
+        #: The match that followed the last join of each game.
+        self._called: dict[str, str] = {}
         self._closed = False
         #: How often each game's queue was left, and (``None``) all of them.
         self._leaves: dict[str | None, int] = {}
@@ -163,6 +167,7 @@ class RatedWaits:
                 if old is not None:
                     old.end(leave=False)
                 self._ended.pop(game, None)
+                self._joined[game] = wait
                 tracked = not self._closed and (minutes > 0 or game != POKER)
                 if tracked:
                     # Before the request, so that a match which starts meanwhile, or a
@@ -174,6 +179,8 @@ class RatedWaits:
             )
             with self._lock:
                 wait.joining = False
+                if result["status"] == "error" and self._joined.get(game) is wait:
+                    del self._joined[game]
                 if not tracked:
                     return result
                 if self._waits.get(game) is not wait:
@@ -190,6 +197,8 @@ class RatedWaits:
                         in_queue = True  # a match that is being set up is called off too
                 if not in_queue or not (minutes or wait.over.is_set()):
                     self._drop(wait)
+                    if result["status"] == "matched" and wait.over.is_set():
+                        self._leave_soon(wait)
                     return result
                 self._learn_entry(wait, result)
                 thread = threading.Thread(
@@ -296,6 +305,8 @@ class RatedWaits:
         """
         with self._lock:
             self._leaves[game] = self._leaves.get(game, 0) + 1
+            for name in [game] if game else [*self._joined]:
+                self._joined.pop(name, None)
             games = [g for g in ([game] if game else [*self._waits]) if g in self._waits]
             for name in games:  # all at once, so that none is renewed any more
                 self._waits.pop(name).end(leave=False)
@@ -313,8 +324,8 @@ class RatedWaits:
 
     # -- the session --------------------------------------------------------
 
-    def match_started(self, game: str, rated: bool | None) -> None:
-        """A match of ``game`` starts. Ends the waits that it makes pointless.
+    def match_started(self, game: str, rated: bool | None, match_id: str = "") -> None:
+        """The bot is called to a match of ``game``. Ends the waits that it makes pointless.
 
         A game with its own clock is played one match at a time, whatever the match is.
         At poker only a rated match can be the one that was waited for.
@@ -332,6 +343,35 @@ class RatedWaits:
                             "Call wait_for_turn."
                         ),
                     }
+            if game == POKER and rated is not True:
+                return
+            for name in [n for n in self._joined if (n == POKER) is (game == POKER)]:
+                joined = self._joined.pop(name)
+                self._called[name] = match_id
+                if name != POKER and self._waits.get(name) is not joined:
+                    # No thread leaves for it. Without a leave the bot could be waiting
+                    # again, unseen, after a match that never starts.
+                    self._leave_soon(joined)
+
+    def match_not_started(self, match_id: str) -> list[str]:
+        """The match ``match_id`` was called off before it started.
+
+        The waits that it ended stay ended. Returns their games, without those that the
+        agent has joined again since.
+        """
+        with self._lock:
+            games = [g for g, called in self._called.items() if called == match_id]
+            for game in games:
+                del self._called[game]
+            games = [g for g in games if g not in self._joined]
+            for game in games:
+                self._ended[game] = {
+                    "status": "idle",
+                    "game_type": game,
+                    **self._ended.get(game, {}),
+                    "note": not_started_note(games),
+                }
+            return games
 
     def reopen(self) -> None:
         with self._lock:
@@ -502,6 +542,20 @@ class RatedWaits:
         )
 
     # -- helpers ----------------------------------------------------------------
+
+    def _leave_soon(self, wait: _Wait) -> None:
+        """Leave ``wait``'s queue in a thread, unless it was joined again. Caller holds the lock."""
+
+        def run() -> None:
+            with self._game_lock(wait.game):
+                with self._lock:
+                    again = wait.game in self._joined
+                if not again:
+                    self._leave(wait)
+
+        thread = threading.Thread(target=run, name="chipzen-mcp-leave", daemon=True)
+        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+        thread.start()
 
     def _game_lock(self, game: str) -> threading.Lock:
         with self._lock:
