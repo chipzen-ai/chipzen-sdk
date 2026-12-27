@@ -369,7 +369,7 @@ def _build_parser(prog: str = "chipzen run-external") -> argparse.ArgumentParser
             "\n"
             "  # Override token + bot_id on the command line.\n"
             "  chipzen run-external my_bot.py --token cz_extbot_xyz --bot-id "
-            "abc123\n"
+            "<your-bot-id>\n"
             "\n"
             "  # Disambiguate when the file defines multiple Bot subclasses.\n"
             "  chipzen run-external my_bot.py --bot-class TightAggressive\n"

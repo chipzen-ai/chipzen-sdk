@@ -339,10 +339,7 @@ fn a_missing_dockerfile_names_the_template() {
 
 /// Run the check with a fake docker whose environment holds `settings`.
 fn package(game: &str, settings: &[(&str, &str)]) -> Outcome {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    let mut start = format!("import os, runpy; os.environ['PKGCHECK_PORT'] = '{port}'; ");
+    let mut start = String::from("import os, runpy; ");
     for (name, value) in settings {
         start += &format!("os.environ[{name:?}] = {value:?}; ");
     }

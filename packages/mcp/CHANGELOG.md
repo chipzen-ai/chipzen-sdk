@@ -22,6 +22,7 @@ these games is not open yet on chipzen.ai.
 
 ### Changed
 
+- The company name in the package metadata is corrected to Chipzen Ltd.
 - The log line the SDK writes when it answers in place of the bot (`your bot's answer
   was replaced`) goes through the log guard. At a chess match it says that it
   happened, without the reason and the move, which can quote the game state.

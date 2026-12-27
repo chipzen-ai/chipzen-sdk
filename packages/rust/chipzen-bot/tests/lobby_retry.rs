@@ -169,6 +169,20 @@ async fn a_token_refused_from_the_start_ends_with_an_error() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_wrong_bot_id_ends_the_bot_at_the_first_refusal() {
+    let reason = "Invalid bot_id: use the bot's id, a UUID, not its name";
+    let (result, connects) = run(None, move |_, _| Script::Refused(4001, reason)).await;
+    let message = result.unwrap_err().to_string();
+    assert!(
+        message.contains("does not hold a valid bot id"),
+        "{message}"
+    );
+    assert!(message.contains("Copy the id"), "{message}");
+    assert!(!message.contains("token"), "{message}");
+    assert_eq!(connects.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_1013_from_the_start_is_waited_out() {
     let (result, connects) = run(None, |number, _| match number {
         21 => Script::Evicted,

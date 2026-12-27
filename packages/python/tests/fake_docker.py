@@ -4,8 +4,12 @@ Containers are plain processes: a ``...-server`` container runs the program it
 gets on stdin, a ``...-bot`` container runs the bot that FAKE_BOT names. Every
 command line is appended to FAKE_DOCKER_LOG as JSON.
 
+Real containers have a network of their own, so the server's port 8765 is always
+free. Here the server takes any free port and keeps it, and the bot of
+``--network container:<server>`` looks it up. No test picks a port beforehand:
+between choosing and using it, another process could take it.
+
 Environment:
-    PKGCHECK_PORT    the port to use in place of 8765
     FAKE_DOCKER      ``stopped``, ``windows``, ``no-build`` or ``no-server``
     FAKE_USER        the image's USER (default 10001)
     FAKE_ENGINE      for ``run --entrypoint python``: the command (JSON) of the
@@ -20,6 +24,7 @@ Environment:
 """
 
 import base64
+import contextlib
 import json
 import os
 import runpy
@@ -89,7 +94,22 @@ def play(mode, port):
             send({"type": "turn_action", "request_id": message["request_id"], **reply})
 
 
-def run_bot(env):
+def run_server(name):
+    """The program on stdin, on a port that the system picks when it binds."""
+    create_server = socket.create_server
+
+    def listen(address, **options):
+        listener = create_server(address, **options)
+        with open(port_file(name), "w", encoding="utf-8") as file:
+            file.write(str(listener.getsockname()[1]))
+        return listener
+
+    socket.create_server = listen
+    os.environ["PKGCHECK_PORT"] = "0"
+    exec(compile(sys.stdin.read(), "server.py", "exec"), {"__name__": "server"})
+
+
+def run_bot(env, network):
     mode = os.environ.get("FAKE_BOT", "good")
     if mode == "docker-error":
         print("docker: no such runtime")
@@ -99,7 +119,8 @@ def run_bot(env):
         return 1
     if mode == "silent":
         time.sleep(60)
-    port = os.environ["PKGCHECK_PORT"]
+    with open(port_file(network.removeprefix("container:")), encoding="utf-8") as file:
+        port = file.read()
     if os.path.isdir(mode):
         for name, value in env.items():
             os.environ[name] = value.replace("8765", port)
@@ -129,9 +150,15 @@ def pid_file(name):
     return os.path.join(tempfile.gettempdir(), f"fake-docker-{name}.pid")
 
 
+def port_file(name):
+    return os.path.join(tempfile.gettempdir(), f"fake-docker-{name}.port")
+
+
 def remove(names):
     """``docker rm -f``: ends the bot's process if it still runs."""
     for name in names:
+        with contextlib.suppress(OSError):
+            os.remove(port_file(name))
         try:
             with open(pid_file(name), encoding="utf-8") as file:
                 os.kill(int(file.read()), signal.SIGTERM)
@@ -165,7 +192,7 @@ def main(args):
     elif args[0] == "run" and args[args.index("--name") + 1].endswith("-server"):
         if mode == "no-server":
             return 125
-        exec(compile(sys.stdin.read(), "server.py", "exec"), {"__name__": "server"})
+        run_server(args[args.index("--name") + 1])
     elif args[:2] == ["rm", "-f"]:
         remove(args[2:])
     elif args[0] == "run":
@@ -174,7 +201,8 @@ def main(args):
             file.write(str(os.getpid()))
         env = [args[i + 1] for i, arg in enumerate(args) if arg == "--env"]
         try:
-            return run_bot(dict(item.split("=", 1) for item in env))
+            network = args[args.index("--network") + 1]
+            return run_bot(dict(item.split("=", 1) for item in env), network)
         finally:
             os.remove(name)
     return 0

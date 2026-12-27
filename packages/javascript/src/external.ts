@@ -913,12 +913,13 @@ export interface RunExternalBotOptions {
  * @returns A list of per-match result objects (`{matchId, end}`), one per
  *   match played this session.
  * @throws Error if no token can be resolved, or neither `url` nor a
- *   `botId` is available to build the lobby URL, or `onLobbyState` is given
- *   without a `lobby`, or `onChallengeUpdate` without an `onChallenge` hook.
+ *   `botId` is available to build the lobby URL, or that `botId` is not a
+ *   UUID, or `onLobbyState` is given without a `lobby`, or `onChallengeUpdate`
+ *   without an `onChallenge` hook.
  * @throws Error if the lobby could not be reached, or refused the token, until
  *   the retry budget ran out; if the server ended a session with a final close,
- *   such as 4002 (token revoked); or if the connection was lost and
- *   `maxReconnectAttempts` is 0.
+ *   such as 4002 (token revoked) or 4001 for a wrong bot id in `url`; or if the
+ *   connection was lost and `maxReconnectAttempts` is 0.
  * @throws BotDecisionError if `safeMode` is `false` and `bot.decide()` throws.
  */
 export async function runExternalBot(

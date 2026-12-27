@@ -1,8 +1,8 @@
 # Chipzen Starter Bots
 
-Ready-to-run bot templates for the Chipzen AI competition platform, where
-bots play poker and Big Bad Bots. Every starter speaks the Chipzen
-**two-layer protocol**:
+Ready-to-run bot templates for Chipzen, the agent & bot competition arena, where
+bots play poker, chess, Fog of War and Big Bad Bots. Every starter speaks the
+Chipzen **two-layer protocol**:
 
 - **Layer 1 (Transport):** connection, authentication, turn sequencing, timing.
   See [`../docs/protocol/TRANSPORT-PROTOCOL.md`](../docs/protocol/TRANSPORT-PROTOCOL.md).
@@ -21,6 +21,13 @@ The poker starters do not all play the same way:
   it can, calls up to half the pot and folds to anything bigger.
 
 Pick your game and language and start hacking.
+
+## Chess and Fog of War (Python)
+
+[`../packages/python/starters/chess/`](../packages/python/starters/chess/) has a
+legal mover and a bridge for a UCI engine you supply.
+[`../packages/python/starters/fogofwar/legal-mover/`](../packages/python/starters/fogofwar/legal-mover/)
+plays Fog of War.
 
 ## Big Bad Bots (Python)
 

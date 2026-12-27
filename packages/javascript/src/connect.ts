@@ -45,6 +45,13 @@ export const ENV_NAMES: readonly EnvName[] = ["prod", "staging", "local"] as con
  */
 export const ENV_VAR_NAME = "CHIPZEN_ENV";
 
+/** What to do about a wrong bot id. Also said when the lobby refuses one. */
+export const BOT_ID_HINT =
+  "Copy the id from your bot's page: it looks like 1b4e28ba-2fa1-11d2-883f-0016d3cca427.";
+
+/** How much of a wrong bot id the error shows. */
+const SHOWN_BOT_ID_CHARS = 60;
+
 /** Canonical lobby-URL templates per env (`{botId}` substituted at resolve time). */
 const ENV_URL_TEMPLATES: Record<EnvName, string> = {
   prod: "wss://chipzen.ai/ws/external/bot/{botId}",
@@ -118,6 +125,30 @@ export function urlForEnv(env: EnvName, botId: string): string {
   return ENV_URL_TEMPLATES[env].replace("{botId}", botId);
 }
 
+/**
+ * `botId` without surrounding whitespace, if the platform would read it. It
+ * parses the id with Python's `uuid.UUID`, so this accepts the same spellings:
+ * upper case, without dashes, in braces, `urn:uuid:...`.
+ *
+ * @throws Error if it is not a UUID. The message never holds a token.
+ */
+function checkedBotId(botId: string): string {
+  if (botId.toLowerCase().includes("cz_extbot_")) {
+    throw new Error(`The token was given where the bot id belongs. ${BOT_ID_HINT}`);
+  }
+  const id = botId.trim();
+  const hex = id
+    .replace(/urn:/g, "")
+    .replace(/uuid:/g, "")
+    .replace(/^[{}]+|[{}]+$/g, "")
+    .replace(/-/g, "");
+  if (!/^[0-9a-f]{32}$/i.test(hex)) {
+    const shown = id.length > SHOWN_BOT_ID_CHARS ? `${id.slice(0, SHOWN_BOT_ID_CHARS)}...` : id;
+    throw new Error(`\`${shown}\` is not a bot id. ${BOT_ID_HINT}`);
+  }
+  return id;
+}
+
 /** Options for {@link connectToChipzen}. */
 export interface ConnectToChipzenOptions {
   /** Override the reconnect-pacing policy. Defaults to {@link DEFAULT_RETRY_POLICY}. */
@@ -136,8 +167,9 @@ export interface ConnectToChipzenOptions {
  * @param env Target environment. `undefined`/`null` means "look at
  *   `$CHIPZEN_ENV` first, then fall back to `prod`".
  * @param options Optional retry policy + pre-loaded config.
- * @throws Error if `botId` is empty, `env` is unrecognized, or
- *   `$CHIPZEN_ENV` is set to an unrecognized value.
+ * @throws Error if `botId` is empty or, unless a config-file URL is used
+ *   instead, not a UUID; if `env` is unrecognized; or if `$CHIPZEN_ENV` is
+ *   set to an unrecognized value.
  * @throws ChipzenConfigError if a discovered `chipzen.toml` is malformed.
  */
 export function connectToChipzen(
@@ -149,7 +181,7 @@ export function connectToChipzen(
     throw new Error(
       "connectToChipzen() requires a non-empty botId string. Pass the " +
         "external-API bot UUID issued by the Chipzen platform, e.g. " +
-        "connectToChipzen('abc123', 'prod').",
+        "connectToChipzen('<your-bot-id>', 'prod').",
     );
   }
 
@@ -157,7 +189,6 @@ export function connectToChipzen(
   // typo in an explicit `env` / `$CHIPZEN_ENV` always surfaces even when a
   // config file overrides the env-derived URL.
   const resolvedEnv = resolveEnvName(env, process.env[ENV_VAR_NAME]);
-  const envDerivedUrl = urlForEnv(resolvedEnv, botId);
 
   const config = options.config !== undefined ? options.config : loadChipzenConfig();
 
@@ -165,7 +196,7 @@ export function connectToChipzen(
   let finalUrl: string;
   let envForReturn: EnvName | null;
   if (configUrl === null) {
-    finalUrl = envDerivedUrl;
+    finalUrl = urlForEnv(resolvedEnv, checkedBotId(botId));
     envForReturn = resolvedEnv;
   } else {
     finalUrl = configUrl;

@@ -1,4 +1,4 @@
-# chipzen-bot — Rust SDK for the Chipzen poker platform
+# chipzen-bot — Rust SDK for Chipzen
 
 > [!WARNING]
 > **Beta software (pre-1.0).** This SDK is in active development; the
@@ -6,8 +6,8 @@
 > specific version in production. Report issues at
 > [chipzen-ai/chipzen-sdk/issues](https://github.com/chipzen-ai/chipzen-sdk/issues).
 
-Build, test, and deploy poker bots in Rust for the
-[Chipzen](https://chipzen.ai) AI competition platform.
+Build, test, and deploy bots in Rust for [Chipzen](https://chipzen.ai), the
+agent & bot competition arena.
 
 ## Status
 

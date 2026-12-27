@@ -657,8 +657,8 @@ describe("runExternalBot with a BigBadBotsBot", () => {
   }
 
   it.each([
-    ["staging", "wss://staging.chipzen.ai/ws/external/bot/b3-bot"],
-    ["prod", "wss://chipzen.ai/ws/external/bot/b3-bot"],
+    ["staging", "wss://staging.chipzen.ai/ws/external/bot/1b4e28ba-2fa1-11d2-883f-0016d3cca427"],
+    ["prod", "wss://chipzen.ai/ws/external/bot/1b4e28ba-2fa1-11d2-883f-0016d3cca427"],
   ] as const)("--env %s picks the lobby and the match plays", async (env, lobby) => {
     const { transport: t, urls, sent } = transport([
       b3Hello(),
@@ -668,7 +668,7 @@ describe("runExternalBot with a BigBadBotsBot", () => {
       matchEnd(),
     ]);
     const results = await runExternalBot(new RecordingFighter(), {
-      botId: "b3-bot",
+      botId: "1b4e28ba-2fa1-11d2-883f-0016d3cca427",
       env,
       token: "cz_extbot_x",
       config: null,
@@ -691,24 +691,24 @@ describe("runExternalBot with a BigBadBotsBot", () => {
       process.env.CHIPZEN_ENV = "staging";
       const a = transport([b3Hello(), matchEnd()]);
       await runExternalBot(new MinimalFighter(), {
-        botId: "b3-bot",
+        botId: "1b4e28ba-2fa1-11d2-883f-0016d3cca427",
         token: "cz_extbot_x",
         config: null,
         maxMatches: 1,
         transport: a.transport,
       });
-      expect(a.urls[0]).toBe("wss://staging.chipzen.ai/ws/external/bot/b3-bot");
+      expect(a.urls[0]).toBe("wss://staging.chipzen.ai/ws/external/bot/1b4e28ba-2fa1-11d2-883f-0016d3cca427");
 
       delete process.env.CHIPZEN_ENV;
       const b = transport([b3Hello(), matchEnd()]);
       await runExternalBot(new MinimalFighter(), {
-        botId: "b3-bot",
+        botId: "1b4e28ba-2fa1-11d2-883f-0016d3cca427",
         token: "cz_extbot_x",
         config: null,
         maxMatches: 1,
         transport: b.transport,
       });
-      expect(b.urls[0]).toBe("wss://chipzen.ai/ws/external/bot/b3-bot");
+      expect(b.urls[0]).toBe("wss://chipzen.ai/ws/external/bot/1b4e28ba-2fa1-11d2-883f-0016d3cca427");
     } finally {
       if (saved === undefined) delete process.env.CHIPZEN_ENV;
       else process.env.CHIPZEN_ENV = saved;

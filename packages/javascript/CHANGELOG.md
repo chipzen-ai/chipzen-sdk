@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A wrong bot id is named as the problem.** `runExternalBot` stops before it
+  connects when the bot id is not a UUID, such as the bot's name or a placeholder, and
+  says where to find the id. It tried about 6 times and then blamed something else. If the token was given in
+  its place, the message says so and does not show it. A lobby that refuses the bot id
+  in a `url` is not tried again either.
 - **A seat taken over while `decide()` runs is not taken back.** `decide()` blocks the
   event loop, and when the answer could no longer be sent, the SDK missed what the server
   had sent meanwhile and connected again. It now reads that first, so a normal close and a
@@ -70,6 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The company name in the package metadata is corrected to Chipzen Ltd.
 - **`validate` also asks a poker bot a question at a table of three players** (#369),
   in the folder checks and in the package check, which starts the bot a second time
   for it. A bot that crashes with more than one opponent now fails.

@@ -1070,13 +1070,14 @@ async def run_external_bot(
 
     Raises:
         ValueError: If no token can be resolved, or neither ``url`` nor a
-            ``bot_id`` is available to build the lobby URL, or
-            ``on_lobby_state`` is given without a ``lobby``, or
+            ``bot_id`` is available to build the lobby URL, or that
+            ``bot_id`` is not a UUID, or ``on_lobby_state`` is given without a ``lobby``, or
             ``on_challenge_update`` without an ``on_challenge`` hook.
         ConnectionRefusedError: If the lobby refused this process for good:
             every attempt was closed before the server's ``hello`` (an invalid
             or revoked token) until the retry budget ran out, or the server
-            ended a session with a final close, such as 4002 (token revoked).
+            ended a session with a final close, such as 4002 (token revoked)
+            or 4001 for a wrong bot id in ``url``.
         OSError, websockets.WebSocketException: If the lobby could not be
             reached at all within the retry budget, or the connection was lost
             and ``max_reconnect_attempts`` is 0.

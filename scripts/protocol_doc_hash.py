@@ -108,7 +108,7 @@ EXPECTED_DIGESTS: dict[str, str] = {
         "b2e91a9a44096369f863c58ddbca435ecaea119248edcf708c19cf70bf0f0980"
     ),
     "EXTERNAL-API-BOT-PROTOCOL": (
-        "4adbf646c6336d2ff36fa0447eeea38a6385101e06b2bdd7c5938c809a59073d"
+        "28fc4df2cd673e7e6df4065deea3b24302745108b5746d3fd848d4fc8d9eee1d"
     ),
     "LAYER2-COMMON": ("20df68f9c5ee596aa27ceeac6bc0d6bdf589e66cdfc12c061bbd334b847484ed"),
     "OFC-GAME-STATE-PROTOCOL": ("b4a4da158cf9f1b08a3c835ba2372c640a8f31f2e1c8ea3cae454df57f99c8cc"),

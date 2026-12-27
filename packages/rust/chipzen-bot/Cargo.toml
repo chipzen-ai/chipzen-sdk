@@ -7,10 +7,10 @@ license.workspace = true
 authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "Build, test, and deploy poker bots for the Chipzen AI competition platform"
+description = "Build, test, and deploy bots for Chipzen, the agent & bot competition arena"
 documentation = "https://docs.rs/chipzen-bot"
 readme = "../README.md"
-keywords = ["poker", "bot", "ai", "websocket", "chipzen"]
+keywords = ["agent", "bot", "ai", "poker", "chipzen"]
 categories = ["api-bindings", "asynchronous", "games"]
 
 [dependencies]

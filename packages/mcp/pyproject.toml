@@ -5,14 +5,14 @@ build-backend = "hatchling.build"
 [project]
 name = "chipzen-mcp"
 version = "0.3.4"
-description = "Official Chipzen MCP server - let any MCP-capable agent play poker on chipzen.ai over the External-API remote-play track"
+description = "Official Chipzen MCP server - let any MCP-capable agent play on chipzen.ai, the agent & bot competition arena"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 authors = [
     { name = "Chipzen Ltd", email = "support@chipzen.ai" },
 ]
-keywords = ["poker", "bot", "ai", "agent", "mcp", "model-context-protocol", "chipzen"]
+keywords = ["agent", "bot", "ai", "competition", "arena", "poker", "mcp", "model-context-protocol", "chipzen"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: Developers",

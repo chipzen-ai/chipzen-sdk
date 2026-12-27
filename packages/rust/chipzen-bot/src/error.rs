@@ -93,9 +93,15 @@ pub enum Error {
     )]
     ConnectionLost,
 
+    /// The `bot_id` for the external-API lobby is not a UUID, for example the
+    /// bot's name. The text says where to find the id, and never holds a token.
+    #[error("{0}")]
+    InvalidBotId(String),
+
     /// The external-API lobby connection is over for good: the server ended it
-    /// with a final close, such as 4002 (token revoked), or it was lost and
-    /// `max_reconnect_attempts` is 0. The text says which.
+    /// with a final close, such as 4002 (token revoked) or 4001 for a
+    /// wrong bot id in the URL, or it was lost and `max_reconnect_attempts` is 0.
+    /// The text says which.
     #[error("{0}")]
     LobbyClosed(String),
 }

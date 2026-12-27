@@ -14,7 +14,7 @@ The rules, in one place:
   session that worked can still be a fault of the platform, but trying fast does
   not help. An HTTP 403 can be the limit of connections per minute, which every
   bot behind one address shares and which a fast retry only runs into again.
-* **Some closes are final** (:func:`is_final`): no new try.
+* **Some closes are final** (:attr:`LobbyClose.final`): no new try.
 * ``max_reconnect_attempts=0`` turns reconnecting off, always.
 
 Every wait is shortened at random by up to a quarter, so that bots that lost
@@ -29,6 +29,7 @@ import time
 from dataclasses import dataclass
 
 from chipzen.close_codes import TERMINAL_CLOSE_CODES
+from chipzen.connect import BOT_ID_HINT
 from chipzen.retry import RetryPolicy
 
 #: The long waits, in milliseconds: the first one, and the longest.
@@ -98,8 +99,13 @@ class LobbyClose:
         return self.code == CLOSE_REPLACED and self.reason.lower().startswith("replaced")
 
     @property
+    def invalid_bot_id(self) -> bool:
+        """The URL holds something that is not a bot id. 4001 is a refused token too."""
+        return self.code == CLOSE_AUTH_FAILED and self.reason.lower().startswith("invalid bot_id")
+
+    @property
     def final(self) -> bool:
-        return is_final(self.code)
+        return self.invalid_bot_id or is_final(self.code)
 
     def cause(self) -> Cause:
         if self.code == CLOSE_AUTH_FAILED:
@@ -112,6 +118,8 @@ class LobbyClose:
 
     def text(self) -> str:
         """The reason in words, for the log line of a try that failed."""
+        if self.invalid_bot_id:
+            return f"the lobby address does not hold a valid bot id, close code 4001. {BOT_ID_HINT}"
         if self.code == CLOSE_AUTH_FAILED:
             return LOBBY_REFUSED
         if self.code in (CLOSE_SERVICE_RESTART, CLOSE_TRY_AGAIN_LATER):
