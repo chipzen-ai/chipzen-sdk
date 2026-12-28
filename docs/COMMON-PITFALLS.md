@@ -284,8 +284,8 @@ once and stay landed.
 - `docs/DEV-MANUAL.md` §4.3 (local harness uses a naive evaluator — do
   **not** trust local-harness win rates as ground truth for showdown
   outcomes).
-- `examples/reference-bot/bot.py` — example of a no-evaluator strategy
-  using only `hand_key()` shorthand (`AKs`, `AKo`).
+- `examples/reference-bot/bot.py` — example of a strategy without an
+  evaluator: it only sorts hands by rank and counts matching ranks.
 
 ---
 
@@ -740,7 +740,7 @@ You probably know already, but signals to watch for:
 Reorder the work:
 
 1. **Ship a tight-aggressive rule bot first.** The starter at
-   `examples/reference-bot/bot.py` is ~85 lines and already beats random.
+   `examples/reference-bot/bot.py` is about 330 lines and already beats random.
    Tighten the preflop ranges, add positional awareness, add an
    opponent-betting-frequency tracker, and you'll outperform anything
    under three weeks of CFR development.

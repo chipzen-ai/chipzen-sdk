@@ -307,9 +307,8 @@ jobs:
         run: cargo test --quiet
 
   rust-reference-bot:
-    # See rust-starter above (issue #248). The example has no tests, so
-    # clippy (which type-checks every target) is the build gate. It sits
-    # outside any workspace, so it builds in place.
+    # See rust-starter above (issue #248). It sits outside any workspace, so
+    # it builds in place.
     name: Rust reference bot (build + lint)
     runs-on: ubuntu-latest
     defaults:
@@ -326,6 +325,8 @@ jobs:
         run: cargo fmt --check
       - name: Cargo clippy
         run: cargo clippy --all-targets -- -D warnings
+      - name: Cargo test
+        run: cargo test --quiet
 
   cpp-starter:
     # The C++ starter (issue #305) has no SDK package behind it: it speaks the

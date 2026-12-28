@@ -213,6 +213,15 @@ class TestLifecycleHooks:
         bot.on_turn_result({"details": {"seat": 1, "action": "call"}})
         assert bot._opponent_raises_this_hand == 0
 
+    def test_on_turn_result_reads_the_seat_from_the_message(self, ref_module):
+        """The server puts the acting seat next to ``details``, not in it."""
+        bot = ref_module.ReferenceBot()
+        bot._my_seat = 0
+        bot.on_turn_result({"seat": 0, "details": {"action": "raise", "amount": 60}})
+        assert bot._opponent_raises_this_hand == 0
+        bot.on_turn_result({"seat": 1, "details": {"action": "raise", "amount": 120}})
+        assert bot._opponent_raises_this_hand == 1
+
 
 # ---------------------------------------------------------------------------
 # decide() — return values are always in state.valid_actions
@@ -257,6 +266,15 @@ class TestDecideReturnsLegalActions:
         )
         action = bot.decide(state)
         assert action.action == "raise"
+
+    def test_strong_preflop_raises_an_unopened_pot(self, ref_module):
+        """The big blind is no raise, so there is something to call here."""
+        bot = ref_module.ReferenceBot()
+        bot._my_seat = 0
+        assert bot.decide(_state(hole=("Th", "Ts"), to_call=5)).action == "raise"
+        raised = [{"seat": 1, "action": "raise", "amount": 30, "phase": "preflop"}]
+        state = _state(hole=("Th", "Ts"), to_call=20, action_history=raised)
+        assert bot.decide(state).action == "call"
 
     def test_weak_preflop_facing_bet_folds(self, ref_module):
         """Garbage hand facing a non-trivial bet → fold."""
