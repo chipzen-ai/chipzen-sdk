@@ -20,6 +20,14 @@ these games is not open yet on chipzen.ai.
   again; so does `rated_queue_status`. Until now the agent only read that a match had
   started. At poker, such a match also stayed active in `list_matches`, and its end was
   filed under an empty `match_id`.
+- **The same when the platform finds an opponent but doesn't start the match.** The bot is
+  never called to it then, so after `join_rated_queue` answered `matched` the agent waited
+  for nothing. Now a wait of some minutes (`wait_minutes`, and 10 by default at a game other
+  than poker) goes on for the rest of them. Without one, `wait_for_turn` answers
+  `match_not_started`, with `match_id: null`, or `unknown` if this server could not find
+  out. `rated_queue_status` says the same if it is called first.
+- On Python 3.10 and 3.11, the server could take 10 seconds to stop if the lobby
+  connection closed at the same moment.
 - The package contains the LICENSE file.
 - **The setup steps name the buttons on chipzen.ai as they are today:** My Bots,
   Add bot, Create bot for API use. The README gives the 5 s decision clock of

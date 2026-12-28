@@ -35,6 +35,13 @@ def rated_word(rated: object) -> str:
     return "a rated" if rated is True else "an unrated"
 
 
+#: The start of what the agent is told of a match that its bot was never called to.
+NEVER_CAME_NOTE = (
+    "The match that join_rated_queue found for you never started. Nothing was played, and it "
+    "is not a loss."
+)
+
+
 def not_started_note(queues_left: list[str]) -> str:
     """What the agent is told of a match that was called off before it started.
 
