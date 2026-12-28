@@ -15,7 +15,7 @@ pub struct ScaffoldOptions {
     pub parent_dir: Option<PathBuf>,
 }
 
-/// Write the poker starter.
+/// Write the poker starter (`init --template poker`, the default).
 pub fn scaffold_bot(name: &str, opts: &ScaffoldOptions) -> Result<PathBuf> {
     write_project(
         name,

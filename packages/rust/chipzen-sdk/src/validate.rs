@@ -349,7 +349,8 @@ fn check_bigbadbots_dockerfile(dir: &Path) -> Result<Option<ValidationResult>> {
     }))
 }
 
-const STARTER_HINT: &str = "Run `chipzen-sdk init <name>` for a fresh project to copy from.";
+const STARTER_HINT: &str =
+    "Run `chipzen-sdk init <name> --template poker` for a fresh project to copy from.";
 const BIGBADBOTS_STARTER_HINT: &str =
     "Run `chipzen-sdk init <name> --template bigbadbots` for a fresh project to copy from.";
 

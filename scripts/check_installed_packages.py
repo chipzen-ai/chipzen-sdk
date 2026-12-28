@@ -331,7 +331,8 @@ async def check_python(work: Path) -> None:
         if template == "chess-uci":
             continue  # it needs a chess engine; the chess-pack job has one
         await command([sdk, "validate", ".", "--no-color"], work / name)
-        match = poker_match() if template == "python" else step_match(template)
+        is_poker = template in ("poker", "python")
+        match = poker_match() if is_poker else step_match(template)
         await play(
             [sdk, "run-external", "bot.py"],
             work / name,

@@ -17,7 +17,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 /// The template `init` writes when none is named.
-const DEFAULT_TEMPLATE: &str = "rust";
+const DEFAULT_TEMPLATE: &str = "poker";
 
 const ABOUT: &str = "CLI for the Chipzen bot SDK: scaffold and validate bot projects";
 
@@ -37,7 +37,7 @@ pub enum Command {
         /// Parent directory to create the project in (default: current dir).
         #[arg(long)]
         dir: Option<PathBuf>,
-        /// Which starter to write: 'rust' (poker) or 'bigbadbots'.
+        /// Which starter to write: 'poker' or 'bigbadbots'.
         #[arg(long, value_parser = [DEFAULT_TEMPLATE, "bigbadbots"], default_value = DEFAULT_TEMPLATE)]
         template: String,
     },

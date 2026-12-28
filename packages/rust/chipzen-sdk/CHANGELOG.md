@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`init --template poker`** writes the poker starter, the one `init` writes without
+  `--template`.
 - **`init --template bigbadbots`** writes the Big Bad Bots starter, Rusher (#155). Without
   `--template`, `init` writes the poker starter as before. In the library,
   `cli::Command::Init` has the new field `template` for it.
