@@ -536,9 +536,10 @@ seat for every subsequent action.
 
 The Python, JavaScript and Rust SDKs (`run_bot`, `runBot`) handle this for
 you: they reconnect with exponential backoff (5 attempts by default,
-configurable via `RetryPolicy`), with the `reconnected` message carrying a
-`pending_request` so you can finish the in-flight turn without losing
-the budget. The attempts start again once the match goes on, except in Rust
+configurable via `RetryPolicy`), to the same match address and with the
+normal handshake. There is no `reconnected` message. If a remote bot's turn was
+still waiting, the same `turn_request` comes again with the same `request_id`:
+answer it at once. The attempts start again once the match goes on, except in Rust
 for a poker, 2-7 or OFC bot: there they count for the whole match. With a
 hand-rolled client you own the reconnect logic.
 
@@ -1467,7 +1468,8 @@ attribute ...` when it touches `state.rules`, and the SDK sends the default
 **Why it happens.** `BigBadBotsBot.on_match_start()` is what reads
 `match_start.game_config` into `self.rules`, and `state.rules` is filled from
 there. Override it without calling the parent and `state.rules` stays
-`None`. The same goes for `on_reconnected()`.
+`None`. The same goes for `on_reconnected()`, although the server does not send
+a `reconnected` message today.
 
 **Fix.** Call `super().on_match_start(match_info)` (and
 `super().on_reconnected(message)`) first, then do your own setup.

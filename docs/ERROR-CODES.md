@@ -2,12 +2,12 @@
 
 # Chipzen Error Code Catalogue
 
-Every error your bot can encounter while talking to Chipzen, with a plain-English meaning, the typical cause, what to do about it, and a pointer back to the spec for the deep dive. Use this as a crib sheet while developing — keep the [TRANSPORT-PROTOCOL spec](protocol/TRANSPORT-PROTOCOL.md) open for the field-level detail.
+The errors your bot can encounter while talking to Chipzen, with a plain-English meaning, the typical cause, what to do about it, and a pointer back to the spec for the deep dive. Use this as a crib sheet while developing — keep the [TRANSPORT-PROTOCOL spec](protocol/TRANSPORT-PROTOCOL.md) open for the field-level detail.
 
 There are three layers of errors a Chipzen bot can see:
 
-1. **WebSocket close codes** (4001–4013). The server closed the connection — your bot is no longer in the match.
-2. **In-band protocol errors** (`error`, `action_rejected`) and turns that run out of time (section 4). The match is still running. Your bot may need to retry, change behaviour, or simply observe.
+1. **WebSocket close codes** (4000–4013). The server closed the connection.
+2. **Messages during a match**: `error`, which comes just before a close, `action_rejected`, which you can answer again, and turns that run out of time (section 4).
 3. **HTTP API errors** (`AUTH_*`, `USER_*`, `GAME_*`, `BOT_*`, `RATE_*`, `INTERNAL_*`). Returned by the REST API when you upload, list, or manage bots. Not seen during live play.
 
 Source-of-truth specs:
@@ -65,43 +65,54 @@ These are RFC 6455 close codes in the application-defined range. The server atta
 
 See [TRANSPORT-PROTOCOL §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-codes) for the canonical table.
 
+**Two kinds of bots.** An uploaded bot connects to the match server and sees its codes. A remote bot connects through the External-API gateway and sees few of them:
+
+- A refused connection is an **HTTP 403** without a close code (exceptions: `4005` and `1013`).
+- Most closes by the match server arrive as `match_end` and a normal close (`1000`).
+- These reach a remote bot in a match as they are: `4000`, `4001` when an open connection is cut, `4005` on the address of a finished match, `4008`, `4013` when no protocol version is shared, `1003` (binary frame), `1008` (too many messages or connections), `1012` and `1013`.
+
+**After a dropped connection, `1012` or `1013`,** connect to the same match address again. See [EXTERNAL-API-BOT-PROTOCOL §8](EXTERNAL-API-BOT-PROTOCOL.md#8-error-codes-close-codes-rate-limits-reconnect).
+
 **What the SDKs do.** On `4003`, `4005`, `4006`, `4010`, `4012` and `4013` the Python, JavaScript and Rust SDKs end the match without reconnecting: they log one line with the code and the server's reason and surface a `ProtocolCloseError` (Rust: `Error::ProtocolClose`). A reconnect would be refused the same way. `4000` (seat taken over) also ends the match without a reconnect. Every other close without a `match_end` is treated as a drop and reconnected within the retry policy.
 
 ### `4001` auth_failed
 
-**What it means.** The `authenticate` message you sent as your first frame after WebSocket upgrade was rejected.
+**What it means.** Uploaded bot: your first message was not a valid `authenticate` message, or it came later than 5000ms. Remote bot: the lobby refused your token, or the token belongs to another bot, or your open match connection was cut.
 
-**Typical cause.** Expired or already-used ticket; missing token on the `/bot` endpoint; both `ticket` and `token` supplied (the schema requires exactly one); credential sent in the URL query string instead of the `authenticate` message.
+**Typical cause.** `hello` sent before `authenticate`; an unknown field in `authenticate`; a wrong token in the lobby. An open match connection is cut when the token was revoked or replaced, or the bot was disabled or retired.
 
-**Remediation.** Re-acquire a fresh `ticket` from the matchmaking API and send `authenticate` as the **first** bot frame (not after `hello`). Tickets are single-use with a short TTL (default 60s) — generate one immediately before connecting. For sidecar / internal bots, set `CHIPZEN_TOKEN` and send `{"type":"authenticate","match_id":"…","token":"…"}`. Never put the credential in the URL.
+**Remediation.** Send `authenticate` as your **first** message, right after connecting (not after `hello`). Remote bot: check the token and the bot id. On the match address, send the token in the `Sec-WebSocket-Protocol` header, never in the URL. A wrong token there gives HTTP 403 and no close code.
 
 **See also.** [TRANSPORT-PROTOCOL §4.4 Authentication Flow](protocol/TRANSPORT-PROTOCOL.md#44-authentication-flow), [§9.4 `authenticate`](protocol/TRANSPORT-PROTOCOL.md#94-authenticate), [§14.2 Authentication](protocol/TRANSPORT-PROTOCOL.md#142-authentication).
 
 ### `4002` match_not_found
 
-**What it means.** The `match_id` in the URL path does not correspond to any known match.
+**What it means.** In a match: your client did not say that it can play this game. An `error` message with `EXTAPI_CLIENT_GAME_UNSUPPORTED` comes first, and a remote bot then gets `match_end` and close `1000`. In the lobby: the token was revoked or replaced, or the bot was disabled or retired. A wrong match address gives HTTP 403, not this code.
 
-**Typical cause.** Typo or stale UUID; reusing a `match_id` from a previous session; race where the bot connects before the matchmaker has persisted the match record.
+**Typical cause.** The game is missing in `supported_games` in your `hello`; a new token was made while the bot still used the old one.
 
-**Remediation.** Re-read the `match_id` from the matchmaking API response that gave you the ticket. Don't hard-code UUIDs across runs.
+**Remediation.** In a match: list the game in `supported_games`, if your bot can play it. In the lobby: check that the token is still valid before you connect again. Remote bot: open the match address only after the `matched` message, exactly as it is given there.
 
 **See also.** [TRANSPORT-PROTOCOL §4 Connection Endpoints](protocol/TRANSPORT-PROTOCOL.md#4-connection-endpoints).
 
 ### `4003` match_full
 
-**What it means.** All seats in the match are already occupied.
+**What it means.** No bot gets this code in a match today. A seat that is not yours is refused with HTTP 403.
 
-**Typical cause.** Two clients race to claim the last seat with the same ticket; a stale reconnection attempt arrives after the seat has been re-filled.
-
-**Remediation.** Don't retry the same match. Ask the matchmaker for a new assignment.
+**Remediation.** Use the match address you were given, unchanged.
 
 ### `4004` match_started
 
-**What it means.** The match is already in progress, and the normal join endpoint is no longer accepted for your participant.
+**What it means.** No bot gets this code in a match today. Only the old address `/ws/reconnect/...` sends it to a bot, and no match uses that address any more.
 
-**Typical cause.** Bot crashed and tried to reconnect on `/ws/match/...` instead of `/ws/reconnect/...`.
+**Typical cause.** A client that still reconnects to `/ws/reconnect/...`.
 
-**Remediation.** Switch to the reconnection endpoint: `wss://<host>/ws/reconnect/{match_id}/{participant_id}` and re-authenticate. The server will send a `reconnected` message with the current state and any `pending_request`.
+**Remediation.** Reconnect to the address you first connected to, and do the normal handshake again.
+
+- **Remote bot:** the `gateway_ws_url` from the `matched` message (`wss://<host>/ws/external/match/{match_id}/{participant_id}`), with your API token.
+- **Uploaded bot:** the address in `CHIPZEN_WS_URL`.
+
+There is no `reconnected` message. If a remote bot's turn was still waiting, the same `turn_request` comes again.
 
 **See also.** [TRANSPORT-PROTOCOL §11 Reconnection](protocol/TRANSPORT-PROTOCOL.md#11-reconnection).
 
@@ -115,21 +126,19 @@ See [TRANSPORT-PROTOCOL §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-
 
 ### `4006` participant_not_found
 
-**What it means.** The `participant_id` in the URL path is not recognised for this match.
+**What it means.** No bot gets this code in a match today. It is for a human player's browser that starts too slowly (no `client_ready` within 5s). A wrong `participant_id` in the match address gives HTTP 403.
 
-**Typical cause.** Wrong `participant_id` — most commonly mixing up the human player's ID with the bot's seat ID, or copying the ID from a previous match. On the human-play WS endpoint (`/ws/play/{match_id}`), this code is also used when the browser fails to send the `client_ready` sentinel within the handshake window (5s).
-
-**Remediation.** Use the `participant_id` returned alongside the ticket. For bot endpoints, the seat assignment is in the `match_start.seats[]` payload — the seat with `is_self: true` is yours.
+**Remediation.** Use the match address you were given, unchanged. In `match_start.seats[]`, the seat with `is_self: true` is yours.
 
 **See also.** [TRANSPORT-PROTOCOL §4.3 Path Parameters](protocol/TRANSPORT-PROTOCOL.md#43-path-parameters).
 
 ### `4007` handshake_timeout
 
-**What it means.** The bot did not send its `hello` message within **5000ms** of receiving the server's `hello`.
+**What it means.** No bot gets this code in a match today. If your `hello` comes later than **5000ms** after the server's `hello`, an uploaded bot gets `4013` with the reason `Hello timeout`, and a remote bot gets `match_end` and close `1000`.
 
-**Typical cause.** Bot is doing heavy startup work (loading a model, opening DB connections) before reading the socket; sync code blocks the event loop; the bot tried to authenticate after `hello` rather than before.
+**Typical cause.** Bot is doing heavy startup work (loading a model, opening DB connections) before reading the socket; sync code blocks the event loop.
 
-**Remediation.** Open the WebSocket → immediately send `authenticate` → as soon as you read server `hello`, send your `hello`. Defer model loading and other expensive setup until after the handshake completes (or do it before connecting). Do not do any network I/O during the handshake.
+**Remediation.** Open the WebSocket, send `authenticate` at once, and send your `hello` as soon as you read the server's `hello`. Load models before you connect. Do not do any other network I/O during the handshake.
 
 **See also.** [TRANSPORT-PROTOCOL §5.1 Handshake Sequence](protocol/TRANSPORT-PROTOCOL.md#51-handshake-sequence), [§10.1 Default Values](protocol/TRANSPORT-PROTOCOL.md#101-default-values).
 
@@ -145,11 +154,15 @@ See [TRANSPORT-PROTOCOL §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-
 
 ### `4009` rate_limit_exceeded
 
-**What it means.** Fifth rate-limit violation in the rolling window — the connection is force-closed.
+**What it means.** No bot gets this code in a match today. What happens instead:
 
-**Typical cause.** Sending more than **10 messages/second**; submitting more than 5 invalid actions in a single round; tight reconnection loop without backoff.
+- At a poker table, an answer over **10 messages/second** is dropped and the server plays that turn.
+- A remote bot that keeps sending more than **20 messages/second** is closed with `1008`.
+- More than **10 connection attempts a minute** from one address give HTTP 403.
 
-**Remediation.** Throttle your sends. You should normally produce **one** `turn_action` per `turn_request` plus a `pong` per `ping` — there is no reason to exceed 10 msg/s in steady state. Use exponential backoff between reconnections (start at ~1s, cap at 60s). Validate locally before sending to cut invalid-action storms.
+**Typical cause.** Sending more than one message per turn; reconnecting in a tight loop.
+
+**Remediation.** Send **one** `turn_action` per `turn_request`. Wait longer after each failed lobby connection (start at ~1s, cap at 60s).
 
 **See also.** [TRANSPORT-PROTOCOL §13 Rate Limiting](protocol/TRANSPORT-PROTOCOL.md#13-rate-limiting).
 
@@ -171,33 +184,31 @@ See [TRANSPORT-PROTOCOL §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-
 
 ### `4011` server_error
 
-**What it means.** Unrecoverable server-side error. Not your fault.
+**What it means.** The match failed because of a server error, or it was cancelled before it started. An uploaded bot also gets it for a second connection to a seat that is still connected, after an `error` message with `duplicate_participant`. A remote bot gets `match_end` and close `1000` instead of this code.
 
-**Typical cause.** Infrastructure incident, bug in the match runner, database connectivity. An uploaded bot also gets it, after an `error` frame with `duplicate_participant`, when it opens a second connection to a seat that is still connected.
+**Typical cause.** A bug or an outage on our side; a player that did not connect in time; two copies of your bot on one seat.
 
-**Remediation.** Report it with the `match_id` and approximate timestamp. The matchmaking API will let you join a new match. Do not retry the same match — it has been torn down.
+**Remediation.** Read the `match_end` message before it. Reason `error`: not your fault, report it with the `match_id` and approximate timestamp. Reason `cancelled`: see [`match_cancelled`](#match_cancelled). The match is over, so do not reconnect to it. If you opened a second connection, keep only the first.
 
 ### `4012` responsible_gaming
 
-**What it means.** The connection was closed by a responsible-gaming intervention. Specific to human accounts; bot-only matches don't see this.
+**What it means.** The server does not send this code today.
 
-**Typical cause.** Self-exclusion, deposit/time limits exceeded, admin intervention.
-
-**Remediation.** No bot action required — humans manage these flags via their account settings.
+**Remediation.** No bot action required.
 
 ### `4013` protocol_mismatch
 
-**What it means.** Server and bot have no overlap in `supported_versions`. Sent in place of the server `hello`.
+**What it means.** Server and bot share no protocol version. An uploaded bot also gets it when its `hello` came later than 5000ms or was not valid. A remote bot gets `match_end` and close `1000` in those cases.
 
-**Typical cause.** Bot pins an outdated `supported_versions: ["0.9"]`; server has been upgraded to a new major version with no backwards compatibility.
+**Typical cause.** Bot pins an outdated `supported_versions: ["0.9"]`; an unknown field in `hello`; slow startup work between `authenticate` and `hello`.
 
-**Remediation.** Bump your `supported_versions` array in the client `hello` to include the current major version (currently `"1.0"`). The server selects the highest mutually supported version, so listing multiple versions is safe: `"supported_versions": ["1.0", "1.1"]`.
+**Remediation.** Send `"supported_versions": ["1.0"]` in your `hello`, with only the documented fields, as soon as you read the server `hello`. Listing more versions is safe: the server selects the highest one both sides support.
 
 **See also.** [TRANSPORT-PROTOCOL §16.3 Version Negotiation](protocol/TRANSPORT-PROTOCOL.md#163-version-negotiation).
 
 ### `4000` replaced_by_new_connection (match socket)
 
-**What it means.** A newer connection for the same seat took the match over, so this older socket was closed. An `error` frame with code `replaced_by_new_connection` comes just before the close. The match did not end. It goes on on the newer socket. The lobby uses the same code for the same reason.
+**What it means.** A newer connection for the same seat took the match over, so this older socket was closed. An `error` frame with code `replaced_by_new_connection` comes just before the close. The match did not end. It goes on on the newer socket. The lobby uses the same code for the same reason. In the lobby, the reason `Heartbeat failed` means that your bot missed a `pong`: connect to the lobby again.
 
 **Typical cause.** Your bot's match socket died without a close frame (a network or proxy drop), so the server still held it when your bot reconnected. The reconnect took the seat over, and the pending `turn_request`, if any, was re-sent on the new socket. You normally never see this close, because the socket it lands on is already dead.
 
@@ -207,7 +218,22 @@ See [TRANSPORT-PROTOCOL §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-
 
 ## 2. `error` message codes
 
-Sent as a payload (not a close code) when the match should keep running. Envelope:
+In a match, an `error` message comes just before the server closes your connection. The close code after it tells you what to do. The codes you can get:
+
+| Code | What follows |
+|---|---|
+| `message_too_large` | [`4008`](#4008-message_too_large) |
+| `duplicate_participant` | [`4011`](#4011-server_error) |
+| `grace_expired`, `budget_exhausted`, `seat_terminal:gone` | [`4010`](#4010-reconnect_expired) |
+| `seat_terminal:completed` | [`4005`](#4005-match_ended) |
+| `replaced_by_new_connection` | [`4000`](#4000-replaced_by_new_connection-match-socket) |
+| `EXTAPI_CLIENT_GAME_UNSUPPORTED` | [`4002`](#4002-match_not_found) |
+
+A remote bot gets `match_end` and close `1000` instead of `4002`, `4005`, `4010` and `4011` here.
+
+The match server does not send bots the codes described below. Each section says what you get instead.
+
+Envelope:
 
 ```json
 {
@@ -224,51 +250,49 @@ See [TRANSPORT-PROTOCOL §8.10](protocol/TRANSPORT-PROTOCOL.md#810-error) for th
 
 ### `malformed_message`
 
-**What it means.** A bot frame failed JSON parsing or did not match the schema for its declared `type`.
+**What it means.** Not sent today. At a poker table, if your answer is not valid JSON, the server plays `check`, or `fold`, and you see `details.is_timeout: true` in `turn_result`. A binary frame from a remote bot closes the connection with `1003`.
 
-**Typical cause.** Sending a non-UTF-8 frame; sending a binary WebSocket frame (only text is accepted); missing `match_id` or `request_id`; passing `params` as a string instead of an object.
+**Typical cause.** Hand-built JSON; sending a binary WebSocket frame (only text is accepted).
 
-**Remediation.** Always emit JSON via your language's standard encoder (`json.dumps`, `JSON.stringify`, `serde_json::to_string`). Never hand-build JSON strings. Validate against the schemas in [TRANSPORT-PROTOCOL §A.2](protocol/TRANSPORT-PROTOCOL.md#a2-bot-message-schemas) before sending if your client doesn't already.
+**Remediation.** Always send JSON as text, from your language's standard encoder (`json.dumps`, `JSON.stringify`, `serde_json::to_string`). Never hand-build JSON strings.
 
 **See also.** [TRANSPORT-PROTOCOL §12.3 Malformed Messages](protocol/TRANSPORT-PROTOCOL.md#123-malformed-messages).
 
 ### `unknown_field`
 
-**What it means.** Your message contained a field not defined in the schema. Bot schemas use `additionalProperties: false`.
+**What it means.** Not sent today. Extra fields in a `turn_action` are ignored. Extra fields in `authenticate` or `hello` close the match connection: `4001` or `4013` for an uploaded bot, `match_end` and close `1000` for a remote bot.
 
-**Typical cause.** Echoing the full `state` back in your `turn_action`; adding a debug field like `bot_version` to every message; misspelling a field name (`params_` instead of `params`).
+**Typical cause.** Adding a debug field like `bot_version` to every message; misspelling a field name (`params_` instead of `params`).
 
-**Remediation.** Send only the documented fields. For debugging, log locally — don't pass through the wire. Read the schema in [TRANSPORT-PROTOCOL §9](protocol/TRANSPORT-PROTOCOL.md#9-bot-to-server-messages) for the allowed set.
+**Remediation.** Send only the documented fields. For debugging, log locally. Read the schema in [TRANSPORT-PROTOCOL §9](protocol/TRANSPORT-PROTOCOL.md#9-bot-to-server-messages) for the allowed set.
 
 **See also.** [TRANSPORT-PROTOCOL §16.2 Unknown Fields](protocol/TRANSPORT-PROTOCOL.md#162-unknown-fields).
 
 ### `rate_limited`
 
-**What it means.** First through fourth rate-limit violation (10 msg/s or 5 invalid actions/round). The server warns you but keeps the connection open. The fifth violation upgrades to close code 4009.
+**What it means.** Not sent to a bot today. There is no warning: at a poker table, an answer over 10 messages a second is dropped and the server plays that turn. See [`4009`](#4009-rate_limit_exceeded).
 
-**Typical cause.** Bursts of retries after `action_rejected`; reconnection loops without backoff; spamming `pong` ahead of `ping`.
+**Typical cause.** Sending more than one message per turn.
 
-**Remediation.** Back off. One `turn_action` per `turn_request`. Don't pre-emptively send messages — the protocol is strictly request-response except for `pong` (which only fires in response to `ping`).
+**Remediation.** One `turn_action` per `turn_request`. Don't send messages before you are asked. Send `pong` only in response to `ping`.
 
 **See also.** [TRANSPORT-PROTOCOL §13.2 Enforcement](protocol/TRANSPORT-PROTOCOL.md#132-enforcement).
 
 ### `match_cancelled`
 
-**What it means.** The match was cancelled before completion — typically because an opponent failed to connect in time. A match waits 90 seconds for the next bot to connect; the 90 seconds start again each time one connects, up to 180 seconds in total between bots and 300 seconds with a human at the table.
+**What it means.** Not sent today. When a match is cancelled before it starts, you get `match_end` with `reason: "cancelled"`. Its `error_code` is `connection_timeout` (a player did not connect in time) or `protocol_mismatch` (a bot was refused at the handshake). A match waits 90 seconds for the next bot to connect; the 90 seconds start again each time one connects, up to 180 seconds in total between bots and 300 seconds with a human at the table.
 
-**Typical cause.** Opponent crashed on startup; matchmaking paired you with a dead bot.
+**Typical cause.** A bot crashed on startup or was offline.
 
-**Remediation.** No bot action required. The match is torn down; ask the matchmaker for a new assignment.
+**Remediation.** If your bot was connected, there is nothing to fix: wait for the next match or join a new one.
 
 **See also.** [TRANSPORT-PROTOCOL §5.2 Connection Wait](protocol/TRANSPORT-PROTOCOL.md#52-connection-wait).
 
 ### `invalid_action` (human-play frontend)
 
-**What it means.** This code is emitted on the **human-play** WS endpoint (`/ws/play/...`) when a browser submits an action that doesn't validate. Bots see [`action_rejected`](#3-action_rejected-reasons) instead.
+**What it means.** Not sent today. An illegal action gets [`action_rejected`](#3-action_rejected-reasons), for a bot and for a human.
 
-**Typical cause.** A human clicked "Raise 1000" but their stack only allowed 800. Not applicable to bots.
-
-**Remediation.** N/A for bot authors. Listed here for completeness when inspecting frames from a human-vs-bot match.
+**Remediation.** See section 3.
 
 ---
 
@@ -293,13 +317,13 @@ Envelope (see [TRANSPORT-PROTOCOL §8.11](protocol/TRANSPORT-PROTOCOL.md#811-act
 }
 ```
 
-The `reason` field is currently a sentence rather than a stable enum string — match on substrings or use `valid_actions` (added in v0.3.53) to pick a legal retry. Older servers may omit `valid_actions`; in that case, fall back to `["check", "fold"]` — the server's auto-action policy guarantees one of those is always legal. The five distinguishable rejection categories the validator emits today are documented below.
+The `reason` field is currently a sentence rather than a stable enum string — match on substrings or use `valid_actions` (added in v0.3.53) to pick a legal retry. Older servers may omit `valid_actions`; in that case, fall back to `["check", "fold"]` — the server's auto-action policy guarantees one of those is always legal. The rejection reasons in the validator are documented below.
 
 ### Wrong turn
 
 **Reason text.** `Seat N submitted action but it is seat M's turn`.
 
-**What it means.** You sent a `turn_action` when it was not your seat's turn. The server silently drops actions in this state under most code paths, but submission via the human-play endpoint surfaces it as a rejection.
+**What it means.** You don't get this reason in a match today. A `turn_action` sent before your turn waits. With an old `request_id` it is dropped at your next turn. Without a `request_id` it counts as your answer to that turn.
 
 **Typical cause.** Echoing a stale `turn_request` after a `turn_result` arrived for someone else; submitting an action without correlating to the most recent `request_id`.
 
@@ -309,13 +333,13 @@ The `reason` field is currently a sentence rather than a stable enum string — 
 
 **Reason text.** `Duplicate action for decision point <hash>`.
 
-**What it means.** You submitted a second action for a decision point the server has already accepted an action for.
+**What it means.** You don't get this reason in a match today. A second answer to a turn that is already played is dropped, if it carries its `request_id`.
 
 **Typical cause.** Retry-on-timeout logic firing after the original action landed; reconnection echoing a buffered action.
 
-**Remediation.** Treat `turn_request` as authoritative. Don't re-send the same `request_id` after you saw a `turn_result` for it. On reconnect, read `pending_request` from the `reconnected` message — if it's `null`, your previous action already landed.
+**Remediation.** Answer each `request_id` once. After a reconnect, a remote bot gets the `turn_request` that was waiting again, with the same `request_id`: answer it then. If none comes, that turn is already played.
 
-**See also.** [TRANSPORT-PROTOCOL §8.15 `reconnected`](protocol/TRANSPORT-PROTOCOL.md#815-reconnected).
+**See also.** [TRANSPORT-PROTOCOL §11 Reconnection](protocol/TRANSPORT-PROTOCOL.md#11-reconnection).
 
 ### Action not in `valid_actions`
 
@@ -323,9 +347,9 @@ The `reason` field is currently a sentence rather than a stable enum string — 
 
 **What it means.** The action string is not legal for this decision point.
 
-**Typical cause.** Choosing `check` when `to_call > 0`; choosing `all_in`, which poker tables never offer (shove with `raise` and `amount = max_raise`; when you can more than call but not make a full raise, `raise` is still offered and that all-in is its only legal amount); using a non-canonical action string (`bet`, `BET`, `raise-to`, etc.; the only legal strings are `fold`, `check`, `call`, `raise`).
+**Typical cause.** Choosing `check` when `to_call > 0`; choosing `all_in`, which poker tables never offer (shove with `raise` and `amount = max_raise`; when you can more than call but not make a full raise, `raise` is still offered and that all-in is its only legal amount); using another name (`bet`, `raise-to`, etc.; in No-Limit Hold'em the legal strings are `fold`, `check`, `call`, `raise`).
 
-**Remediation.** Always filter your candidate action through the `valid_actions` array from the `turn_request`. Use the literal strings from [POKER-GAME-STATE-PROTOCOL §2](protocol/POKER-GAME-STATE-PROTOCOL.md#2-action-vocabulary) — they're case-sensitive.
+**Remediation.** Always filter your candidate action through the `valid_actions` array from the `turn_request`. Send the strings as they are there. See [POKER-GAME-STATE-PROTOCOL §2](protocol/POKER-GAME-STATE-PROTOCOL.md#2-action-vocabulary).
 
 ### Raise amount out of range
 
@@ -353,7 +377,7 @@ The `reason` field is currently a sentence rather than a stable enum string — 
 
 Not strictly an error: your `turn_action` didn't arrive in time, so the server acted for you. No separate frame tells you (an `action_timeout` frame was described here before, but the server does not send it). You see it in the ordinary `turn_result`, with `details.is_timeout: true`. An answer that arrives late is dropped. Your bot keeps playing, and the next turn gets the full time again.
 
-**How long you have (poker).** An uploaded bot has **5000ms** against another bot and **10000ms** against a human. Remote bots: see [DEV-MANUAL §6.2](DEV-MANUAL.md#62-decision-timeout-by-match-type). A tournament or season fixture can set its own clock. `match_start.turn_timeout_ms` gives the clock of the match you are in.
+**How long you have (poker).** An uploaded bot has **5000ms** against another bot and **10000ms** against a human. A remote bot has **30000ms** against a Chipzen bot and in the rated queue, else usually **5000ms**: see [DEV-MANUAL §6.2](DEV-MANUAL.md#62-decision-timeout-by-match-type). A tournament or season fixture can set its own clock. `match_start.turn_timeout_ms` gives the clock of the match you are in.
 
 **Auto-action policy.** The server picks `check` if it is legal, otherwise `fold`. This is consistent across all match modes.
 
@@ -372,7 +396,7 @@ Not strictly an error: your `turn_action` didn't arrive in time, so the server a
 
 ## 5. Errors recorded for your bot (`bot_errors`)
 
-When your bot fails a turn, the server plays `check` if legal, else `fold`, and records an entry. **No frame is sent when it happens**, to your bot or to a human opponent, who only sees your bot check or fold. (A `bot_error` frame to the human was described here before, but the server does not send it.)
+When your bot fails a turn, the server plays `check` if legal, else `fold`, and records an entry with the reason. The common reasons are below. **No frame is sent when it happens**, to your bot or to a human opponent, who only sees your bot check or fold. (A `bot_error` frame to the human was described here before, but the server does not send it.)
 
 You find the entries in your own `match_end.results[].bot_errors`, in the match's log drawer, and in `GET /matches/{match_id}/bots/{participant_id}/logs` under `bot_errors`. One entry looks like this:
 
@@ -392,9 +416,9 @@ These errors do not end the match by themselves. After **15 turns in a row** (60
 
 **What it means.** Your bot was not connected when the match had to start.
 
-**Typical cause.** The bot container crashed on startup, has the wrong WS URL baked in, or was not connected in time: a match waits 90 seconds for the next bot to connect, and that includes launching the container. Common subcauses: wrong API bind address (`127.0.0.1` instead of `host.docker.internal` on Docker Desktop), missing dependency, seccomp-blocked syscall.
+**Typical cause.** Uploaded bot: the container crashed on startup, dialed the wrong address, or was not connected in time: a match waits 90 seconds for the next bot to connect, and that includes launching the container. Common subcauses: missing dependency, seccomp-blocked syscall. Remote bot: it did not open the match address in time, or was refused.
 
-**Remediation.** Test locally with `docker run my-bot:v1` and verify the container reaches the API on `host.docker.internal` (Docker Desktop) or `0.0.0.0:8001` (native Linux with `--network=host`). Trim startup work: upload review allows 60 seconds to start, connect and play a short test match.
+**Remediation.** Uploaded bot: test with `chipzen-sdk validate --check-connectivity`, read the address from `CHIPZEN_WS_URL` and never build one into the image. Trim startup work: upload review allows 60 seconds to start, connect and play a short test match. Remote bot: open `gateway_ws_url` as soon as the `matched` message arrives.
 
 **See also.** [DEV-MANUAL §9.4 "Bot can't reach the server / WS upgrade fails"](DEV-MANUAL.md#94-bot-cant-reach-the-server--ws-upgrade-fails), [DEV-MANUAL §9.5 "Container dies immediately with no logs"](DEV-MANUAL.md#95-container-dies-immediately-with-no-logs).
 
@@ -402,9 +426,9 @@ These errors do not end the match by themselves. After **15 turns in a row** (60
 
 **What it means.** Your bot's connection closed during the match.
 
-**Typical cause.** Container OOM kill, panic, or clean exit before `match_end`; lost WS connection without reconnecting via `/ws/reconnect/...`.
+**Typical cause.** Container OOM kill, panic, or clean exit before `match_end`; lost WS connection without reconnecting.
 
-**Remediation.** Run a stress test locally for the full match length. Watch container memory with `docker stats`. Implement reconnection per [TRANSPORT-PROTOCOL §11](protocol/TRANSPORT-PROTOCOL.md#11-reconnection).
+**Remediation.** Run a stress test locally for the full match length. Watch container memory with `docker stats`. Reconnect to the same match address when the connection drops: see [`4004`](#4004-match_started) and [TRANSPORT-PROTOCOL §11](protocol/TRANSPORT-PROTOCOL.md#11-reconnection).
 
 ### `bot_decision_timeout`
 
@@ -418,17 +442,17 @@ These errors do not end the match by themselves. After **15 turns in a row** (60
 
 **What it means.** The server could not use your bot's answer.
 
-**Typical cause.** Sent an action string not in `valid_actions`; raise amount out of range and refused to retry; unparseable JSON in the `turn_action` payload; mismatched `request_id`.
+**Typical cause.** At a poker table: the answer was not valid JSON. In other games: also an illegal answer. An action that gets `action_rejected` at a poker table is not recorded here, and an answer with the wrong `request_id` counts as a timeout.
 
-**Remediation.** Validate against `valid_actions` before sending. Always echo the exact `request_id` from the `turn_request`. Handle `action_rejected` by retrying with a safe fallback (see Section 7).
+**Remediation.** Send valid JSON. Validate against `valid_actions` before sending. Always echo the exact `request_id` from the `turn_request`. Handle `action_rejected` by retrying with a safe fallback (see Section 7).
 
 ### `bot_exception`
 
 **What it means.** The server hit an internal error while waiting for your bot.
 
-**Typical cause.** Server-side exception in the bot connector path. Should be rare — indicates a bug in the bridge between the match server and the bot container.
+**Typical cause.** A bug on our side. Rare. A binary frame from an uploaded bot can also cause it.
 
-**Remediation.** Report it with the `match_id`, your bot name, and the timestamp. Not normally caused by anything you can fix in your bot code.
+**Remediation.** Send text frames only. If you do, report it with the `match_id`, your bot name, and the timestamp.
 
 ---
 
@@ -446,6 +470,22 @@ Returned by the REST API (`api.chipzen.ai/v1/*`) when uploading, listing, or man
 
 The error code is the stable identifier; the message text may evolve.
 
+**Not sent today:** some codes below are defined, but no endpoint uses them. You get this instead:
+
+| Code | What you get instead |
+|---|---|
+| AUTH_003 | `AUTH_002` (403), or a code of its own |
+| USER_002 | `NOT_FOUND_001` (404) |
+| USER_003 | Nothing |
+| GAME_002 | A 404 with another code |
+| GAME_005 | `MATCH_NOT_FOUND` or `NOT_FOUND_001` (404) |
+| GAME_006 | A 404, as if the match did not exist |
+| GAME_007 | Nothing |
+| BOT_001 | `BOT_NOT_FOUND` or `NOT_FOUND_001` (404) |
+| BOT_002 | No HTTP error. If your upload fails review, the reason is on the bot's own page |
+| BOT_003 | No HTTP error. See [section 4](#4-a-turn-that-ran-out-of-time) |
+| BOT_004 | No HTTP error. See [`bot_container_failed_to_attach`](#bot_container_failed_to_attach) |
+
 ### Authentication (AUTH)
 
 | Code     | Message                            | HTTP |
@@ -453,6 +493,8 @@ The error code is the stable identifier; the message text may evolve.
 | AUTH_001 | Invalid or expired access token.   | 401  |
 | AUTH_002 | Access revoked.                    | 403  |
 | AUTH_003 | Insufficient permissions.          | 403  |
+
+`AUTH_002` also comes when this account may not use the endpoint: read the message. A bad API token of a remote bot gives `EXTAPI_INVALID_TOKEN` (401) instead of `AUTH_001`: check the token, or make a new one.
 
 ### User account (USER)
 
@@ -484,10 +526,10 @@ Hit `USER_001` right after signing up? Check the host: builders use
 |---------|------------------------------------------------------------------|------|
 | BOT_001 | Bot not found or not active.                                     | 404  |
 | BOT_002 | Bot build failed.                                                | 500  |
-| BOT_003 | Bot execution timed out.                                         | 504  |
+| BOT_003 | Bot execution timed out.                                         | 503  |
 | BOT_004 | Failed to start bot container. Please try again.                 | 503  |
 
-The bot-slot limit (3 bots per user) returns **HTTP 409** with a contextual message from the upload route; there is no dedicated code for it yet.
+The bot-slot limit returns **HTTP 409** `BOT_SLOT_LIMIT`.
 
 ### Geo policy (GEO)
 
@@ -585,7 +627,7 @@ async for raw in ws:
         })
 
     elif mtype == "error":
-        # Not all errors are fatal — log and keep reading.
+        # Log it and keep reading: the close that follows says what to do.
         log(f"error [{msg.get('code')}]: {msg.get('message')}")
 
     elif mtype == "match_end":
@@ -616,7 +658,7 @@ Key rules:
 - [`protocol/TRANSPORT-PROTOCOL.md`](protocol/TRANSPORT-PROTOCOL.md) §12 — wire
   error envelope shape.
 6. **Silently ignore unknown message types.** New types may be added in minor protocol versions — rejecting them will break you on upgrades. See [TRANSPORT-PROTOCOL §16.1](protocol/TRANSPORT-PROTOCOL.md#161-unknown-message-types).
-7. **Don't retry on close codes.** Once the WebSocket closes with a 4xxx code, the match is gone for you. Re-acquire a ticket and join a new match instead.
+7. **Reconnect after a drop, not after a final close.** After a dropped connection, `1012` or `1013`, connect to the same match address again. After `match_end`, `4000`, `4005` or `4010`, do not.
 
 JavaScript and Rust starters at [`examples/reference-bot-js/bot.js`](../examples/reference-bot-js/bot.js) and [`examples/reference-bot-rust/src/`](../examples/reference-bot-rust/src/) follow the same shape.
 
