@@ -111,6 +111,7 @@ def _server_hello(game_type: str = "nlhe_6max") -> dict:
         "server_ts": "2026-04-13T14:30:05.123Z",
         "supported_versions": ["1.0"],
         "selected_version": "1.0",
+        "server_name": "chipzen",
         "game_type": game_type,
         "capabilities": [],
     }
@@ -132,9 +133,10 @@ def _match_start() -> dict:
             "small_blind": 5,
             "big_blind": 10,
             "ante": 0,
-            "total_hands": 0,
+            "num_players": 2,
         },
         "turn_timeout_ms": 5000,
+        "your_seat": 0,
     }
 
 
@@ -150,11 +152,29 @@ def _round_start(seq: int = 3) -> dict:
             "hand_number": 1,
             "dealer_seat": 0,
             "your_hole_cards": ["Ah", "Kd"],
-            "stacks": [995, 990],
+            "pot": 15,
+            "post_blind_stacks": [995, 990],
+            "stacks": [1000, 1000],
             "deck_commitment": "",
         },
     }
 
+
+#: The heads-up hand of ``STREETS``: seat, action, amount and phase.
+_HAND = [
+    {"seat": seat, "action": action, "amount": amount, "phase": phase, "is_timeout": False}
+    for seat, action, amount, phase in (
+        (0, "post_small_blind", 5, "preflop"),
+        (1, "post_big_blind", 10, "preflop"),
+        (0, "call", 5, "preflop"),
+        (1, "check", 0, "preflop"),
+        (1, "check", 0, "flop"),
+        (0, "check", 0, "flop"),
+        (1, "raise", 10, "turn"),
+        (0, "call", 10, "turn"),
+        (1, "check", 0, "river"),
+    )
+]
 
 #: The decisions ``validate`` asks for: what changes in ``turn_request`` from one
 #: to the next. First one heads-up hand, street by street: you post the
@@ -173,6 +193,7 @@ STREETS: dict[str, dict[str, Any]] = {
             "to_call": 5,
             "min_raise": 20,
             "max_raise": 995,
+            "action_history": _HAND[:2],
         },
     },
     "flop": {
@@ -185,6 +206,7 @@ STREETS: dict[str, dict[str, Any]] = {
             "to_call": 0,
             "min_raise": 10,
             "max_raise": 990,
+            "action_history": _HAND[:5],
         },
     },
     "turn": {
@@ -197,6 +219,7 @@ STREETS: dict[str, dict[str, Any]] = {
             "to_call": 10,
             "min_raise": 20,
             "max_raise": 990,
+            "action_history": _HAND[:7],
         },
     },
     "river": {
@@ -209,6 +232,7 @@ STREETS: dict[str, dict[str, Any]] = {
             "to_call": 0,
             "min_raise": 10,
             "max_raise": 980,
+            "action_history": _HAND[:9],
         },
     },
     "three players": {
@@ -261,29 +285,51 @@ def _turn_request(seq: int = 4, request_id: str = "req_1", street: str = "preflo
         "seat": STREETS[street].get("seat", 0),
         "request_id": request_id,
         "timeout_ms": 5000,
+        "turn_duration_ms": 5000,
+        "deadline_ts": 1776090612500,
         "valid_actions": list(STREETS[street]["valid_actions"]),
         "state": {
             "hand_number": 1,
             "phase": street,
             "your_hole_cards": ["Ah", "Kd"],
-            "action_history": [],
             **copy.deepcopy(STREETS[street]["state"]),
         },
     }
 
 
-def _turn_result(seq: int = 5) -> dict:
+def _turn_result(
+    seq: int = 5,
+    *,
+    seat: int = 0,
+    action: str = "call",
+    amount: int = 5,
+    pot: int = 20,
+    stacks: tuple[int, int] = (990, 990),
+) -> dict:
     return {
         "type": "turn_result",
         "match_id": MATCH_ID,
         "seq": seq,
         "server_ts": "2026-04-13T14:30:08.000Z",
-        "is_timeout": False,
-        "details": {"seat": 0, "action": "call", "amount": 5},
+        "seat": seat,
+        "details": {
+            "action": action,
+            "amount": amount,
+            "pot": pot,
+            "stacks": list(stacks),
+            "is_timeout": False,
+        },
     }
 
 
-def _round_result(seq: int = 6) -> dict:
+def _round_result(
+    seq: int = 6,
+    *,
+    winner: int = 0,
+    pot: int = 20,
+    stacks: tuple[int, int] = (1010, 990),
+    action_history: list[dict] = _HAND[:3],
+) -> dict:
     return {
         "type": "round_result",
         "match_id": MATCH_ID,
@@ -293,29 +339,55 @@ def _round_result(seq: int = 6) -> dict:
         "round_number": 1,
         "result": {
             "hand_number": 1,
-            "winner_seats": [0],
-            "pot": 40,
-            "payouts": [{"seat": 0, "amount": 40}],
+            "winner_seats": [winner],
+            "pot": pot,
+            "payouts": [{"seat": winner, "amount": pot}],
             "showdown": [],
-            "action_history": [],
-            "stacks": [1020, 980],
+            "action_history": action_history,
+            "stacks": list(stacks),
             "deck_commitment": "",
             "deck_reveal": None,
         },
     }
 
 
-def _match_end(seq: int = 7) -> dict:
+def _match_end(
+    seq: int = 7,
+    *,
+    stacks: tuple[int, int] = (1010, 990),
+    starting_stack: int = 1000,
+    own_seat: int = 0,
+) -> dict:
+    """``match_end`` after one hand that left ``stacks``, as ``own_seat`` receives it."""
+    names = ["Opp", "Opp"]
+    names[own_seat] = "You"
+    winner = stacks.index(max(stacks))
+    results: list[dict[str, Any]] = [
+        {
+            "seat": seat,
+            "name": names[seat],
+            "net_chips": stack - starting_stack,
+            "hands_won": int(seat == winner),
+            "final_stack": stack,
+        }
+        for seat, stack in enumerate(stacks)
+    ]
+    # A seat's own diagnostics: no other seat's entry has them.
+    results[own_seat].update(bot_errors=[], decision_latency_samples_ms=[3.2])
     return {
         "type": "match_end",
         "match_id": MATCH_ID,
         "seq": seq,
         "server_ts": "2026-04-13T14:35:00.000Z",
         "reason": "complete",
-        "results": [
-            {"seat": 0, "participant_id": "p0", "rank": 1, "score": 1020},
-            {"seat": 1, "participant_id": "p1", "rank": 2, "score": 980},
+        "results": results,
+        "total_hands_played": 1,
+        "mode": "elimination",
+        "finishing_order": [
+            {"place": place, "seat": seat, "name": names[seat]}
+            for place, seat in enumerate((winner, 1 - winner), start=1)
         ],
+        "terminal_status": "completed",
     }
 
 
@@ -342,9 +414,12 @@ def _action_rejected(seq: int, request_id: str = "req_1", remaining_ms: int = 40
         "seq": seq,
         "server_ts": "2026-04-13T14:30:08.000Z",
         "request_id": request_id,
-        "reason": "invalid_action",
-        "message": "action not in valid_actions",
+        "reason": "Action 'check' is not valid. Valid actions: ['fold', 'call', 'raise']",
+        "message": "Action 'check' is not valid. Valid actions: ['fold', 'call', 'raise']",
+        "details": {"valid_actions": ["fold", "call", "raise"]},
+        "submitted_action": "check",
         "remaining_ms": remaining_ms,
+        "valid_actions": ["fold", "call", "raise"],
     }
 
 
@@ -398,6 +473,7 @@ def _draw27_match_start(seq: int = 2) -> dict:
             "num_players": 2,
         },
         "turn_timeout_ms": 5000,
+        "your_seat": 0,
     }
 
 
@@ -471,6 +547,8 @@ def _draw27_turn_request(
         "seat": 0,
         "request_id": request_id,
         "timeout_ms": 5000,
+        "turn_duration_ms": 5000,
+        "deadline_ts": 1776090612500,
         "valid_actions": valid_actions,
         "state": {
             "hand_number": 1,
@@ -514,8 +592,14 @@ def _draw27_turn_result(seq: int = 5) -> dict:
         "match_id": MATCH_ID,
         "seq": seq,
         "server_ts": "2026-04-13T14:30:08.000Z",
-        "is_timeout": False,
-        "details": {"seat": 0, "action": "draw", "amount": 2},
+        "seat": 0,
+        "details": {
+            "action": "draw",
+            "amount": 2,
+            "pot": 400,
+            "stacks": [9800, 9800],
+            "is_timeout": False,
+        },
     }
 
 
@@ -569,7 +653,7 @@ def _draw27_script() -> list[dict]:
         _draw27_turn_result(),
         _draw27_turn_request(seq=6, request_id="req_2", draw_phase=False),
         _draw27_round_result(seq=7),
-        _match_end(seq=8),
+        _match_end(seq=8, stacks=(10400, 9600), starting_stack=10000),
     ]
 
 
@@ -614,6 +698,7 @@ def _ofc_match_start(seq: int = 2) -> dict:
             "num_players": 2,
         },
         "turn_timeout_ms": 5000,
+        "your_seat": 1,
     }
 
 
@@ -684,6 +769,8 @@ def _ofc_turn_request(seq: int = 4, request_id: str = "req_1") -> dict:
         "seat": 1,
         "request_id": request_id,
         "timeout_ms": 5000,
+        "turn_duration_ms": 5000,
+        "deadline_ts": 1776090612500,
         "valid_actions": ["place"],
         "state": {
             "hand_number": 1,
@@ -740,8 +827,14 @@ def _ofc_turn_result(seq: int = 5) -> dict:
         "match_id": MATCH_ID,
         "seq": seq,
         "server_ts": "2026-04-13T14:30:08.000Z",
-        "is_timeout": False,
-        "details": {"seat": 1, "action": "place", "amount": 14},
+        "seat": 1,
+        "details": {
+            "action": "place",
+            "amount": 14,
+            "pot": 0,
+            "stacks": [10000, 10000],
+            "is_timeout": False,
+        },
     }
 
 
@@ -849,7 +942,7 @@ def _ofc_script() -> list[dict]:
         _ofc_turn_request(),
         _ofc_turn_result(),
         _ofc_round_result(),
-        _match_end(seq=7),
+        _match_end(seq=7, stacks=(9700, 10300), starting_stack=10000, own_seat=1),
     ]
 
 
@@ -880,14 +973,29 @@ def _multi_turn_script() -> list[dict]:
         _round_start(seq=3),
         _turn_request(seq=4, request_id="req_1"),
         _turn_result(seq=5),
-        _phase_change(seq=6, phase="flop", board=STREETS["flop"]["state"]["board"]),
-        _turn_request(seq=7, request_id="req_2", street="flop"),
-        _turn_result(seq=8),
-        _phase_change(seq=9, phase="turn", board=STREETS["turn"]["state"]["board"]),
-        _turn_request(seq=10, request_id="req_3", street="turn"),
-        _turn_result(seq=11),
-        _round_result(seq=12),
-        _match_end(seq=13),
+        _turn_result(seq=6, seat=1, action="check", amount=0),
+        _phase_change(seq=7, phase="flop", board=STREETS["flop"]["state"]["board"]),
+        _turn_result(seq=8, seat=1, action="check", amount=0),
+        _turn_request(seq=9, request_id="req_2", street="flop"),
+        _turn_result(seq=10, action="check", amount=0),
+        _phase_change(seq=11, phase="turn", board=STREETS["turn"]["state"]["board"]),
+        _turn_result(seq=12, seat=1, action="raise", amount=10, pot=30, stacks=(990, 980)),
+        _turn_request(seq=13, request_id="req_3", street="turn"),
+        _turn_result(seq=14, amount=10, pot=40, stacks=(980, 980)),
+        _round_result(seq=15, pot=40, stacks=(1020, 980), action_history=_HAND[:8]),
+        _match_end(seq=16, stacks=(1020, 980)),
+    ]
+
+
+def _folded(seq: int) -> list[dict]:
+    """The rest of the hand after the SDK's retry, a fold."""
+    fold = {"seat": 0, "action": "fold", "amount": 0, "phase": "preflop", "is_timeout": False}
+    return [
+        _turn_result(seq=seq, action="fold", amount=0, pot=15, stacks=(995, 990)),
+        _round_result(
+            seq=seq + 1, winner=1, pot=15, stacks=(995, 1005), action_history=[*_HAND[:2], fold]
+        ),
+        _match_end(seq=seq + 2, stacks=(995, 1005)),
     ]
 
 
@@ -907,9 +1015,7 @@ def _action_rejected_script() -> list[dict]:
         _round_start(seq=3),
         _turn_request(seq=4, request_id="req_1"),
         _action_rejected(seq=5, request_id="req_1"),
-        _turn_result(seq=6),
-        _round_result(seq=7),
-        _match_end(seq=8),
+        *_folded(seq=6),
     ]
 
 
@@ -930,9 +1036,7 @@ def _retry_storm_script() -> list[dict]:
         _action_rejected(seq=5, request_id="req_1"),
         _action_rejected(seq=6, request_id="req_1"),
         _action_rejected(seq=7, request_id="req_1"),
-        _turn_result(seq=8),
-        _round_result(seq=9),
-        _match_end(seq=10),
+        *_folded(seq=8),
     ]
 
 
@@ -948,6 +1052,45 @@ def _retry_storm_script() -> list[dict]:
 NLHE_ACTIONS = frozenset({"fold", "check", "call", "raise", "all_in"})
 DRAW27_ACTIONS = NLHE_ACTIONS | {"draw"}
 OFC_ACTIONS = frozenset({"place"})
+
+
+class HookErrors:
+    """What the bot's hooks (``on_turn_result`` and so on) raised in the scenarios.
+
+    In a match the SDK logs such an error and plays on, so it fails no scenario.
+    """
+
+    #: How many different errors of one hook the results show.
+    MAX_PER_HOOK = 3
+
+    def __init__(self) -> None:
+        self._seen: dict[str, dict[str, None]] = {}  # in the order they came
+
+    def add(self, hook: str, error: Exception | None) -> None:
+        """``error``: what the hook raised, or ``None`` when it is ``async``."""
+        if error is None:
+            message = (
+                f"{hook}() is async, so it never runs: the SDK calls hooks without await. "
+                "Remove async"
+            )
+        else:
+            text = " ".join(str(error).split()).rstrip(".")
+            message = (
+                f"{hook}() raised {type(error).__name__}{': ' if text else ''}{text}. In a match "
+                "the SDK logs the error and plays on, without what the hook should have done"
+            )
+            if hook == "on_turn_result":
+                message += ". Who acted is message['seat'], not in the details"
+        messages = self._seen.setdefault(hook, {})
+        if len(messages) < self.MAX_PER_HOOK:
+            messages[message] = None
+
+    def warnings(self) -> list[ConformanceCheck]:
+        return [
+            ConformanceCheck("warn", "hooks", message)
+            for messages in self._seen.values()
+            for message in messages
+        ]
 
 
 def _classify_turn_action(
@@ -1006,7 +1149,7 @@ def _extract_turn_actions(sent: list[str]) -> list[dict]:
 
 
 async def _drive_session(
-    bot: ChipzenBot, script: list[dict], *, timeout_s: float
+    bot: ChipzenBot, script: list[dict], *, timeout_s: float, hook_errors: HookErrors | None = None
 ) -> tuple[_MockWebSocket | None, BaseException | None]:
     """Helper: drive ``_run_session`` against ``script`` with a per-scenario timeout.
 
@@ -1030,6 +1173,7 @@ async def _drive_session(
                 ticket=None,
                 client_name="chipzen-sdk-conformance",
                 client_version="0.0.0",
+                on_hook_error=None if hook_errors is None else hook_errors.add,
             ),
             timeout=timeout_s,
         )
@@ -1038,10 +1182,14 @@ async def _drive_session(
         return None, exc
 
 
-async def _run_full_match_scenario(bot: ChipzenBot, timeout_s: float) -> ConformanceCheck:
+async def _run_full_match_scenario(
+    bot: ChipzenBot, timeout_s: float, hook_errors: HookErrors | None = None
+) -> ConformanceCheck:
     """Drive ``_run_session`` against a full-match script, with a timeout."""
     name = "connectivity_full_match"
-    mock_ws, exc = await _drive_session(bot, _full_match_script(), timeout_s=timeout_s)
+    mock_ws, exc = await _drive_session(
+        bot, _full_match_script(), timeout_s=timeout_s, hook_errors=hook_errors
+    )
     if exc is not None or mock_ws is None:
         if isinstance(exc, asyncio.TimeoutError):
             return ConformanceCheck(
@@ -1084,7 +1232,9 @@ async def _run_full_match_scenario(bot: ChipzenBot, timeout_s: float) -> Conform
     )
 
 
-async def _run_multi_turn_scenario(bot: ChipzenBot, timeout_s: float) -> ConformanceCheck:
+async def _run_multi_turn_scenario(
+    bot: ChipzenBot, timeout_s: float, hook_errors: HookErrors | None = None
+) -> ConformanceCheck:
     """Drive three turn_requests and verify request_id is echoed correctly on each.
 
     The full-match scenario only checks the first action. A bug where the
@@ -1092,7 +1242,9 @@ async def _run_multi_turn_scenario(bot: ChipzenBot, timeout_s: float) -> Conform
     through. This scenario verifies all three round-trip.
     """
     name = "multi_turn_request_id_echo"
-    mock_ws, exc = await _drive_session(bot, _multi_turn_script(), timeout_s=timeout_s)
+    mock_ws, exc = await _drive_session(
+        bot, _multi_turn_script(), timeout_s=timeout_s, hook_errors=hook_errors
+    )
     if exc is not None or mock_ws is None:
         if isinstance(exc, asyncio.TimeoutError):
             return ConformanceCheck(
@@ -1149,7 +1301,9 @@ def _expected_rejections() -> Iterator[None]:
         client_logger.removeFilter(not_a_rejection)
 
 
-async def _run_action_rejected_scenario(bot: ChipzenBot, timeout_s: float) -> ConformanceCheck:
+async def _run_action_rejected_scenario(
+    bot: ChipzenBot, timeout_s: float, hook_errors: HookErrors | None = None
+) -> ConformanceCheck:
     """Drive a turn_request followed by action_rejected and verify the SDK retries safely.
 
     On rejection the SDK should send a second ``turn_action`` echoing the
@@ -1159,7 +1313,9 @@ async def _run_action_rejected_scenario(bot: ChipzenBot, timeout_s: float) -> Co
     """
     name = "action_rejected_recovery"
     with _expected_rejections():
-        mock_ws, exc = await _drive_session(bot, _action_rejected_script(), timeout_s=timeout_s)
+        mock_ws, exc = await _drive_session(
+            bot, _action_rejected_script(), timeout_s=timeout_s, hook_errors=hook_errors
+        )
     if exc is not None or mock_ws is None:
         if isinstance(exc, asyncio.TimeoutError):
             return ConformanceCheck(
@@ -1209,7 +1365,9 @@ async def _run_action_rejected_scenario(bot: ChipzenBot, timeout_s: float) -> Co
     )
 
 
-async def _run_retry_storm_scenario(bot: ChipzenBot, timeout_s: float) -> ConformanceCheck:
+async def _run_retry_storm_scenario(
+    bot: ChipzenBot, timeout_s: float, hook_errors: HookErrors | None = None
+) -> ConformanceCheck:
     """Drive a turn_request followed by THREE action_rejected messages back-to-back.
 
     Catches a class of failure where a buggy SDK might hang after the
@@ -1220,7 +1378,9 @@ async def _run_retry_storm_scenario(bot: ChipzenBot, timeout_s: float) -> Confor
     """
     name = "retry_storm_bounded"
     with _expected_rejections():
-        mock_ws, exc = await _drive_session(bot, _retry_storm_script(), timeout_s=timeout_s)
+        mock_ws, exc = await _drive_session(
+            bot, _retry_storm_script(), timeout_s=timeout_s, hook_errors=hook_errors
+        )
     if exc is not None or mock_ws is None:
         if isinstance(exc, asyncio.TimeoutError):
             return ConformanceCheck(
@@ -1311,7 +1471,7 @@ def _run_with_hard_timeout(
 # ---------------------------------------------------------------------------
 
 
-_ScenarioFn = Callable[[ChipzenBot, float], Coroutine[Any, Any, ConformanceCheck]]
+_ScenarioFn = Callable[[ChipzenBot, float, HookErrors], Coroutine[Any, Any, ConformanceCheck]]
 
 SCENARIOS: list[tuple[str, _ScenarioFn]] = [
     ("connectivity_full_match", _run_full_match_scenario),
@@ -1322,7 +1482,7 @@ SCENARIOS: list[tuple[str, _ScenarioFn]] = [
 
 
 def _make_factory(
-    fn: _ScenarioFn, bot: ChipzenBot, timeout_s: float
+    fn: _ScenarioFn, bot: ChipzenBot, timeout_s: float, hook_errors: HookErrors
 ) -> Callable[[], Coroutine[Any, Any, ConformanceCheck]]:
     """Bind a scenario function to its arguments without losing precise types.
 
@@ -1333,7 +1493,7 @@ def _make_factory(
     """
 
     def factory() -> Coroutine[Any, Any, ConformanceCheck]:
-        return fn(bot, timeout_s)
+        return fn(bot, timeout_s, hook_errors)
 
     return factory
 
@@ -1352,15 +1512,18 @@ def run_conformance_checks(bot: ChipzenBot, *, timeout_s: float = 10.0) -> list[
             still detected, just on the slower path.
 
     Returns:
-        A list of ``ConformanceCheck`` results, one per scenario.
+        A list of ``ConformanceCheck`` results, one per scenario, and a warning
+        named ``hooks`` for each different error the bot's hooks raised in them.
     """
     hard_timeout = timeout_s + 5.0
-    return [
+    hook_errors = HookErrors()
+    results = [
         _run_with_hard_timeout(
             name,
-            _make_factory(fn, bot, timeout_s),
+            _make_factory(fn, bot, timeout_s, hook_errors),
             inner_timeout_s=timeout_s,
             hard_timeout_s=hard_timeout,
         )
         for name, fn in SCENARIOS
     ]
+    return [*results, *hook_errors.warnings()]

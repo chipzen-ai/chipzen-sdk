@@ -224,6 +224,9 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  action_rejected_recovery   Verify safe-fallback retry on rejection");
     console.log("  retry_storm_bounded        Verify reactive response to 3 back-to-back");
     console.log("                             action_rejected messages");
+    console.log("  hooks                      No hook such as onTurnResult throws (shown");
+    console.log("                             only on a problem, as a warning), and none leaves");
+    console.log("                             a rejected promise unhandled (a failure)");
     console.log("");
     console.log("Last step, the package check: validate offers to build your Docker image,");
     console.log("start it the way the platform does and play one recorded hand to it. It");
