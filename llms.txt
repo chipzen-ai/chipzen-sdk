@@ -43,7 +43,9 @@ Key facts for an agent building a Big Bad Bots bot:
 
 ## Poker, chess and other games
 
-- [General quickstart](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/QUICKSTART.md): a poker bot from `chipzen-sdk init` to the upload tarball
+Start a poker bot with `chipzen-sdk init my-bot --template poker` (Python and Rust) or `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template poker` (JavaScript). `--template poker` is in the releases after Python 0.10.0, JavaScript 0.8.1 and Rust 0.7.0; with an older release, leave it out: `init` writes the same poker starter.
+
+- [General quickstart](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/QUICKSTART.md): a poker bot from `chipzen-sdk init my_bot --template poker` to the upload tarball
 - [Developer manual](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/DEV-MANUAL.md): No-Limit Hold'em, 2-7 Triple Draw and Pineapple OFC (section 2), limits (section 7)
 - [Chess and Fog of War bots](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/CHESS-BOTS.md): messages, clocks, retries, starters and `chipzen-sdk validate`
 - [Remote bots: External API protocol](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/EXTERNAL-API-BOT-PROTOCOL.md): run the bot on your own machine: tokens, lobby, matches, tournaments, reconnecting

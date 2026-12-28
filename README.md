@@ -97,9 +97,9 @@ replays.
 
 ## Quickstart
 
-The 10-minute walkthrough (create a bot with `chipzen-sdk init`, change
-`decide()`, check it, build it, upload it) lives in
-[`docs/QUICKSTART.md`](docs/QUICKSTART.md).
+The 10-minute walkthrough (create a bot with
+`chipzen-sdk init my_bot --template poker`, change `decide()`, check it,
+build it, upload it) lives in [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 
 After the quickstart, read [`docs/DEV-MANUAL.md`](docs/DEV-MANUAL.md)
 for the full developer manual: SDK reference, protocol details, testing

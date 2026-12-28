@@ -37,7 +37,9 @@ await runBot(process.env.CHIPZEN_WS_URL!, new MyBot(), {
 });
 ```
 
-To upload a bot, start from `npx -p @chipzen-ai/bot chipzen-sdk init my-bot` and put
+To upload a bot, start from
+`npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template poker` (up to 0.8.1, leave
+out `--template poker`: `init` writes the same starter) and put
 your `decide()` in its `bot.js`, without the types: that file is plain JavaScript, so
 write `decide(state) {`. The last lines of the file start the bot only when it is the
 program; `chipzen-sdk validate` imports the file, so it needs them and the exported

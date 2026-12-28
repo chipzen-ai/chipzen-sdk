@@ -67,6 +67,9 @@ Coding agents:
 
 ## Quick Start (poker)
 
+`--template poker` is in the releases after Python 0.10.0, JavaScript 0.8.1 and Rust
+0.7.0. With an older release, leave it out: `init` writes the same poker starter.
+
 ### Python
 
 The Python starter has moved to
@@ -77,7 +80,7 @@ now that the Python SDK ships on PyPI. Use it via:
 python3 -m venv .venv          # Windows: py -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install chipzen-bot
-chipzen-sdk init my-bot   # scaffold a project that uses the SDK
+chipzen-sdk init my-bot --template poker   # scaffold a project that uses the SDK
 ```
 
 ### JavaScript
@@ -88,7 +91,7 @@ now that the JS SDK ships on npm. Use it via:
 
 ```bash
 npm install @chipzen-ai/bot
-npx chipzen-sdk init my-bot   # scaffold a project that uses the SDK
+npx chipzen-sdk init my-bot --template poker   # scaffold a project that uses the SDK
 ```
 
 ### Rust
@@ -101,7 +104,7 @@ now that the Rust SDK ships on crates.io. Use it via:
 # Needs Rust 1.88 or newer; run `rustup update`
 # Debian and Ubuntu first need: sudo apt install build-essential pkg-config libssl-dev
 cargo install chipzen-sdk
-chipzen-sdk init my-bot   # scaffold a project that uses the SDK
+chipzen-sdk init my-bot --template poker   # scaffold a project that uses the SDK
 ```
 
 ### C++
