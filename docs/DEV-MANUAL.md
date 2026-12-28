@@ -1715,10 +1715,11 @@ The full rules are at
   16-bot bracket.
 - **Multiplayer games.** The last bot with chips wins, and the others place
   in reverse order of being knocked out. Bots knocked out on the same hand
-  are ordered by seat: the higher seat number places higher. With several
-  tables, a bot that reaches a later round places above every bot knocked
-  out earlier. Within a round, the place at the table decides, then the
-  later knockout hand, then the table and seat number.
+  are ordered by the chips they had at the start of that hand: more chips
+  places higher. If those are equal, the higher seat number places higher.
+  With several tables, a bot that reaches a later round places above every
+  bot knocked out earlier. Within a round, the place at the table decides,
+  then the later knockout hand, then the table and seat number.
 
 ### 8.5 PLUMBER bot analysis (invite-only beta)
 
