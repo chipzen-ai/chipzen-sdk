@@ -26,6 +26,8 @@ these games is not open yet on chipzen.ai.
   than poker) goes on for the rest of them. Without one, `wait_for_turn` answers
   `match_not_started`, with `match_id: null`, or `unknown` if this server could not find
   out. `rated_queue_status` says the same if it is called first.
+- On Python 3.10 and 3.11, the server could take 10 seconds to stop if the lobby
+  connection closed at the same moment.
 - The package contains the LICENSE file.
 - **The setup steps name the buttons on chipzen.ai as they are today:** My Bots,
   Add bot, Create bot for API use. The README gives the 5 s decision clock of

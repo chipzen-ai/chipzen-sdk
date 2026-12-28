@@ -1205,6 +1205,9 @@ DEFAULT_STOP_DRAIN_GRACE_S = 5.0
 #: How long ``stop()`` waits for the bot to be taken out of the rated queues.
 LEAVE_QUEUE_GRACE_S = 3.0
 
+#: How long a stop waits for the session to end before it cancels it once more.
+CANCEL_AGAIN_S = 2.0
+
 
 class ExternalSession:
     """Background thread running the SDK's External-API session.
@@ -1379,9 +1382,14 @@ class ExternalSession:
         # Cooperative stop: cancel the session (closes lobby + gateway
         # sockets), then give any straggler tasks a grace window to unwind
         # before cancelling them -- mirroring the SDK's own teardown.
-        session_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await session_task
+        # Again if the first one got lost: before Python 3.12, ``asyncio.wait_for``
+        # drops a cancellation that arrives just as its own wait ends (the lobby
+        # closing at that moment), and the session would reconnect and go on.
+        while not session_task.done():
+            session_task.cancel()
+            await asyncio.wait({session_task}, timeout=CANCEL_AGAIN_S)
+        if not session_task.cancelled():
+            session_task.result()
         await self._drain_stragglers()
 
     async def _drain_stragglers(self) -> None:
