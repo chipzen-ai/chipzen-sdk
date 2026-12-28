@@ -2,6 +2,9 @@
 
 A minimal Chipzen JavaScript poker bot project, ready to modify.
 
+This starter only checks or folds. It shows that the connection works; it isn't
+meant to win.
+
 Get a copy with `npx -p @chipzen-ai/bot chipzen-sdk init my-bot`, or copy
 this folder out of the SDK repo. Both give you the same files: `init`
 writes exactly this starter (it only sets the project name in

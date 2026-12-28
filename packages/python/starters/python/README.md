@@ -2,6 +2,9 @@
 
 A minimal Chipzen poker bot project, ready to modify.
 
+This starter only checks or folds. It shows that the connection works; it isn't
+meant to win.
+
 Get a copy with `chipzen-sdk init my-bot` (after `pip install chipzen-bot`
 in a [virtual environment](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/QUICKSTART.md#1-prerequisites)), or copy this folder out of the SDK repo. Both give you the same files:
 `init` writes exactly this starter.
