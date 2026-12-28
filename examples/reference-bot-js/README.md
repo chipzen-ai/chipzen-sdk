@@ -1,7 +1,7 @@
 # Reference bot — JavaScript
 
 A non-trivial **demonstration** Chipzen bot built on top of the public
-`@chipzen-ai/bot` SDK. ~250 lines of plain, readable JavaScript that
+`@chipzen-ai/bot` SDK. About 300 lines of plain, readable JavaScript that
 shows off everything the protocol exposes:
 
 - Per-match state via `onMatchStart` (seat assignment).

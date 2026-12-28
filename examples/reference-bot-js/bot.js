@@ -97,6 +97,8 @@ function preflopBucket(holeCards) {
  *   1 — one pair.
  *   2 — two pair.
  *   3 — three of a kind or better.
+ *
+ * It only counts matching ranks: straights and flushes are not seen.
  */
 function madeHandClass(holeCards, board) {
   const ranks = [...(holeCards ?? []), ...(board ?? [])].map((c) => c.rank);
@@ -166,7 +168,8 @@ class ReferenceBot extends Bot {
 
   onTurnResult(message) {
     const details = message.details ?? {};
-    if (details.seat === this._mySeat) return;
+    // Who acted is on the message itself, not in its details.
+    if ((message.seat ?? details.seat) === this._mySeat) return;
     if (details.action === "raise" || details.action === "all_in") {
       this._opponentRaisesThisHand++;
     }
@@ -187,7 +190,7 @@ class ReferenceBot extends Bot {
 
     const chosen =
       state.phase === "preflop"
-        ? this._decidePreflop(state, valid)
+        ? this._decidePreflop(state, valid, oppAggression)
         : this._decidePostflop(state, valid, oppAggression);
 
     log(
@@ -198,10 +201,10 @@ class ReferenceBot extends Bot {
     return chosen;
   }
 
-  _decidePreflop(state, valid) {
+  _decidePreflop(state, valid, oppAggression) {
     const bucket = preflopBucket(state.holeCards);
 
-    // Premium: open-raise to ~3x BB if we can, otherwise call.
+    // Premium: raise to 3x the minimum if we can, otherwise call.
     if (bucket === "premium") {
       const target = boundedRaise(state.minRaise > 0 ? state.minRaise * 3 : 0, state);
       if (target !== null && valid.includes("raise")) return Action.raiseTo(target);
@@ -211,7 +214,7 @@ class ReferenceBot extends Bot {
 
     // Strong: raise unopened pots, otherwise call cheap.
     if (bucket === "strong") {
-      if (state.toCall === 0 && valid.includes("raise")) {
+      if (oppAggression === 0 && valid.includes("raise")) {
         const target = boundedRaise(state.minRaise > 0 ? state.minRaise * 2 : 0, state);
         if (target !== null) return Action.raiseTo(target);
       }

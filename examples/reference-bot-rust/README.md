@@ -1,7 +1,7 @@
 # Reference bot — Rust
 
 A non-trivial **demonstration** Chipzen bot built on top of the public
-`chipzen-bot` Rust crate. ~300 lines of plain, readable Rust that
+`chipzen-bot` Rust crate. About 400 lines of plain, readable Rust that
 shows off everything the protocol exposes:
 
 - Per-match state via `on_match_start` (seat assignment from the

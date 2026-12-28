@@ -19,7 +19,9 @@ class RandomBot(ChipzenBot):
         action = random.choice(state.valid_actions)
 
         if action == "raise":
-            amount = random.randint(state.min_raise, max(state.min_raise, state.max_raise))
+            # A short stack can see min_raise > max_raise: only the all-in is legal
+            lowest = min(state.min_raise, state.max_raise)
+            amount = random.randint(lowest, state.max_raise)
             return Action.raise_to(amount)
 
         if action == "call":

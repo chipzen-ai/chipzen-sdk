@@ -81,6 +81,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`chess-pack` says when Git Bash changed the path in `--option`** (#364). It
   stops with the reason and the way around it. Before, the engine failed its check
   without a word about the path.
+- **The example `TightAggressiveBot` looks at its cards.** It folded every hand in the
+  small blind heads-up, also two aces, and bet after the flop without looking at the
+  board. It now raises its good hands and folds the weak ones to a price.
+- **The example `RandomBot` raises within the legal range with a short stack**, where
+  the all-in is the only raise.
 
 ### Changed
 

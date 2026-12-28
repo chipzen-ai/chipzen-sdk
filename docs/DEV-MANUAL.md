@@ -173,9 +173,9 @@ Default: no-op.
 #### `on_turn_result(message: dict) -> None`
 
 Called after every participant's action is broadcast — yours and every
-opponent's. The Layer 2 payload is `message["details"]` with `seat`,
-`action`, `amount` and `is_timeout: bool` (older frames carry
-`is_timeout` at the top level instead). Use for opponent modeling, timing
+opponent's. Who acted is `message["seat"]`. The Layer 2 payload is
+`message["details"]` with `action`, `amount` and `is_timeout: bool` (older
+frames carry `is_timeout` at the top level instead). Use for opponent modeling, timing
 analysis, or stack tracking.
 
 Default: no-op. Note: this hook runs *before* the next `turn_request` is

@@ -333,7 +333,7 @@ without one is a transcript without a run.
 what a cautious strategy looks like. Compare against the baselines in
 [`packages/python/src/chipzen/examples/`](../packages/python/src/chipzen/examples/):
 `call_bot.py` never folds, `random_bot.py` picks uniformly from the legal
-actions, and `tight_aggressive.py` sits in between. If your bot loses to
+actions, and `tight_aggressive.py` folds weak hands and bets good ones. If your bot loses to
 `call_bot`, the strategy is the problem, not the plumbing.
 
 **You expected the SDK to tell you if the bot is any good.** It will not.
