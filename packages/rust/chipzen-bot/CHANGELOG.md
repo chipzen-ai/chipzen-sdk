@@ -77,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`run_conformance_checks` plays messages with the fields a match has.** The seat
+  that acted was inside the `details` of `turn_result`; the server sends it on the
+  message itself. All its messages have the fields of the protocol documents now, `pot`
+  and `stacks` in `turn_result` follow the actions, and `action_history` has the blinds. A
+  bot whose `on_match_end` reads the `results` no longer fails. The checks do not notice
+  a bot that looks for the seat in `details` without a panic.
 - **A wrong bot id is named as the problem.** `run_external_bot` stops before it
   connects when the bot id is not a UUID, such as the bot's name or a placeholder, and
   says where to find the id. It tried about 6 times and then blamed something else. If the token was given in

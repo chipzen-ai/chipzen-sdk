@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`validate --check-connectivity` plays messages with the fields a match has.** The
+  seat that acted was inside the `details` of `turn_result`; the server sends it on the
+  message itself. `match_start`, `round_start`, `turn_request`, `action_rejected` and
+  `match_end` also have the fields of the protocol documents now, and no others
+  (`total_hands`, and `rank` and `score` in the results, are gone). `pot` and `stacks` in
+  `turn_result` follow the actions, and `action_history` has the blinds. `validate` does not
+  notice a bot that reads the seat with `details.get("seat")`: that raises nothing.
+- **`validate --check-connectivity` warns when a hook such as `on_turn_result` raises an error.**
+  In a match the SDK logs the error and plays on. The same happened in `validate`, but
+  the results did not mention it. It also warns about an `async` hook, which never runs.
 - **A wrong bot id is named as the problem.** `run_external_bot` stops before it
   connects when the bot id is not a UUID, such as the bot's name or a placeholder, and
   says where to find the id. It tried about 6 times and then blamed something else. If the token was given in
