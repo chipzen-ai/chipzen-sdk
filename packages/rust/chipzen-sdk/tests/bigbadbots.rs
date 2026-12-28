@@ -84,6 +84,25 @@ fn the_bigbadbots_template_is_the_starter() {
 }
 
 #[test]
+fn the_poker_template_is_the_default() {
+    let parent = tempdir().unwrap();
+    let init = |folder: &str, extra: &[&str]| {
+        let dir = parent.path().join(folder);
+        let output = Command::new(env!("CARGO_BIN_EXE_chipzen-sdk"))
+            .args(["init", "a_bot", "--dir"])
+            .arg(&dir)
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        files_under(&dir.join("a_bot"))
+    };
+    let default = init("default", &[]);
+    assert!(default.contains_key("src/main.rs"));
+    assert!(init("named", &["--template", "poker"]) == default);
+}
+
+#[test]
 fn an_unknown_template_is_refused() {
     let output = Command::new(env!("CARGO_BIN_EXE_chipzen-sdk"))
         .args(["init", "a_bot", "--template", "teapot"])
@@ -91,7 +110,7 @@ fn an_unknown_template_is_refused() {
         .unwrap();
     assert!(!output.status.success());
     let said = String::from_utf8(output.stderr).unwrap();
-    assert!(said.contains("rust") && said.contains("bigbadbots"));
+    assert!(said.contains("[possible values: poker, bigbadbots]"));
 }
 
 /// The starter compiles and answers every recorded request.

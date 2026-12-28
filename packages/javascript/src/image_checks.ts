@@ -28,9 +28,9 @@ const BIGBADBOTS_STARTER_HINT =
   "the SDK repo (https://github.com/chipzen-ai/chipzen-sdk).";
 
 const POKER_STARTER_HINT =
-  "Run `npx -p @chipzen-ai/bot chipzen-sdk init <name>` for a fresh project to copy " +
-  "from (it writes the JavaScript starter, packages/javascript/starters/javascript in " +
-  "the SDK repo).";
+  "Run `npx -p @chipzen-ai/bot chipzen-sdk init <name> --template poker` for a fresh " +
+  "project to copy from (it writes the JavaScript starter, " +
+  "packages/javascript/starters/javascript in the SDK repo).";
 
 const JS_FILE = /([\w./-]+\.(?:js|mjs|cjs))\b/;
 const DEFINES_MAIN = /\bfunction\s+main\s*\(|\b(?:const|let|var)\s+main\s*=/;

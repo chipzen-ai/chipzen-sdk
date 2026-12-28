@@ -33,8 +33,8 @@ Result = tuple[Severity, str, str]
 
 #: Where a fresh copy of the files comes from, for the fix-it messages, per game.
 _STARTER_HINTS = {
-    "nlhe": "Run `chipzen-sdk init <name>` for a fresh project to copy from (it writes the "
-    "Python starter, packages/python/starters/python in the SDK repo).",
+    "nlhe": "Run `chipzen-sdk init <name> --template poker` for a fresh project to copy from "
+    "(it writes the Python starter, packages/python/starters/python in the SDK repo).",
     "chess": "Run `chipzen-sdk init <name> --template chess` for a fresh project to copy from.",
     "fogofwar": "Run `chipzen-sdk init <name> --template fogofwar` for a fresh project to copy "
     "from.",

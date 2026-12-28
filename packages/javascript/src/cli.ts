@@ -108,7 +108,7 @@ function noTemplate(name: string): string {
   }
   return (
     `there is no template ${JSON.stringify(name)}. The JavaScript SDK has ` +
-    "one starter, for poker (leave out --template), and one for Big Bad Bots " +
+    "one starter for poker (--template poker, the default) and one for Big Bad Bots " +
     "(--template bigbadbots)."
   );
 }
@@ -121,7 +121,7 @@ async function initCli(args: string[]): Promise<void> {
     console.log("Default parent is the current directory.");
     console.log("");
     console.log("Templates:");
-    console.log("  javascript    A poker bot (the default)");
+    console.log("  poker         A poker bot (the default)");
     console.log("  bigbadbots    Rusher, a Big Bad Bots bot");
     return;
   }

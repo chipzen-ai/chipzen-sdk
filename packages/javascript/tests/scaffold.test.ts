@@ -242,12 +242,49 @@ describe("init --template bigbadbots writes the Rusher starter", () => {
   it("scaffoldBot refuses an unknown template and writes nothing", async () => {
     await expect(
       scaffoldBot("bbb_unknown", { parentDir: workDir, template: "go" }),
-    ).rejects.toThrow(/unknown template "go"; expected one of: javascript, bigbadbots/);
+    ).rejects.toThrow(/unknown template "go"; expected one of: poker, bigbadbots/);
     expect(readdirSync(workDir)).not.toContain("bbb_unknown");
   });
 });
 
 describe("chipzen-sdk init", () => {
+  it("--template poker writes the same project as no --template", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const projects: Map<string, string>[] = [];
+    try {
+      for (const [folder, extra] of [["default", []], ["named", ["--template", "poker"]]] as const) {
+        const parent = path.join(workDir, `same-${folder}`);
+        await main(["init", "my_bot", "--dir", parent, ...extra]);
+        const dir = path.join(parent, "my_bot");
+        projects.push(
+          new Map(readdirSync(dir).map((f) => [f, readFileSync(path.join(dir, f), "latin1")])),
+        );
+      }
+    } finally {
+      log.mockRestore();
+    }
+    const library = await scaffoldBot("my_bot", {
+      parentDir: path.join(workDir, "same-library"),
+      template: "poker",
+    });
+    projects.push(
+      new Map(readdirSync(library).map((f) => [f, readFileSync(path.join(library, f), "latin1")])),
+    );
+    expect([...projects[0]!.keys()].sort()).toEqual([...STARTER_FILES, ".gitignore"].sort());
+    expect(projects[1]).toEqual(projects[0]);
+    expect(projects[2]).toEqual(projects[0]);
+  });
+
+  it("--help lists the poker template", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await main(["init", "--help"]);
+      expect(log.mock.calls.flat().join("\n")).toMatch(/^  poker +A poker bot \(the default\)$/m);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("prints both ways to play", async () => {
     const lines: string[] = [];
     const log = vi.spyOn(console, "log").mockImplementation((line: string) => {
@@ -272,7 +309,7 @@ describe("chipzen-sdk init", () => {
     [["init", "x", "--template", "chess"], "chess and Fog of War bots are Python only"],
     [["init", "x", "--template", "chess-uci"], "--template chess-uci"],
     [["init", "x", "--template", "fogofwar"], "Python only"],
-    [["init", "x", "--template", "poker"], "one starter, for poker"],
+    [["init", "x", "--template", "go"], "one starter for poker (--template poker"],
     [["init", "x", "--nope"], "--nope"],
     [["validate", ".", "--nope"], "--nope"],
   ])("%j gives an error without a stack trace", async (args, text) => {

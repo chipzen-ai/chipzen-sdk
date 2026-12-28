@@ -127,6 +127,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`init --template poker`** writes the poker starter, the one `init` writes without
+  `--template`. The name was `python`, which still works. Help and error messages show
+  `poker`.
 - **`state.time_left_ms()` for chess and Fog of War**: how much of this move's time (the
   free window and your bank) is left right now, as in Big Bad Bots. The bot's
   `send_margin_ms` is part of it, so a search has to stop above that. CHESS-BOTS.md
