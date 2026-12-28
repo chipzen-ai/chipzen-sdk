@@ -437,6 +437,122 @@ def test_a_renewal_that_finds_an_opponent_waits_for_the_match(
     assert queue.count("join") == 2
 
 
+def _put_back(queue: _Queue, game: str) -> None:
+    queue.first[game] = queue.entries[game] = queue.now
+
+
+@pytest.mark.parametrize("game", ["poker", "chess", "fogofwar"])
+def test_a_wait_goes_on_if_the_match_it_found_never_comes(
+    session: ExternalSession, queue: _Queue, game: str
+) -> None:
+    queue.instead["join"] = [HttpResult(200, {"status": "matched"})]
+    joined = join(session, queue, game_type=game, wait_minutes=20)
+    assert joined["status"] == "matched" and joined["wait_minutes"] == 20
+    assert "for the rest of the 20 minutes" in joined["note"]
+    event = _pausing(session, game)
+    assert event.pauses == [rated_wait.PAIRED_POLL_S]
+    _put_back(queue, game)
+    while queue.count("join", game) < 3:  # renewed, more than once
+        event.go()
+        assert game in queue.entries and queue.now < 200
+    told = status(session, queue, game)
+    assert (told["status"], told["wait_minutes"]) == ("queued", 20)
+    assert "never started" not in told["note"]
+    while queue.now + event.pauses[-1] < 20 * 60:
+        event.go()
+    assert queue.count("leave") == 0
+    _last_pause(event)
+    _over(session)
+    assert queue.now == 20 * 60 and queue.count("leave", game) == 1
+    assert status(session, queue, game)["status"] == "timed_out"
+
+
+def test_a_match_that_was_found_is_not_called_off_at_the_end_of_a_short_wait(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    queue.instead["join"] = [HttpResult(200, {"status": "matched"})]
+    join(session, queue, wait_minutes=1)
+    event = _pausing(session)
+    while queue.now < 270:  # a slow start
+        event.go()
+    assert queue.count("leave") == 0 and queue.count("join") == 1
+    _put_back(queue, "chess")
+    event.go()  # it is seen in the queue, and the minute is long over
+    _last_pause(event)
+    _over(session)
+    assert queue.count("leave") == 1 and queue.count("join") == 1
+
+
+def test_a_match_that_was_found_is_waited_for_and_then_the_bot_joins_again(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    queue.instead["join"] = [HttpResult(200, {"status": "matched"})]
+    join(session, queue)
+    event = _pausing(session)
+    while queue.count("join") == 1:
+        assert queue.now < 300
+        event.go()
+    assert queue.now == 300 and list(queue.entries) == ["chess"]
+
+
+def test_an_entry_from_before_the_pairing_is_not_renewed(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    """To renew it could bring a second match while the first is being set up."""
+    join(session, queue, game_type="poker")
+    queue.now += 5
+    queue.instead["join"] = [HttpResult(200, {"status": "matched"})]
+    join(session, queue, game_type="poker", wait_minutes=20)
+    event = _pausing(session, "poker")
+    while queue.now < 200:
+        event.go()
+        assert queue.count("join") == 2
+    assert queue.entries == {}
+    _put_back(queue, "poker")
+    while queue.count("join") == 2:
+        event.go()
+    assert queue.now < 270 and "poker" in queue.entries
+
+
+def test_a_renewal_whose_match_never_comes_is_put_back_at_once(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    """The new poker entry is as old as the pairing. It is seen as new, and renewed in time."""
+    join(session, queue, game_type="poker", wait_minutes=20)
+    event = _pausing(session, "poker")
+    queue.instead["join"] = [HttpResult(200, {"status": "matched"})]
+    event.go()
+    _put_back(queue, "poker")
+    while queue.count("join") == 2:
+        event.go()
+    assert queue.now == 100 and "poker" in queue.entries
+
+
+def test_failures_that_are_not_in_a_row_do_not_end_the_wait_for_a_match(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    queue.instead["join"] = [HttpResult(200, {"status": "matched"})]
+    answered = HttpResult(200, {"status": "idle", "game_type": "poker"})
+    queue.instead["status"] = [HttpResult(503, {}), HttpResult(503, {}), answered] * 3
+    join(session, queue)
+    event = _pausing(session)
+    for _ in range(9):
+        event.go()
+    assert not event.is_set() and queue.count("status") == 9
+
+
+def test_too_many_requests_do_not_end_the_wait_for_a_match(
+    session: ExternalSession, queue: _Queue
+) -> None:
+    queue.instead["join"] = [HttpResult(200, {"status": "matched"})]
+    queue.instead["status"] = [HttpResult(429, {"retry_after_s": 40}), HttpResult(429, {})]
+    join(session, queue)
+    event = _pausing(session)
+    for _ in range(3):
+        event.go()
+    assert event.pauses[:3] == [15, 40, 30] and not event.is_set()
+
+
 def test_another_games_entry_says_nothing_about_this_one(
     session: ExternalSession, queue: _Queue
 ) -> None:

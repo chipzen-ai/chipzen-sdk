@@ -248,6 +248,23 @@ class _MatchRecord:
         return summary
 
 
+class QueueNews:
+    """Something about a rated queue that the agent is told once, by whichever tool is first."""
+
+    def __init__(self, reply: dict[str, Any]) -> None:
+        #: What ``wait_for_turn`` answers.
+        self.reply = reply
+        self._told = threading.Lock()
+
+    @property
+    def told(self) -> bool:
+        return self._told.locked()
+
+    def take(self) -> bool:
+        """Whether it still has to be told. From then on it counts as told."""
+        return self._told.acquire(blocking=False)
+
+
 class TurnRegistry:
     """Thread-safe registry of matches and pending turns.
 
@@ -272,6 +289,8 @@ class TurnRegistry:
         self._closed = False
         #: Matches that never started, until the agent has been told.
         self._untold: list[str] = []
+        #: What the agent has to know of joins whose match never came.
+        self._queue_news: list[QueueNews] = []
         #: Told the id of a match that never started. Returns the rated queues the bot is
         #: out of because of it.
         self.on_not_started: Callable[[str], list[str]] = lambda _match_id: []
@@ -597,6 +616,20 @@ class TurnRegistry:
                         "game_type": record.game_type,
                         "queues_left": list(record.queues_left),
                     }
+            return None
+
+    def match_never_came(self, news: QueueNews) -> None:
+        """A join of a rated queue found an opponent, and no match came."""
+        with self._lock:
+            self._queue_news.append(news)
+
+    def take_queue_news(self) -> dict[str, Any] | None:
+        """The answer that tells of such a join, unless the agent has been told. Told once."""
+        with self._lock:
+            while self._queue_news:
+                news = self._queue_news.pop(0)
+                if news.take():
+                    return news.reply
             return None
 
     def joined_queue(self, game: str) -> None:
@@ -1221,6 +1254,7 @@ class ExternalSession:
 
         self.rated_waits = RatedWaits(config)
         registry.on_not_started = lambda match_id: self.rated_waits.match_not_started(match_id)
+        self.rated_waits.on_never_came = registry.match_never_came
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop_event: asyncio.Event | None = None
         self._loop_ready = threading.Event()

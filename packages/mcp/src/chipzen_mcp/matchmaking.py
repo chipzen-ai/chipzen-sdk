@@ -465,11 +465,13 @@ def _map_status_response(result: HttpResult) -> dict[str, Any]:
         return _unauthorized(result)
     if result.status == 404:
         return _endpoint_not_available(result)
-    return _error(
+    failed = _error(
         f"http_{result.status}",
         result,
         "Unexpected response from the matchmaking status endpoint.",
     )
+    add_wait(failed, result.body)
+    return failed
 
 
 def _map_game_status(result: HttpResult, config: McpConfig, asked: str | None) -> dict[str, Any]:

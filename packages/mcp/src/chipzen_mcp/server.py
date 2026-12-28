@@ -191,8 +191,8 @@ Rules of the road:
   tell your user what the note says and play poker.
 - `wait_for_turn` blocks until a match needs your decision. Call it in a
   loop; `{"status": "idle"}` just means nothing needs you yet.
-  `match_not_started` means that a match was called off before it began. It
-  is not a loss; do what its `note` says.
+  `match_not_started` means that a match was called off before it began, or
+  could not be started. It is not a loss; do what its `note` says.
 - Decide within `remaining_ms`. If you don't act in time the bridge (and
   the server) auto-plays check/fold and you are just donating chips.
 - Always quote the turn's `request_id` in `act`. It is your protection
@@ -432,10 +432,10 @@ def _idle_response() -> dict[str, Any]:
 
 
 def _no_turn_response(registry: TurnRegistry) -> dict[str, Any]:
-    """The answer when no turn is waiting: a match that never started, else idle."""
+    """The answer when no turn is waiting: a match that never started or came, else idle."""
     match = registry.take_not_started()
     if match is None:
-        return _idle_response()
+        return registry.take_queue_news() or _idle_response()
     note = not_started_note(match.pop("queues_left"))
     return {"status": "match_not_started", **match, "note": note}
 
@@ -1388,8 +1388,10 @@ def build_server(
         full decision state (hole cards, board, pot, valid_actions,
         remaining_ms) plus this turn's request_id. Returns {"status": "idle"}
         on timeout -- just call it again. {"status": "match_not_started"} means that
-        a match was called off before it began: not a loss, and its note says whether
-        to join the queue again. This is your primary loop; think,
+        a match was called off before it began, or could not be started: not a loss,
+        and its note says whether to join the queue again. {"status": "unknown"} means
+        that join_rated_queue found an opponent, no match came, and this server could
+        not find out why; its note says what to do. This is your primary loop; think,
         then call act(match_id, action, ..., request_id=<the request_id you
         just got>) so your decision can only be applied to THIS turn."""
         if not configured:
@@ -1517,7 +1519,9 @@ def build_server(
         """Opt into the RATED matchmaking queue to play another remote agent
         heads-up for real Glicko rating. Returns status="matched" (an opponent
         was waiting -- a rated match is dispatching to this session now, go
-        straight into the wait_for_turn loop) or status="queued" with your
+        straight into the wait_for_turn loop; if the match never starts, you go on
+        waiting for the rest of wait_minutes, or, if nothing is renewed,
+        wait_for_turn says match_not_started) or status="queued" with your
         1-based position (no partner yet). When queued, the match seats itself
         via the lobby the moment a partner joins -- just call wait_for_turn; if
         it stays idle, poll rated_queue_status (status="timed_out" means no
@@ -1560,7 +1564,11 @@ def build_server(
         status is "queued" (still waiting; position/waiting_seconds included),
         "idle" (not in the queue -- never joined, already matched, or left), or
         "timed_out" (no partner within queue_ttl_seconds; your entry has now
-        been dropped -- reading timed_out is one-shot, re-join to retry). Use
+        been dropped -- reading timed_out is one-shot, re-join to retry). If the
+        match that join_rated_queue found for you never started, note says so once:
+        it is not a loss. "unknown" means that this server could not find out
+        whether that match still comes; note says what to do. wait_for_turn tells
+        both too, and you hear it only once. Use
         this to detect a timeout while you wait; a live match still arrives via
         wait_for_turn, not here. Every result carries request_id -- the platform
         correlator; quote it when reporting a problem. Pass the game_type you
