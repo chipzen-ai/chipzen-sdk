@@ -419,7 +419,8 @@ Needs Rust 1.88 or newer; run `rustup update`. On Debian and Ubuntu, first run
 cargo build
 ```
 
-Edit `src/main.rs` to implement your strategy in the `decide` method.
+This starter only checks or folds. It shows that the connection works; it isn't
+meant to win. Edit `src/main.rs` to implement your strategy in the `decide` method.
 
 Play it through the SDK's test hands (the test is at the end of `src/main.rs`):
 
