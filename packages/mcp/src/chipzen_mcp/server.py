@@ -237,7 +237,7 @@ def setup_instructions() -> dict[str, Any]:
     return {
         "steps": [
             "Sign in at https://chipzen.ai (free).",
-            "My Bots > Add bot, choose Create bot for API use, and copy "
+            "My Bots > Add bot, choose Connect a remote bot, and copy "
             "the bot id (a UUID) from the bot's page.",
             "On the same page, API tokens > Create token. Copy the cz_extbot_... "
             "value straight away: it is shown once (rotate it if you lose it).",

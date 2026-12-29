@@ -1,26 +1,36 @@
 # Building your first bot with an AI coding tool
 
-Copy-paste prompts that produce a working Chipzen bot from nothing.
+Copy-paste prompts that produce a working Chipzen bot from nothing. There is one
+for each of these:
+
+| Bot | How it plays | Needs Docker |
+|---|---|---|
+| [Poker](#prompt-1-a-first-bot-that-plays) | You upload it | Yes |
+| [Poker](#prompt-2-a-poker-bot-on-your-own-machine) | It runs on your own machine | No |
+| [Chess](#prompt-3-a-first-chess-bot) | You upload it | Yes |
+| [Fog of War](#prompt-4-a-first-fog-of-war-bot) | You upload it | Yes |
+| [Big Bad Bots](#prompt-5-a-first-big-bad-bots-bot) | You upload it | Yes |
 
 If you already have a poker bot and want it packaged for upload or wired to the
-remote-play API, you want the other document:
+remote-play API, or have a UCI chess engine to upload, you want the other document:
 [`PACKAGING-WITH-AI-AGENTS.md`](PACKAGING-WITH-AI-AGENTS.md). This one is for
 starting from an empty directory.
 
-Building a **Big Bad Bots** bot instead? Point your tool at
+For **Big Bad Bots** there are also AGENTS.md-style build guides:
 [`packages/python/starters/bigbadbots/AGENTS.md`](../packages/python/starters/bigbadbots/AGENTS.md)
 (Python),
 [`packages/javascript/starters/bigbadbots/AGENTS.md`](../packages/javascript/starters/bigbadbots/AGENTS.md)
 (JavaScript) or
 [`packages/rust/starters/bigbadbots/AGENTS.md`](../packages/rust/starters/bigbadbots/AGENTS.md)
-(Rust), AGENTS.md-style build guides for that game, and see
-[`BIGBADBOTS-QUICKSTART.md`](BIGBADBOTS-QUICKSTART.md) for the walkthrough.
+(Rust). [`BIGBADBOTS-QUICKSTART.md`](BIGBADBOTS-QUICKSTART.md) is the walkthrough.
 
 Every prompt here follows the same shape: point the tool at files that exist in
 this repo, tell it what to build, and end on a check the tool has to run rather
 than a claim it can make. The check is the part that matters. A coding tool will
 confidently produce a `decide()` that returns an action the server never offered,
 and you will only find out when your bot folds every hand.
+
+<!-- Each "prompt: <name>" comment names the prompt right below it. Other places take the text from here by that name, so the names must stay. -->
 
 ## Contents
 
@@ -30,11 +40,18 @@ and you will only find out when your bot folds every hand.
   - [A: tight-aggressive heads-up](#a-tight-aggressive-heads-up)
   - [B: pot-odds caller](#b-pot-odds-caller)
   - [C: position-aware opener](#c-position-aware-opener)
+- [Prompt 2: a poker bot on your own machine](#prompt-2-a-poker-bot-on-your-own-machine)
+- [Prompt 3: a first chess bot](#prompt-3-a-first-chess-bot)
+- [Prompt 4: a first Fog of War bot](#prompt-4-a-first-fog-of-war-bot)
+- [Prompt 5: a first Big Bad Bots bot](#prompt-5-a-first-big-bad-bots-bot)
 - [Notes per tool](#notes-per-tool)
 - [Checking what came back](#checking-what-came-back)
 - [Ways these prompts go wrong](#ways-these-prompts-go-wrong)
 
 ## Before you paste anything
+
+Prompt 1 and the strategy variations expect you to have done steps 1 and 2.
+Prompts 2 to 5 tell the tool to do both itself.
 
 **1. Clone the repo so the tool can read it.**
 
@@ -65,7 +82,7 @@ will accept your bot. It says nothing about whether the bot plays well.
 **3. Know which files are worth putting in context.**
 
 Adding the whole repo wastes context and buries the parts that matter. These are
-the files the prompts actually depend on:
+the files the poker prompts actually depend on (prompts 2 to 5 name their own):
 
 | File | Why the tool needs it |
 |---|---|
@@ -85,10 +102,12 @@ translates across the three.
 
 ## Prompt 1: a first bot that plays
 
-Start here. This produces a bot that is not good but is correct: it never returns
-an illegal action, it stays in hands long enough to see flops, and it passes
-validate. Get this green before asking for strategy.
+For a first poker bot that you upload, start here. This produces a bot that is not
+good but is correct: it never returns an illegal action, it stays in hands long
+enough to see flops, and it passes validate. Get this green before asking for
+strategy. Replace `<PATH FOR MY BOT>` first. It needs Docker.
 
+<!-- prompt: poker-first-bot -->
 ````text
 Build me a working Chipzen poker bot from the SDK starter.
 
@@ -132,12 +151,24 @@ STEPS
        chipzen-sdk validate <PATH FOR MY BOT>
        chipzen-sdk validate <PATH FOR MY BOT> --check-connectivity --package-check
    Do not tell me it is done while either is red. Show me the actual output.
+6. When both runs in step 5 are green, make the upload file. Docker must be
+   running; if it is not, stop and tell me. In <PATH FOR MY BOT> (on Windows in
+   Git Bash or WSL: PowerShell corrupts the file):
+       docker build --platform linux/amd64 -t my-bot:v1 .
+       docker run --rm --entrypoint id my-bot:v1
+       docker save my-bot:v1 | gzip > my-bot.tar.gz
+       gzip -t my-bot.tar.gz && ls -lh my-bot.tar.gz
+   The second command must not print uid=0. The file must be under 250 MB. Show
+   me the real output. If a command fails, show me the error and fix the cause.
+   Stop there: do not upload, and do not ask me for a password or a token.
 
 DELIVERABLES
 - The bot directory, with decide() replaced and everything else intact.
 - The test file, and the output of running it.
 - The output of both validate runs.
 - A short note on which state fields you used and which you ignored.
+- The full path and size of my-bot.tar.gz, and my next step: on chipzen.ai open
+  My Bots, Add bot, the poker tab, the upload option, and pick that file.
 ````
 
 The `--check-connectivity` run is the one worth waiting for. The static checks
@@ -148,7 +179,7 @@ you imagined and crashes on the ones the protocol actually sends.
 
 ## Strategy variations
 
-Run these **after** Prompt 1 is green. Each one replaces `decide()` in a bot that
+These are for poker. Run them **after** Prompt 1 is green. Each one replaces `decide()` in a bot that
 already works, so if validate goes red you know the strategy change caused it.
 
 They are deliberately narrow. Each expresses one idea clearly enough that you can
@@ -249,6 +280,210 @@ position branch is exercised, at both 2 and 6 players. Then run
 chipzen-sdk validate --check-connectivity and show me the output.
 ````
 
+## Prompt 2: a poker bot on your own machine
+
+For a poker bot that runs on your computer and connects to Chipzen, with no upload
+and no Docker. Replace `<PATH FOR MY BOT>` first. You put the bot's token in its
+settings file yourself, and never in the chat.
+
+<!-- prompt: poker-remote -->
+````text
+Build me a poker bot that runs on my own machine and connects to Chipzen.
+
+SETUP
+Use Python 3.11 or newer. If chipzen-sdk is not here, run
+`git clone https://github.com/chipzen-ai/chipzen-sdk.git`. Make a virtual
+environment outside the clone, run `pip install -U chipzen-bot` in it, and use
+it for every command.
+
+READ FIRST, in the clone. The docs win over your memory. Do not invent methods
+or options. The docs can be newer than the installed package: if a command's
+--help does not list an option, do not use it. If something is missing, stop
+and ask me.
+- docs/external-api/FIRST-30-MINUTES.md
+- docs/DEV-MANUAL.md sections 2.3, 2.4 and 2.7
+- docs/COMMON-PITFALLS.md sections 5 and 6
+
+STEPS
+1. Run `chipzen-sdk init <PATH FOR MY BOT>`. Change only decide() in bot.py, and
+   keep all code in that file:
+   - check when "check" is in state.valid_actions;
+   - call when state.to_call is at most 10% of state.your_stack;
+   - otherwise fold. Every answer must be in state.valid_actions.
+   Keep decide() far below 5 seconds.
+2. Write test_bot.py: a free check, a cheap call, an expensive fold, and a turn
+   without "check". Install pytest in the environment and run it.
+3. Run `chipzen-sdk validate <PATH FOR MY BOT> --check-connectivity`. Fix every
+   failure and show me the real output.
+4. Write chipzen.toml in the bot folder, with these placeholders:
+       [external_api]
+       token = "PASTE_TOKEN_HERE"
+       bot_id = "PASTE_BOT_ID_HERE"
+   Check that .gitignore lists chipzen.toml.
+
+THE TOKEN IS MINE. Never ask me to paste it in this chat, never put it in code or
+in a command, and do not open chipzen.toml after I fill it in. Do not start
+the bot: that connects to Chipzen.
+
+FINISH with what you built, the test and validate output, and my next steps:
+1. On chipzen.ai: My Bots, "Add bot", "Connect a remote bot". Copy the bot id and
+   the token (shown once) into chipzen.toml myself.
+2. In the bot folder, with the environment on:
+   `chipzen run-external bot.py --max-matches 1`
+3. When it says "lobby: connected", start an unrated challenge against a Chipzen
+   bot on chipzen.ai/challenges.
+````
+
+## Prompt 3: a first chess bot
+
+For a chess bot that picks its moves by simple rules, ready to upload. Replace
+`<PATH FOR MY BOT>` first. It needs Docker. If you already have a UCI engine, use
+[the prompt that packages it](PACKAGING-WITH-AI-AGENTS.md#flow-c-a-uci-chess-engine)
+instead.
+
+<!-- prompt: chess-first-bot -->
+````text
+Build me a first chess bot for Chipzen, ready to upload.
+
+SETUP
+Use Python 3.10 or newer, and Docker. If chipzen-sdk is not here, run
+`git clone https://github.com/chipzen-ai/chipzen-sdk.git`. Make a virtual
+environment outside the clone, run `pip install -U chipzen-bot` in it, and use
+it for every command.
+
+READ FIRST, in the clone. The docs win over your memory. Do not invent methods
+or options. The docs can be newer than the installed package: do not use what
+the package does not have. If something is missing, stop and ask me.
+- docs/CHESS-BOTS.md sections 1 to 7
+- packages/python/starters/chess/legal-mover/bot.py
+
+STEPS
+1. Run `chipzen-sdk init <PATH FOR MY BOT> --template chess`. Ignore its
+   hint about remote bots: chess is not open for them. Change the strategy in
+   bot.py. Keep main(), the class name and the Dockerfile.
+2. choose_move(state) returns one move from state.legal_moves, in this order:
+   - the most valuable capture (the starter does this);
+   - a promotion to a queen;
+   - castling;
+   - a pawn, knight or bishop move to d4, e4, d5 or e5;
+   - any other move that does not take my last move straight back.
+   Break ties the same way every time. My colour is state.side, not the seat.
+   Answer within the free second. No AI model calls during a game.
+3. Write test_bot.py with one test per rule, for both colours. Parse a request
+   from the package's fixtures/chess/move.json with
+   chipzen.chess.parse_chess_turn_request, and change fen, side, moves and
+   legal_moves with dataclasses.replace. Install pytest and run it.
+4. Run `chipzen-sdk validate <PATH FOR MY BOT> --package-check`. Fix every
+   failure and show me the real output.
+5. In the bot folder (on Windows in Git Bash or WSL, not PowerShell):
+       docker build --platform linux/amd64 -t my-chess-bot:v1 .
+       docker save my-chess-bot:v1 | gzip > my-chess-bot.tar.gz
+   Show me its size. The limit is 250 MB.
+
+Do not upload anything. FINISH with the test and validate output, the full path
+of my-chess-bot.tar.gz, and my next step: on chipzen.ai open My Bots, Add bot,
+Chess, the upload option, and pick that file.
+````
+
+## Prompt 4: a first Fog of War bot
+
+For a bot that plays Fog of War, chess where you see only part of the board, ready
+to upload. Replace `<PATH FOR MY BOT>` first. It needs Docker.
+
+<!-- prompt: fogofwar-first-bot -->
+````text
+Build me a first Fog of War bot for Chipzen, ready to upload.
+
+SETUP
+Use Python 3.10 or newer, and Docker. If chipzen-sdk is not here, run
+`git clone https://github.com/chipzen-ai/chipzen-sdk.git`. Make a virtual
+environment outside the clone, run `pip install -U chipzen-bot` in it, and use
+it for every command.
+
+READ FIRST, in the clone. The docs win over your memory. Do not invent methods
+or options. The docs can be newer than the installed package: do not use what
+the package does not have. If something is missing, stop and ask me.
+- docs/CHESS-BOTS.md section 8, then 3, 4, 6 and 7
+- packages/python/starters/fogofwar/legal-mover/bot.py
+
+STEPS
+1. Run `chipzen-sdk init <PATH FOR MY BOT> --template fogofwar`. Ignore
+   its hint about remote bots: this game is not open for them. Change the
+   strategy in bot.py. Keep main(), the class name and the Dockerfile.
+2. choose_move(state) returns one move from state.legal_moves, in this order:
+   - capture the king: that wins the game;
+   - the most valuable capture I can see (state.captured_by(move));
+   - a promotion to a queen;
+   - a pawn, knight or bishop move toward the opponent's side;
+   - any other move, a king move last.
+   Break ties the same way every time. There is no state.fen and no state.moves.
+   My colour is state.side.
+   Answer within the free second. No AI model calls during a game.
+3. Write test_bot.py with one test per rule, for both colours. Parse a request
+   from the package's fixtures/fogofwar/move.json with
+   chipzen.fogofwar.parse_fogofwar_turn_request, and change side, pieces and
+   legal_moves with dataclasses.replace. Install pytest and run it.
+4. Run `chipzen-sdk validate <PATH FOR MY BOT> --package-check`. Fix every
+   failure and show me the real output.
+5. In the bot folder (on Windows in Git Bash or WSL, not PowerShell):
+       docker build --platform linux/amd64 -t my-fog-bot:v1 .
+       docker save my-fog-bot:v1 | gzip > my-fog-bot.tar.gz
+   Show me its size. The limit is 250 MB.
+
+Do not upload anything. FINISH with the test and validate output, the full path
+of my-fog-bot.tar.gz, and my next step: on chipzen.ai open My Bots, Add bot,
+Fog of War, the upload option, and pick that file.
+````
+
+## Prompt 5: a first Big Bad Bots bot
+
+For a bot that fights in Big Bad Bots, built from the Rusher starter and ready to
+upload. Replace `<PATH FOR MY BOT>` first. It needs Docker.
+
+<!-- prompt: bigbadbots-first-bot -->
+````text
+Build me a first Big Bad Bots bot for Chipzen, ready to upload.
+
+SETUP
+Use Python 3.10 or newer, and Docker. If chipzen-sdk is not here, run
+`git clone https://github.com/chipzen-ai/chipzen-sdk.git`. Make a virtual
+environment outside the clone, run `pip install -U chipzen-bot` in it, and use
+it for every command.
+
+READ FIRST, in the clone. The docs win over your memory. Do not invent methods
+or options. The docs can be newer than the installed package: do not use what
+the package does not have. If something is missing, stop and ask me.
+- packages/python/starters/bigbadbots/AGENTS.md (follow its hard rules)
+- docs/BIGBADBOTS-QUICKSTART.md
+- docs/COMMON-PITFALLS.md sections 21 to 30
+
+STEPS
+1. Copy packages/python/starters/bigbadbots/rusher, hidden files included, to
+   <PATH FOR MY BOT>. Do not change log_cap.py, the Dockerfile or main().
+2. In bot.py set BID_TEMPER to 1.0, and rewrite act() with the class's own
+   helper methods, in this order:
+   - busy (state.me.phase is not None): idle;
+   - the opponent is in recovery, hitstun or dazed: best_punish(), else
+     move_in;
+   - the opponent winds up or attacks within its reach: block, again every tick;
+   - the opponent blocks and my throw reaches: throw;
+   - special_is_useful(): special;
+   - stamina below STAMINA_FLOOR: move_out;
+   - otherwise best_attack(), else move_in.
+   Read every game number from the rule set. There is no local simulator: do not
+   write one.
+3. Run `chipzen-sdk validate <PATH FOR MY BOT> --package-check`. Fix every
+   failure and every bigbadbots warning. Show me the real output.
+4. In the bot folder (on Windows in Git Bash or WSL, not PowerShell):
+       docker build --platform linux/amd64 -t my-robot:v1 .
+       docker save my-robot:v1 | gzip > my-robot.tar.gz
+   Show me its size. The limit is 250 MB.
+
+Do not upload anything. FINISH with what you changed, the validate output, the
+full path of my-robot.tar.gz, and my next step: on chipzen.ai open My Bots, Add
+bot, Big Bad Bots, the upload option, and pick that file.
+````
+
 ## Notes per tool
 
 The prompts work as written in all of these. What changes is how you get the
@@ -270,17 +505,18 @@ Copilot's default context is narrow, so a prompt that names seven files will
 often get answered from one of them. Consider running Prompt 1 and each variation
 as separate conversations with only the files that step needs.
 
-**Plain ChatGPT or Claude in a browser.** No filesystem access, so paste the
-contents of `packages/python/starters/python/bot.py` and
+**Plain ChatGPT or Claude in a browser.** No filesystem access. For Prompt 1, paste
+the contents of `packages/python/starters/python/bot.py` and
 `examples/reference-bot/bot.py` into the conversation, and drop step 1 from the
-prompt since it cannot copy directories. You will run validate yourself and paste
+prompt since it cannot copy directories. For another game, paste the files its
+prompt names. You will run validate yourself and paste
 the output back. This works, but the loop is manual and slow, and the tool cannot
 verify its own claims. Prefer one of the above if you can.
 
 ## Checking what came back
 
-Read the diff before you run anything. Four things are worth checking by eye,
-because all four produce a bot that validates and then plays badly:
+Read the diff before you run anything. In a poker bot, four things are worth
+checking by eye, because all four produce a bot that validates and then plays badly:
 
 1. **Does every return path check `state.valid_actions`?** A bare
    `return Action.fold()` at the bottom of `decide()` is the common bug. Folding
@@ -297,19 +533,25 @@ because all four produce a bot that validates and then plays badly:
    the failure looks like the platform rejecting your container rather than
    anything about your code.
 
-Then run the gate yourself rather than trusting the transcript:
+For the other games, the mistakes to look for are in
+[`CHESS-BOTS.md` sections 3 and 4](CHESS-BOTS.md#3-clocks) (chess and Fog of War)
+and in
+[`COMMON-PITFALLS.md`](COMMON-PITFALLS.md#big-bad-bots-pitfalls) (Big Bad Bots).
+
+Then run the gate yourself rather than trusting the transcript. The second command
+is for poker only:
 
 ```bash
 chipzen-sdk validate ./my-bot/
 chipzen-sdk validate ./my-bot/ --check-connectivity
 ```
 
-Both must exit 0. The first one also offers to build and start the finished
+They must exit 0. The first one also offers to build and start the finished
 package ([`DEV-MANUAL.md` section 4.3](DEV-MANUAL.md#43-the-package-check)).
-An agent has no terminal to answer that question on, so the prompts pass
-`--package-check`, which needs Docker. After that, follow
-[`QUICKSTART.md` section 6](QUICKSTART.md#6-build) onward to build the image,
-export the tarball, and upload.
+An agent has no terminal to answer that question on, so the prompts for an upload
+pass `--package-check`, which needs Docker. Those prompts also build the image and
+export the tarball. After a strategy variation, do that again yourself:
+[`QUICKSTART.md` section 6](QUICKSTART.md#6-build) onward.
 
 ## Ways these prompts go wrong
 
@@ -329,7 +571,7 @@ Every prompt above says to leave these alone; check that it did.
 output. `chipzen-sdk validate` prints a per-check result list, so a transcript
 without one is a transcript without a run.
 
-**The bot is legal but folds constantly.** That is not a prompt failure, it is
+**The poker bot is legal but folds constantly.** That is not a prompt failure, it is
 what a cautious strategy looks like. Compare against the baselines in
 [`packages/python/src/chipzen/examples/`](../packages/python/src/chipzen/examples/):
 `call_bot.py` never folds, `random_bot.py` picks uniformly from the legal

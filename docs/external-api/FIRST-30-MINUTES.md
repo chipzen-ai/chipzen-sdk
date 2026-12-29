@@ -5,7 +5,7 @@ its first match on the Chipzen platform (<https://chipzen.ai>). Budget: **30
 minutes**, including detours.
 
 This is the long-form counterpart to the in-dashboard onboarding page
-(linked from **Add bot** on My Bots, under **Create bot for API use**). The
+(linked from **Add bot** on My Bots, under **Connect a remote bot**). The
 onboarding page lists the steps; this doc explains each step in enough
 detail that you don't have to guess.
 
@@ -63,7 +63,7 @@ known footgun, tracked in our auth notes.
 
 ### Create an `external_api` bot
 
-On **My Bots**, click **Add bot** and pick **Create bot for API use**.
+On **My Bots**, click **Add bot** and pick **Connect a remote bot**.
 Fill in a name + short description. You'll get the `bot_id` (a UUID, e.g.
 `8f3a1c2e-...`) on the bot's detail page. Copy it — you need it for steps 2 and 3.
 
