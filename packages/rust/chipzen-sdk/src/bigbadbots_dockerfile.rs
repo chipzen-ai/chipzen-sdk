@@ -19,9 +19,9 @@ const PYTHONS: [&str; 2] = ["python3", "python"];
 /// What comes after the program in the ENTRYPOINT. The bot command is CMD.
 const WRAPPER_ARGS: [&str; 5] = ["-I", "-S", "-u", LOG_CAP_SCRIPT, "--"];
 
-struct Instruction {
-    keyword: String,
-    args: String,
+pub(crate) struct Instruction {
+    pub(crate) keyword: String,
+    pub(crate) args: String,
 }
 
 impl Instruction {
@@ -36,7 +36,7 @@ impl Instruction {
 }
 
 /// One entry per instruction, comments and line continuations resolved.
-fn instructions(text: &str) -> Vec<Instruction> {
+pub(crate) fn instructions(text: &str) -> Vec<Instruction> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut lines = text.lines();
@@ -80,7 +80,7 @@ fn heredoc_end(args: &str) -> Option<String> {
 }
 
 /// The flags and the paths of a COPY or an ADD, in either form.
-fn copy_operands(args: &str) -> (Vec<&str>, Vec<String>) {
+pub(crate) fn copy_operands(args: &str) -> (Vec<&str>, Vec<String>) {
     let mut flags = Vec::new();
     let mut rest = args;
     while rest.starts_with("--") {

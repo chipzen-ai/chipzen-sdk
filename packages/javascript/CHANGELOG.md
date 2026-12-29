@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`validate` no longer counts files that do not get into the image** towards the 250 MB
+  limit: what `.dockerignore` leaves out, `.venv`, `.git`, `node_modules`, and archives in the bot
+  folder itself, such as the finished `my-bot.tar.gz`. It does count one of these if a
+  `COPY` or `ADD` line names it or a `!` line in `.dockerignore` takes it back in.
+  So a folder that the Dockerfile copies, as in `COPY node_modules ./node_modules`,
+  counts now; it never did before.
+  Symbolic links are not followed.
+- **The `.dockerignore` of every starter, and of what `init` writes, lists `.venv` and
+  archives** (`*.tar`, `*.tar.gz`, `*.tgz`, `*.zip`), so a `COPY . .` no longer takes an
+  old upload in the bot folder itself into the image. If your bot needs an archive
+  there, add a line such as `!tables.zip`. In an older project, copy the lines from the starter.
 - **`validate --check-connectivity` plays messages with the fields a match has.** The
   seat that acted was inside the `details` of `turn_result`; the server sends it on the
   message itself. `match_start`, `round_start`, `turn_request`, `action_rejected` and

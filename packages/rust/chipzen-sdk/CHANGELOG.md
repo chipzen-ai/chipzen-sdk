@@ -21,6 +21,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`validate` no longer counts files that do not get into the image** towards the 250 MB
+  limit: what `.dockerignore` leaves out, `.venv`, `.git`, `target`, and archives in the bot
+  folder itself, such as the finished `my-bot.tar.gz`. It does count one of these if a
+  `COPY` or `ADD` line names it or a `!` line in `.dockerignore` takes it back in.
+  So a folder that the Dockerfile copies, as in `COPY target/release/bot /bot`,
+  counts now; it never did before.
+  Symbolic links are not followed.
+- **The `.dockerignore` that `init` writes lists `.venv` and
+  archives** (`*.tar`, `*.tar.gz`, `*.tgz`, `*.zip`), so a `COPY . .` no longer takes an
+  old upload in the bot folder itself into the image. If your bot needs an archive
+  there, add a line such as `!tables.zip`. In an older project, copy the lines from the starter.
 - **The package check fails a bot whose `decide()` panics** (#367). The SDK answers
   in place of such a bot, and `validate` called it "ready to upload". The check now
   fails and gives the reason. An image with `chipzen-bot` 0.7.0 or older does not say

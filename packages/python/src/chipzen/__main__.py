@@ -1,8 +1,8 @@
 """CLI entry point for the chipzen-sdk package.
 
 Usage:
-    chipzen-sdk init         my_bot
-    chipzen-sdk validate     ./my_bot/
+    chipzen-sdk init         my-bot
+    chipzen-sdk validate     ./my-bot/
     chipzen-sdk chess-pack   ./my-engine
     chipzen-sdk run-external ./my_bot.py    (also: chipzen run-external ...)
     chipzen-sdk --version

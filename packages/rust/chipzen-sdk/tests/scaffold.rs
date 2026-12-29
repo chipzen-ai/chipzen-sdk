@@ -36,6 +36,27 @@ fn scaffold_emits_all_expected_files() {
 }
 
 #[test]
+fn no_starter_lets_an_old_upload_into_the_image() {
+    let parent = tempdir().unwrap();
+    let opts = ScaffoldOptions {
+        parent_dir: Some(parent.path().to_path_buf()),
+    };
+    let starters = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../starters");
+    for dir in [
+        scaffold_bot("poker_bot", &opts).unwrap(),
+        scaffold_bigbadbots_bot("fighter_bot", &opts).unwrap(),
+        starters.join("rust"),
+        starters.join("bigbadbots/rusher"),
+    ] {
+        let text = fs::read_to_string(dir.join(".dockerignore")).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        for line in [".git/", ".venv/", "*.tar", "*.tar.gz", "*.tgz", "*.zip"] {
+            assert!(lines.contains(&line), "{}: {line}", dir.display());
+        }
+    }
+}
+
+#[test]
 fn scaffolded_cargo_toml_depends_on_chipzen_bot() {
     let parent = tempdir().unwrap();
     let opts = ScaffoldOptions {

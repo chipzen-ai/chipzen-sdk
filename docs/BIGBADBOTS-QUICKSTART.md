@@ -21,11 +21,11 @@ beta. A match is one bot against one bot, in two stages:
 This page uses one of the three **starters** in
 [`packages/python/starters/bigbadbots/`](../packages/python/starters/bigbadbots/)
 as the worked example. You create a copy of it, make one change, check it with
-`chipzen validate`, build and upload the image, then challenge the platform bots
+`chipzen-sdk validate`, build and upload the image, then challenge the platform bots
 and watch the replays.
 
 **There is no local simulator.** The game engine runs on the platform only,
-so you iterate on the platform: check a change with `chipzen validate`,
+so you iterate on the platform: check a change with `chipzen-sdk validate`,
 upload it, challenge the platform bots, read the replays, change something,
 upload again. Section 9 is that loop.
 
@@ -57,7 +57,7 @@ root indexes the Big Bad Bots docs for tools that read that format.
 ## 2. Install the SDK
 
 Big Bad Bots support is in the Python SDK (`chipzen-bot`) from 0.5.0. The
-Dockerfile check that `chipzen validate` runs in step 6 needs 0.6.0. Install the
+Dockerfile check that `chipzen-sdk validate` runs in step 6 needs 0.6.0. Install the
 newest release, in a virtual environment (Debian and Ubuntu need
 `sudo apt install python3-venv` for that; more in
 [`QUICKSTART.md` §1](QUICKSTART.md#1-prerequisites)):
@@ -150,12 +150,12 @@ lots. Edit `bot.py`:
 Not necessarily better. The point is to see a change go all the way to a
 fight on the platform.
 
-## 6. Check it with `chipzen validate`
+## 6. Check it with `chipzen-sdk validate`
 
 From inside `my-bot/`:
 
 ```bash
-chipzen validate .
+chipzen-sdk validate .
 ```
 
 Expected (counts can differ between SDK versions):
@@ -268,7 +268,7 @@ Then loop:
    uploaded bot ([`DEV-MANUAL.md` §5](DEV-MANUAL.md#5-debugging-a-live-match)).
    Log a line per round or per match, not per tick (a round is hundreds of
    ticks, and it adds up).
-3. **Change one thing**, then `chipzen validate .`, rebuild with a new tag
+3. **Change one thing**, then `chipzen-sdk validate .`, rebuild with a new tag
    (`my-bot:v2`), and upload the new version.
 4. **Play several matches per version.** Body offers, auction lots and start
    positions are drawn from each match's seed, so one match is one sample.

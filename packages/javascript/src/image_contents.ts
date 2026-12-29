@@ -82,17 +82,18 @@ function restOfPath(source: string, rel: string): string | null {
 }
 
 /** The ignore list Docker uses: `Dockerfile.dockerignore`, if there is one, replaces the other. */
-function ignoreList(dir: string): string {
+export function ignoreList(dir: string): string {
   const own = path.join(dir, "Dockerfile.dockerignore");
   return readIfThere(fs.existsSync(own) ? own : path.join(dir, ".dockerignore"));
 }
 
-function isIgnored(dockerignore: string, rel: string): boolean {
+/** Whether the lines of a `.dockerignore` leave out `rel`. */
+export function isIgnored(dockerignore: string, rel: string): boolean {
   let ignored = false;
   for (const raw of dockerignore.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
-    const pattern = line.replace(/^!/, "").trim().replace(/^\.?\//, "").replace(/\/$/, "");
+    const pattern = path.posix.normalize(`/${line.replace(/^!/, "").trim()}`).replace(/^\/|\/$/g, "");
     if (pattern && matches(rel, pattern, "(?:/.*)?")) ignored = !line.startsWith("!");
   }
   return ignored;

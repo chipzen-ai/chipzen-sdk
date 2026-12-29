@@ -1447,7 +1447,7 @@ method, so while a slow call is still running, later ticks get the default
 too. Once the bank is empty, every tick slower than 250 ms is a default for
 the rest of the match.
 
-**Detect.** `chipzen validate` runs its 64 fight ticks on this clock:
+**Detect.** `chipzen-sdk validate` runs its 64 fight ticks on this clock:
 `bigbadbots_timing` warns when `act()` takes from the bank and fails when it
 runs out. A match has many more ticks, so take the warning seriously. Override
 `on_decision_latency(latency_ms)` to see live numbers.
@@ -1569,7 +1569,7 @@ part per slot.
 
 ### 30. A Dockerfile that does not start through the log-cap wrapper
 
-**Symptom.** `chipzen validate` fails `bigbadbots_dockerfile` with
+**Symptom.** `chipzen-sdk validate` fails `bigbadbots_dockerfile` with
 `Big Bad Bots images must start through the log-cap wrapper: ...`, or the
 platform's review rejects the upload.
 
@@ -1586,7 +1586,7 @@ you; it comes from the starter folder.
 in the final build stage, and the `ENTRYPOINT`, which is
 `["python", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]` in the Python
 starters and the same with `python3` in the JavaScript starter. Put your own
-bot command in `CMD`. Run `chipzen validate .` (or `npx chipzen-sdk validate .`)
+bot command in `CMD`. Run `chipzen-sdk validate .` (JavaScript: `npx chipzen-sdk validate .`)
 before every build: it reads the Dockerfile and names what is missing.
 
 ---

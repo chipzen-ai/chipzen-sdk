@@ -89,8 +89,8 @@ two retries); a 3rd rejected answer is a miss, which loses on time.
 
 ```
 chipzen-sdk validate . --package-check   # tests the folder, then the image
-docker build --platform linux/amd64 -t my-uci-bot:v1 .
-docker save my-uci-bot:v1 | gzip > my-uci-bot.tar.gz
+docker build --platform linux/amd64 -t my-bot:v1 .
+docker save my-bot:v1 | gzip > my-bot.tar.gz
 ```
 
 `validate` runs `engine/engine`. Windows and macOS cannot run that Linux file, so

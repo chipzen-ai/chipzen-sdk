@@ -887,14 +887,24 @@ replays.
 ### 4.1 What `validate` checks
 
 ```bash
-chipzen-sdk validate ./my_bot/
+chipzen-sdk validate ./my-bot/
 ```
 
 `validate` runs the same pre-upload checks the platform performs and
 exits non-zero on any failure. Categories:
 
-- **Image / size budget** — bot directory size, presence of an entry
-  point, no archive larger than the 250 MB compressed upload cap (§7.2).
+- **Size budget**: the files the image can get from your folder, uncompressed,
+  against the 250 MB upload cap (§7.2). A file that `.dockerignore` leaves out does
+  not count. Neither do `.git`, `.venv` and the archives (`*.tar`, `*.tar.gz`, `*.tgz`,
+  `*.zip`) in the bot folder itself, so a finished `my-bot.tar.gz` beside your bot is
+  no problem. An archive in a subfolder counts like any other file. Does your image
+  need one of those that do not count? Name it in a `COPY` or `ADD` line
+  (`COPY tables.zip ./`), or take it back in with a `!` line in `.dockerignore`, and
+  it counts. The starters' `.dockerignore` lists the archives, so there you need both:
+  that `COPY` line, and `!tables.zip` below the list. In an older bot folder without
+  the list, `COPY . .` copies the archives beside your bot into the image uncounted:
+  add `*.tar.gz` and the others to its `.dockerignore`. The check names the archives it
+  did not count, unless `.dockerignore` has them. Symbolic links are not followed.
 - **Startable image**: a `Dockerfile` whose final stage sets
   an ENTRYPOINT or CMD that names your entry point, and the entry point
   has what that command runs: a top-level `main()` for the starter's
@@ -932,7 +942,7 @@ exits non-zero on any failure. Categories:
 ### 4.2 Connectivity smoke test
 
 ```bash
-chipzen-sdk validate ./my_bot/ --check-connectivity
+chipzen-sdk validate ./my-bot/ --check-connectivity
 ```
 
 Layered on top of 4.1: spins up an in-process mock WebSocket server and
@@ -2126,7 +2136,7 @@ tick slower than 250 ms plays the default.
 - Do not log on every tick. A round is hundreds of ticks; a line per tick
   fills your log and costs time.
 - Watch `on_decision_latency(latency_ms)`, and keep an eye on the
-  `bigbadbots_timing` line of `chipzen validate`. It runs 64 fight ticks on
+  `bigbadbots_timing` line of `chipzen-sdk validate`. It runs 64 fight ticks on
   the platform's clock, warns when `act()` takes from the time bank and fails
   when the bank runs out. A match has many more ticks.
 
@@ -2425,9 +2435,9 @@ A `rule_set_id` the installed SDK does not know, or a published value that
 differs from the one sent, logs a warning, and the bot plays on the server's
 numbers.
 
-### 10.8 Checking a bot: `chipzen validate`
+### 10.8 Checking a bot: `chipzen-sdk validate`
 
-`chipzen validate <bot dir>` is the pre-upload check. For a `BigBadBotsBot`
+`chipzen-sdk validate <bot dir>` is the pre-upload check. For a `BigBadBotsBot`
 subclass it runs the Big Bad Bots checks automatically; for a bot that
 speaks the protocol some other way, add `--game bigbadbots`.
 
@@ -2456,7 +2466,7 @@ measured on the platform (§10.9).
 The game engine runs on the platform only; there is no local simulator. The
 loop is:
 
-1. **Check:** `chipzen validate .`
+1. **Check:** `chipzen-sdk validate .`
 2. **Build and export:** `docker build --platform linux/amd64 -t my-bot:vN .` then
    `docker save my-bot:vN | gzip > my-bot.tar.gz` (§7; on Windows in Git Bash or
    WSL). Big Bad Bots bots
