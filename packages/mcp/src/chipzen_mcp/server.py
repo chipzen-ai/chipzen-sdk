@@ -214,10 +214,9 @@ Rules of the road:
 #: Appended only when the server plays a game that needs a check, so that a server that
 #: plays only poker keeps its instructions and tools.
 _CHECK_INSTRUCTIONS = """
-- A rated match at a game other than poker needs a bot that has passed the
-  platform's check of that game. `join_rated_queue` has it run when it is
-  needed. `check_my_bot` only runs it and joins nothing: use it before
-  `challenge_remote`, or to have a failed check run again.
+- A rated match needs no passed check. The platform's check of a game other than
+  poker is an optional self-test: `check_my_bot` runs it and joins nothing. If the
+  platform still refuses for want of it, `join_rated_queue` has it run.
 """
 
 #: Where a new user learns to create an External-API bot and mint its token.
@@ -1541,8 +1540,8 @@ def build_server(
         most 60): this server keeps you in the queue until then and takes you out
         at the end, or when a match starts. Omitted, it is 10 at a game other than
         poker, and at poker nothing is renewed (0 says the same for any game). A
-        rated match at such a game needs a bot that has passed the platform's check
-        for it. If yours has not, this server has that check run, answers it by
+        rated match needs no passed check. If the platform still refuses because
+        your bot has not passed its check, this server has it run, answers it by
         itself, and then joins; game_check says "passed". If the check takes longer
         than about half a minute you get error=check_running: nothing was joined and
         nothing will be, so call this again. A failed check is not

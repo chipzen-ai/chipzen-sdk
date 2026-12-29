@@ -37,6 +37,9 @@ these games is not open yet on chipzen.ai.
 
 ### Changed
 
+- The README, the instructions and the text of `join_rated_queue` say that a rated match needs no passed
+  check: the platform's check for a game is an optional self-test. The server still runs
+  it by itself if the platform refuses for that reason.
 - The company name in the package metadata is corrected to Chipzen Ltd.
 - The log line the SDK writes when it answers in place of the bot (`your bot's answer
   was replaced`) goes through the log guard. At a chess match it says that it
