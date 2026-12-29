@@ -19,13 +19,13 @@ Links below are absolute so they still work after you copy the file.
 
 ## The task in one paragraph
 
-Create a starter project, change its strategy, make `chipzen validate .` pass,
+Create a starter project, change its strategy, make `chipzen-sdk validate .` pass,
 build the Docker image, and export it as `<name>.tar.gz`. The human uploads
 the tarball on chipzen.ai, then challenges the platform bots and reads the
 replays. **There is no local simulator and no way to get one: the game engine
 is private and runs on the platform only.** Do not try to write a simulator,
 fetch an engine, or measure win rate locally. Your local gate is
-`chipzen validate`; strength is measured on the platform.
+`chipzen-sdk validate`; strength is measured on the platform.
 
 ## Setup
 
@@ -33,7 +33,7 @@ Already in a folder that `init` created? Install the SDK and skip the rest.
 
 ```bash
 # The SDK. Big Bad Bots support is in chipzen-bot 0.5.0 and later; the
-# Dockerfile check in `chipzen validate` needs 0.6.0.
+# Dockerfile check in `chipzen-sdk validate` needs 0.6.0.
 python3 -m venv .venv          # Windows: py -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -U chipzen-bot
@@ -60,12 +60,12 @@ Keep that layout.
 
 | Step | Command | Pass condition |
 |---|---|---|
-| Check | `chipzen validate .` | Exit code 0. Every `bigbadbots_*` line PASS. |
+| Check | `chipzen-sdk validate .` | Exit code 0. Every `bigbadbots_*` line PASS. |
 | Build | `docker build --platform linux/amd64 -t my-bot:v1 .` | Image builds. |
 | Non-root | `docker run --rm --entrypoint id my-bot:v1` | Does not print `uid=0`. |
 | Export | `docker save my-bot:v1 \| gzip > my-bot.tar.gz` | Under 250 MB (1500 MB unpacked). On Windows run this in Git Bash or WSL, not PowerShell. |
 
-Run `chipzen validate .` after every change to `bot.py`. Treat any FAIL as a
+Run `chipzen-sdk validate .` after every change to `bot.py`. Treat any FAIL as a
 bug to fix, and any WARN on a `bigbadbots_*` check as a bug too (it means the
 server would correct one of your answers).
 
@@ -129,7 +129,7 @@ asked at the same moment and neither sees the other's answer first.
    behaviour keys, not on `state.rules.id`.
 6. **If you override `on_match_start()` or `on_reconnected()`, call `super()`
    first.** Without it `state.rules` is `None`.
-7. **Do not mutate the state objects you are handed.** `chipzen validate`
+7. **Do not mutate the state objects you are handed.** `chipzen-sdk validate`
    warns on a bot that does. Copy what you need to change.
 8. **Track your own fighter from the next state, not from what you sent.** A
    busy fighter (`state.me.phase is not None`) ignores new actions, and an
@@ -143,7 +143,7 @@ asked at the same moment and neither sees the other's answer first.
     the bot can log in one match; the platform's review rejects an image
     that does not start through it. Never edit `log_cap.py` or the
     ENTRYPOINT; the bot command is `CMD`. Add dependencies to
-    `requirements.txt` only if needed; `chipzen validate` warns when a
+    `requirements.txt` only if needed; `chipzen-sdk validate` warns when a
     package or local file the bot imports seems not to reach the image
     (`--package-check` starts the image and decides), and checks the
     Dockerfile's ENTRYPOINT.
@@ -168,7 +168,7 @@ tick and playing the round clock.
 
 ## Done checklist
 
-- [ ] `chipzen validate .` exits 0, every `bigbadbots_*` check PASS.
+- [ ] `chipzen-sdk validate .` exits 0, every `bigbadbots_*` check PASS.
 - [ ] `bigbadbots_timing` shows the slowest call well under the per-tick
       deadline.
 - [ ] No number from the rule set is hard-coded in `bot.py`.

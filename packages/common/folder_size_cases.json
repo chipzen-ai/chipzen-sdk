@@ -1,0 +1,76 @@
+{
+  "about": "Which files of a bot folder the size check of `chipzen-sdk validate` counts. The Python, JavaScript and Rust tests all read this. File number n of `files` is 2^n bytes, so each total has one meaning. `counted` names the Dockerfile and the .dockerignore too, if they count. `links` are symbolic links: path to target. `not_counted` are the archives the message names.",
+  "cases": [
+    {
+      "name": "no .dockerignore: everything but .git, .venv and archives in the bot folder itself",
+      "files": ["bot.py", "data/weights.bin", ".git/objects/pack", ".venv/lib/big.so", "tools/.venv/x", "my-bot.tar.gz", "old/my-bot.tar", "a.tgz", "b.zip", "zip", "notes.tar.gz.txt", "x.zip/a"],
+      "counted": ["bot.py", "data/weights.bin", "old/my-bot.tar", "zip", "notes.tar.gz.txt", "x.zip/a"],
+      "not_counted": ["a.tgz", "b.zip", "my-bot.tar.gz"]
+    },
+    {
+      "name": "COPY . . does not name the archive beside the bot",
+      "dockerfile": "FROM x\nCOPY . .\n",
+      "files": ["bot.py", "my-bot.tar.gz"],
+      "counted": ["Dockerfile", "bot.py"],
+      "not_counted": ["my-bot.tar.gz"]
+    },
+    {
+      "name": "folders, wildcards and comments",
+      "dockerignore": "# weights.bin\n\nmodels/\n/logs\n*.log\n**/*.tmp\ndata/*/raw\ncache?\n",
+      "files": ["bot.py", "weights.bin", "models/a.bin", "models/deep/b.bin", "sub/models/c.bin", "logs/x", "run.log", "sub/run.log", "x.tmp", "sub/deep/x.tmp", "data/one/raw/r", "data/raw", "cache1", "cache"],
+      "counted": [".dockerignore", "bot.py", "weights.bin", "sub/models/c.bin", "sub/run.log", "data/raw", "cache"]
+    },
+    {
+      "name": "a ! line takes a file back in, and the last line that matches wins",
+      "dockerignore": "*\n!bot.py\n!models/small.bin\n!tables/\ntables/draft\n",
+      "files": ["bot.py", "other.py", "models/small.bin", "models/big.bin", "tables/one", "tables/draft"],
+      "counted": ["bot.py", "models/small.bin", "tables/one"]
+    },
+    {
+      "name": "a ! line takes an archive back in",
+      "dockerignore": "!tables.zip\n",
+      "files": ["bot.py", "tables.zip", "my-bot.tar.gz"],
+      "counted": [".dockerignore", "bot.py", "tables.zip"],
+      "not_counted": ["my-bot.tar.gz"]
+    },
+    {
+      "name": "archives and folders that COPY and ADD name",
+      "dockerfile": "FROM x AS build\nCOPY tables.zip ./\nCOPY [\"data/more.tar\", \"/x/\"]\nADD --chown=10001 /*.tgz /packs/\nCOPY ./.venv/lib ./lib\nFROM x\nCOPY --from=build my-bot.tar.gz ./\n",
+      "files": ["bot.py", "tables.zip", "data/more.tar", "data/other.tar", "a.tgz", ".venv/lib/x.so", ".venv/bin/python", "my-bot.tar.gz"],
+      "counted": ["Dockerfile", "bot.py", "tables.zip", "data/more.tar", "data/other.tar", "a.tgz", ".venv/lib/x.so"],
+      "not_counted": ["my-bot.tar.gz"]
+    },
+    {
+      "name": ".dockerignore leaves out an archive that COPY names",
+      "dockerfile": "FROM x\nCOPY tables.zip ./\n",
+      "dockerignore": "*.zip\n",
+      "files": ["bot.py", "tables.zip"],
+      "counted": ["Dockerfile", ".dockerignore", "bot.py"]
+    },
+    {
+      "name": "an archive in a subfolder counts, also with the .dockerignore of the starters",
+      "dockerfile": "FROM x\nCOPY models/ ./models/\n",
+      "dockerignore": "*.tar\n*.tar.gz\n*.tgz\n*.zip\n",
+      "files": ["bot.py", "models/w.tar.gz", "my-bot.tar.gz"],
+      "counted": ["Dockerfile", ".dockerignore", "bot.py", "models/w.tar.gz"]
+    },
+    {
+      "name": "** without a slash after it",
+      "dockerignore": "**.json\nlogs**\n",
+      "files": ["bot.py", "a.json", "data/deep/b.json", "logs1/x", "logs", "data/logs"],
+      "counted": [".dockerignore", "bot.py", "data/logs"]
+    },
+    {
+      "name": "paths that are not in their shortest form",
+      "dockerignore": "data//raw/\ndata/../m\n./n/./o\n",
+      "files": ["bot.py", "data/raw/x", "data/x", "m/x", "n/o", "n/p"],
+      "counted": [".dockerignore", "bot.py", "data/x", "n/p"]
+    },
+    {
+      "name": "symbolic links: out of the folder, in a circle, to a file, to nothing",
+      "files": ["bot.py", "sub/weights.bin"],
+      "links": { "outside": "..", "sub/loop": "..", "sub/self": "self", "weights.bin": "sub/weights.bin", "gone": "nothing" },
+      "counted": ["bot.py", "sub/weights.bin"]
+    }
+  ]
+}

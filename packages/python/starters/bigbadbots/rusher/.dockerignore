@@ -31,6 +31,13 @@ env/
 .gitignore
 .gitattributes
 
+# Archives: the finished upload does not belong in the image. If your bot
+# needs one of its own there, add a line such as !tables.zip below these.
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+
 # Docs / configs that don't belong in the runtime image
 *.md
 README*

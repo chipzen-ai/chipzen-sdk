@@ -12,6 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { checkBigBadBotsDockerfile } from "./bigbadbots_dockerfile.js";
+import { archivesNote, folderSize } from "./folder_size.js";
 import { checkImageStart, stripComments } from "./image_checks.js";
 import { checkImageData, recordOpenedFiles } from "./image_data.js";
 import { checkImageFiles } from "./image_files.js";
@@ -199,7 +200,8 @@ async function checkDirectorySize(
   dir: string,
   maxBytes: number,
 ): Promise<ValidationResult[]> {
-  const total = await dirTotalBytes(dir);
+  const { total, archives } = await folderSize(dir);
+  const note = archivesNote(archives);
   const mb = total / (1024 * 1024);
   const limitMb = maxBytes / (1024 * 1024);
   if (total > maxBytes) {
@@ -207,7 +209,9 @@ async function checkDirectorySize(
       {
         severity: "fail",
         name: "size",
-        message: `Directory is ${mb.toFixed(1)} MB, exceeds ${limitMb.toFixed(0)} MB upload limit`,
+        message:
+          `Directory is ${mb.toFixed(1)} MB uncompressed, likely exceeds ${limitMb.toFixed(0)} MB limit. ` +
+          `List what the image does not need in .dockerignore${note}`,
       },
     ];
   }
@@ -215,7 +219,7 @@ async function checkDirectorySize(
     {
       severity: "pass",
       name: "size",
-      message: `Size OK (${mb.toFixed(1)} MB uncompressed / ${limitMb.toFixed(0)} MB limit)`,
+      message: `Size OK (${mb.toFixed(1)} MB uncompressed / ${limitMb.toFixed(0)} MB limit)${note}`,
     },
   ];
 }
@@ -635,21 +639,4 @@ function describe(v: unknown): string {
   if (v === null) return "null";
   if (v === undefined) return "undefined";
   return `${typeof v} ${JSON.stringify(v)}`;
-}
-
-async function dirTotalBytes(dir: string): Promise<number> {
-  let total = 0;
-  const entries = await fs.readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      // Skip node_modules — it's not part of the upload context.
-      if (entry.name === "node_modules" || entry.name === ".git") continue;
-      total += await dirTotalBytes(full);
-    } else if (entry.isFile()) {
-      const s = await fs.stat(full);
-      total += s.size;
-    }
-  }
-  return total;
 }

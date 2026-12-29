@@ -289,8 +289,8 @@ Both starters are in [`packages/python/starters/chess/`](../packages/python/star
 
 | Starter | Create it | What it does |
 |---|---|---|
-| Legal mover | `chipzen-sdk init my_bot --template chess` | Picks from `legal_moves`: the biggest capture, else a queen promotion, else a random move. No engine. |
-| UCI bridge | `chipzen-sdk init my_bot --template chess-uci` | Runs a UCI engine you supply and plays its `bestmove`. **No engine is bundled.** |
+| Legal mover | `chipzen-sdk init my-bot --template chess` | Picks from `legal_moves`: the biggest capture, else a queen promotion, else a random move. No engine. |
+| UCI bridge | `chipzen-sdk init my-bot --template chess-uci` | Runs a UCI engine you supply and plays its `bestmove`. **No engine is bundled.** |
 
 A minimal bot:
 
@@ -494,7 +494,7 @@ The starter, in
 
 | Starter | Create it | What it does |
 |---|---|---|
-| Legal mover | `chipzen-sdk init my_bot --template fogofwar` | Picks from `legal_moves`: a king capture when it sees one, else the biggest visible capture, else a queen promotion, else a random move. No engine. |
+| Legal mover | `chipzen-sdk init my-bot --template fogofwar` | Picks from `legal_moves`: a king capture when it sees one, else the biggest visible capture, else a queen promotion, else a random move. No engine. |
 
 There is no UCI bridge for Fog of War: a UCI engine needs the whole position,
 which the fog hides.

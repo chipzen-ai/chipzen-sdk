@@ -25,6 +25,7 @@ from chipzen.dockerfile import (
     dockerfile_instructions,
     final_stage,
 )
+from chipzen.folder_size import archives_note, folder_size
 from chipzen.image_contents import check_image_contents, check_image_data, record_opened_files
 from chipzen.package_check import ON_FLAG, Outcome, package_check, someone_there
 
@@ -215,11 +216,9 @@ def _check_zip_size(zip_path: Path, max_bytes: int) -> list[tuple[Severity, str,
 
 
 def _check_dir_size(dir_path: Path, max_bytes: int) -> list[tuple[Severity, str, str]]:
-    """Estimate compressed size of a directory."""
-    total = 0
-    for f in dir_path.rglob("*"):
-        if f.is_file():
-            total += f.stat().st_size
+    """Compare what the image can get from the folder, uncompressed, with the upload limit."""
+    total, archives = folder_size(dir_path)
+    note = archives_note(archives)
     mb = total / (1024 * 1024)
     limit_mb = max_bytes / (1024 * 1024)
     if total > max_bytes:
@@ -227,10 +226,11 @@ def _check_dir_size(dir_path: Path, max_bytes: int) -> list[tuple[Severity, str,
             (
                 "fail",
                 "size",
-                f"Directory is {mb:.1f}MB uncompressed, likely exceeds {limit_mb:.0f}MB limit",
+                f"Directory is {mb:.1f}MB uncompressed, likely exceeds {limit_mb:.0f}MB limit. "
+                f"List what the image does not need in .dockerignore{note}",
             )
         ]
-    return [("pass", "size", f"Size OK ({mb:.1f}MB uncompressed / {limit_mb:.0f}MB limit)")]
+    return [("pass", "size", f"Size OK ({mb:.1f}MB uncompressed / {limit_mb:.0f}MB limit){note}")]
 
 
 def _check_directory(

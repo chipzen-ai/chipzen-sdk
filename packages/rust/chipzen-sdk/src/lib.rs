@@ -4,6 +4,8 @@
 
 mod bigbadbots_dockerfile;
 pub mod cli;
+#[doc(hidden)] // for the tests
+pub mod folder_size;
 pub mod package_check;
 pub mod scaffold;
 pub mod validate;

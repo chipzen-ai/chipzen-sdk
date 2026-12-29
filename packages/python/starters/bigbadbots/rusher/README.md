@@ -113,13 +113,16 @@ wins over both.
 ## Package and upload
 
 ```bash
-# 1. Build the image (compiles bot.py; the image holds only the .so).
-docker build --platform linux/amd64 -t my-rusher:v1 .
+# 1. Check the folder: this finds most mistakes in seconds.
+chipzen-sdk validate .
 
-# 2. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
-docker save my-rusher:v1 | gzip > my-rusher.tar.gz
+# 2. Build the image (compiles bot.py; the image holds only the .so).
+docker build --platform linux/amd64 -t my-bot:v1 .
 
-# 3. Upload it through the developer UI, on chipzen.ai.
+# 3. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
+docker save my-bot:v1 | gzip > my-bot.tar.gz
+
+# 4. Upload it through the developer UI, on chipzen.ai.
 ```
 
 Big Bad Bots bots run through the platform's log-cap wrapper (`log_cap.py` in
@@ -129,7 +132,7 @@ not change the ENTRYPOINT or `log_cap.py`; put your own bot command in `CMD`.
 
 An uploaded bot is started by the platform, which hands it its match URL
 (`CHIPZEN_WS_URL`), so the image itself needs no prod or staging setting.
-Before you build, run `chipzen validate .` in this folder: it hands each
+Step 1, `chipzen-sdk validate .`, hands each
 method real requests from recorded matches and judges every answer the way
 the server does. The platform's review then runs its own checks on the
 upload. After that, challenge the platform bots and read the replays (see
@@ -141,7 +144,7 @@ Hard upload cap: **250 MB compressed** and 1500 MB unpacked. This image exports 
 To confirm the source is not in the image:
 
 ```bash
-docker run --rm --entrypoint sh my-rusher:v1 -c "ls /bot/"
+docker run --rm --entrypoint sh my-bot:v1 -c "ls /bot/"
 # Expect bot.cpython-312-<arch>-linux-gnu.so and requirements.txt, no bot.py.
 ```
 

@@ -10,8 +10,8 @@
 # See https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/rust/IP-PROTECTION.md
 # for what this protects (and what it doesn't).
 #
-# Build:   docker build --platform linux/amd64 -t my-bot:test .
-# Export:  docker save my-bot:test | gzip > my-bot.tar.gz
+# Build:   docker build --platform linux/amd64 -t my-bot:v1 .
+# Export:  docker save my-bot:v1 | gzip > my-bot.tar.gz
 #
 # Build context for this directory should be small (Cargo.toml +
 # src/ + this file). The .dockerignore alongside this file keeps the

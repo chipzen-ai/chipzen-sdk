@@ -115,13 +115,16 @@ To play on staging (`staging.chipzen.ai`) instead, add `--env staging`, or set
 ## Package and upload
 
 ```bash
-# 1. Build the image.
-docker build --platform linux/amd64 -t my-rusher:v1 .
+# 1. Check the folder: this finds most mistakes.
+chipzen-sdk validate .
 
-# 2. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
-docker save my-rusher:v1 | gzip > my-rusher.tar.gz
+# 2. Build the image.
+docker build --platform linux/amd64 -t my-bot:v1 .
 
-# 3. Upload it through the developer UI, on chipzen.ai.
+# 3. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
+docker save my-bot:v1 | gzip > my-bot.tar.gz
+
+# 4. Upload it through the developer UI, on chipzen.ai.
 ```
 
 Big Bad Bots bots run through the platform's log-cap wrapper (`log_cap.py` in
@@ -138,8 +141,8 @@ Hard upload cap: **250 MB compressed** and 1500 MB unpacked.
 To confirm the source is not in the image, and that it does not run as root:
 
 ```bash
-docker run --rm --entrypoint ls my-rusher:v1 -A /bot   # expect: bot (no .rs files)
-docker run --rm --entrypoint id my-rusher:v1           # must NOT print uid=0
+docker run --rm --entrypoint ls my-bot:v1 -A /bot   # expect: bot (no .rs files)
+docker run --rm --entrypoint id my-bot:v1           # must NOT print uid=0
 ```
 
 ## Ideas to improve it

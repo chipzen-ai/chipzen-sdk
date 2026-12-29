@@ -19,8 +19,8 @@ Python 3.10+. One runtime dependency (`websockets`; on 3.10 also `tomli`).
 ## 2. Scaffold a bot project
 
 ```bash
-chipzen-sdk init my_bot
-cd my_bot
+chipzen-sdk init my-bot
+cd my-bot
 ```
 
 `init` writes a copy of the Python starter
@@ -76,7 +76,7 @@ protocol grounds" — not "your bot is good".
 
 The Docker build + upload steps are the same across all SDK languages.
 See the [top-level QUICKSTART](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/QUICKSTART.md)
-from step 5 onwards.
+from step 6 onwards.
 
 ## Where to go next
 

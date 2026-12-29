@@ -66,6 +66,14 @@ describe("init writes the starter, so the two cannot drift (#239, #260)", () => 
     }
   });
 
+  it.each([...TEMPLATES.keys()])("%s: no old upload gets into the image", async (template) => {
+    const projectDir = await scaffoldBot(`ignore_${template}`, { parentDir: workDir, template });
+    const lines = readFileSync(path.join(projectDir, ".dockerignore"), "utf-8").split(/\r?\n/);
+    expect(lines).toEqual(
+      expect.arrayContaining([".git/", ".venv/", "*.tar", "*.tar.gz", "*.tgz", "*.zip"]),
+    );
+  });
+
   it("package.json keeps the starter's SDK pin and gets the project name", async () => {
     const projectDir = await scaffoldBot("gamma_bot", { parentDir: workDir });
     const pkg = JSON.parse(await fs.readFile(path.join(projectDir, "package.json"), "utf-8"));

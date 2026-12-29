@@ -131,7 +131,7 @@ class _Build:
                 folders.clear()
             else:
                 self.local |= {Path(folder, n).relative_to(bot_dir).as_posix() for n in names}
-        self.ignored = _dockerignored(bot_dir, self.local)
+        self.ignored = left_out(ignore_lines(bot_dir), self.local)
         text = (bot_dir / "Dockerfile").read_text("utf-8")
         for keyword, arguments in dockerfile_instructions(text):
             if keyword == "FROM":
@@ -259,12 +259,18 @@ def _glob(pattern: list[str], parts: list[str]) -> set[int]:
     return reach
 
 
-def _dockerignored(bot_dir: Path, local: set[str]) -> set[str]:
+def ignore_lines(bot_dir: Path) -> list[str]:
+    """The lines of the ``.dockerignore`` that Docker uses for this folder."""
     # Docker prefers the ignore file named after the Dockerfile.
     paths = [bot_dir / "Dockerfile.dockerignore", bot_dir / ".dockerignore"]
     path = next((p for p in paths if p.is_file()), None)
+    return path.read_text(encoding="utf-8", errors="replace").splitlines() if path else []
+
+
+def left_out(lines: Iterable[str], local: set[str]) -> set[str]:
+    """Which of these paths in the bot folder the ``.dockerignore`` lines leave out."""
     ignored: set[str] = set()
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines() if path else ():
+    for raw in lines:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue

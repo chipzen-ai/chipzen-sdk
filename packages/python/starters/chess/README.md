@@ -7,8 +7,8 @@ Two ready-to-run chess bots, one folder each:
 
 | Starter | `chipzen-sdk init` | What it does |
 |---|---|---|
-| [`legal-mover/`](legal-mover/) | `chipzen-sdk init my_bot --template chess` | Picks a move from the request's legal moves: the biggest capture, else a queen promotion, else a random move. No engine, no chess library. |
-| [`uci-bridge/`](uci-bridge/) | `chipzen-sdk init my_bot --template chess-uci` | Runs a UCI engine you supply (no engine is bundled) and plays its `bestmove`, with a legal fallback. |
+| [`legal-mover/`](legal-mover/) | `chipzen-sdk init my-bot --template chess` | Picks a move from the request's legal moves: the biggest capture, else a queen promotion, else a random move. No engine, no chess library. |
+| [`uci-bridge/`](uci-bridge/) | `chipzen-sdk init my-bot --template chess-uci` | Runs a UCI engine you supply (no engine is bundled) and plays its `bestmove`, with a legal fallback. |
 
 Have a UCI engine already? `chipzen-sdk chess-pack ./my-engine` (in `chipzen-bot`
 from 0.10.0) packages it for upload with the UCI bridge, in one command.

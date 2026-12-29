@@ -61,6 +61,19 @@ class TestNoDrift:
         for name in STARTER_FILES:
             assert (bot_dir / name).read_bytes() == (STARTER_DIR / name).read_bytes(), name
 
+    def test_no_starter_lets_an_old_upload_into_the_image(self, tmp_path):
+        folders = [
+            scaffold_bot(template, parent_dir=tmp_path, template=template)
+            for template in scaffold.TEMPLATES
+        ]
+        # And the starters that `init` does not write.
+        folders += [p.parent for p in (PACKAGE_DIR / "starters").rglob("Dockerfile")]
+        folders.append(PACKAGE_DIR.parents[1] / "starters" / "cpp")
+        for folder in folders:
+            lines = (folder / ".dockerignore").read_text("utf-8").splitlines()
+            for line in [".git/", ".venv/", "*.tar", "*.tar.gz", "*.tgz", "*.zip"]:
+                assert line in lines, f"{folder}: {line}"
+
     def test_source_checkout_reads_the_starter_folder(self):
         # This suite runs against src/ (an editable install has no package
         # data), so init must be reading the real starter folder.
@@ -214,6 +227,33 @@ class TestInitCli:
         assert "chipzen-sdk run-external bot.py" in out
         assert "chipzen.toml" in out and "[external_api]" in out
         assert "CHIPZEN_UCI_ENGINE" not in out
+
+    @pytest.mark.parametrize("guide", ["docs/QUICKSTART.md", "packages/python/QUICKSTART.md"])
+    def test_the_quickstarts_have_the_same_commands_in_the_same_order(
+        self, tmp_path, capsys, guide
+    ):
+        def commands(lines):
+            return [line.split("  #")[0].strip() for line in lines if not line.startswith("#")]
+
+        text = (Path(__file__).parents[3] / guide).read_text(encoding="utf-8")
+        blocks = re.findall(r"^```bash\n(.*?)^```", text, re.M | re.S)
+        in_guide = commands("\n".join(blocks).splitlines())
+        assert "chipzen-sdk init my-bot" in in_guide
+
+        init_cli(["my-bot", "--dir", str(tmp_path)])
+        steps, upload = capsys.readouterr().out.split("Next steps:")[1].split("Then upload it")
+        steps = commands(line.strip() for line in steps.splitlines() if line.strip())
+        upload = upload.split("Or run it on this computer")[0].splitlines()[1:]
+        upload = commands(line.strip() for line in upload if line.strip())
+        assert steps == ["cd my-bot", "chipzen-sdk validate ."]
+        assert [line.split()[:2] for line in upload] == [["docker", "build"], ["docker", "save"]]
+        # The Python page stops before the build and points to the other one for it.
+        expected = steps if guide.startswith("packages") else steps + upload
+        assert [line for line in in_guide if line in expected] == expected
+        # And no other name for the folder, the image or the archive.
+        names = r"(?:init|cd|-t|save) (\S+)|([\w-]+)\.tar\.gz"
+        found = {a or b for a, b in re.findall(names, "\n".join(in_guide))}
+        assert found <= {"my-bot", "my-bot:v1"}
 
     @pytest.mark.parametrize(
         "template, game",

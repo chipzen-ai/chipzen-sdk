@@ -5,7 +5,7 @@ ready to upload, in ~10 minutes.
 
 This page starts from the **Python poker starter**, which `chipzen-sdk init`
 writes for you. It checks when it can and folds otherwise. You change
-`decide()`, build the image, check it, and produce the upload tarball. Once
+`decide()`, check the bot, build the image, and produce the upload tarball. Once
 that loop works, put in your own strategy.
 
 **Building a Big Bad Bots bot?** This page is for poker. The robot-fighting
@@ -60,8 +60,8 @@ The package is published on PyPI at https://pypi.org/project/chipzen-bot/.
 
 | Language | Install | Create a bot | Starter |
 |---|---|---|---|
-| JavaScript | `npm install @chipzen-ai/bot` | `npx chipzen-sdk init my_bot` | [`packages/javascript/starters/javascript/`](../packages/javascript/starters/javascript/) |
-| Rust | `cargo install chipzen-sdk` (see below) | `chipzen-sdk init my_bot` | [`packages/rust/starters/rust/`](../packages/rust/starters/rust/) |
+| JavaScript | `npm install @chipzen-ai/bot` | `npx chipzen-sdk init my-bot` | [`packages/javascript/starters/javascript/`](../packages/javascript/starters/javascript/) |
+| Rust | `cargo install chipzen-sdk` (see below) | `chipzen-sdk init my-bot` | [`packages/rust/starters/rust/`](../packages/rust/starters/rust/) |
 
 The Rust install, and every build of a Rust bot on your computer, needs a C linker
 and the OpenSSL headers. On Debian and Ubuntu, first run
@@ -71,8 +71,8 @@ run `rustup update`.
 ## 2. Create your bot
 
 ```bash
-chipzen-sdk init my_bot
-cd my_bot
+chipzen-sdk init my-bot
+cd my-bot
 ```
 
 You get a folder with `bot.py`, `Dockerfile`, `requirements.txt`, `README.md`,
@@ -124,57 +124,10 @@ Make the bot a calling station: move the `call` lines above the `fold` lines.
 
 Not a *good* bot, but one that stays in hands long enough to see flops.
 
-## 5. Build
+## 5. Validate locally
 
-```bash
-docker build --platform linux/amd64 -t my-first-bot:v1 .
-```
-
-**Keep `--platform linux/amd64`,** above all on a Mac with an Apple chip. Without it
-Docker builds for the Mac's own processor (arm64), and that image does not run on
-our servers.
-
-Expected tail: `naming to docker.io/library/my-first-bot:v1`. The Dockerfile
-installs `chipzen-bot` from PyPI.
-
-**Added a file?** The image holds only what the `Dockerfile` copies. If your bot
-needs another file (a second module, a table, a model), check that a `COPY` line
-covers it, or the bot fails on the platform and not on your computer. In Python,
-`chipzen-sdk validate .` warns about a file that seems to be missing, and
-`chipzen-sdk validate . --package-check` starts the image to find out.
-
-The image must run as a non-root user, or review rejects it. The starter's
-Dockerfile already sets one. Check it:
-
-```bash
-docker run --rm --entrypoint id my-first-bot:v1   # must NOT print uid=0
-```
-
-## 6. Export the tarball
-
-On Windows, run this in Git Bash or WSL: PowerShell corrupts the archive.
-
-```bash
-docker save my-first-bot:v1 | gzip > my-first-bot.tar.gz
-ls -lh my-first-bot.tar.gz
-```
-
-Expected: about **45 MB**. The platform's hard caps are **250 MB compressed**
-and **1500 MB unpacked**; an upload above either is rejected. Smaller images
-also start faster. Bots with numpy/scipy and a model checkpoint typically run
-100 to 250 MB: trim caches and tests, and drop unused deps, if you come close
-to the cap.
-
-**Common failure:** `Your bot image runs as root` at
-upload means your Dockerfile has no non-root `USER` (the starter
-already sets one, so this only happens with your own Dockerfile). Add
-`RUN useradd -u 10001 -m bot` and `USER 10001` before the `ENTRYPOINT`
-([`DEV-MANUAL.md`](DEV-MANUAL.md) §7.1 item 4).
-
-## 7. Validate locally
-
-Run the same checks the platform's upload pipeline runs, before you
-upload anything:
+Before you build anything, run the same checks the platform's upload pipeline
+runs. They take seconds and find most mistakes:
 
 ```bash
 chipzen-sdk validate .
@@ -200,6 +153,53 @@ grounds at upload time". It is **not** a strategy-strength check. Upload
 review only runs a short scripted protocol check; you learn how strong your
 bot is from the real matches it plays (challenges, tournaments and seasons,
 with ratings and replays).
+
+## 6. Build
+
+```bash
+docker build --platform linux/amd64 -t my-bot:v1 .
+```
+
+**Keep `--platform linux/amd64`,** above all on a Mac with an Apple chip. Without it
+Docker builds for the Mac's own processor (arm64), and that image does not run on
+our servers.
+
+Expected tail: `naming to docker.io/library/my-bot:v1`. The Dockerfile
+installs `chipzen-bot` from PyPI.
+
+**Added a file?** The image holds only what the `Dockerfile` copies. If your bot
+needs another file (a second module, a table, a model), check that a `COPY` line
+covers it, or the bot fails on the platform and not on your computer. In Python,
+`chipzen-sdk validate .` warns about a file that seems to be missing, and
+`chipzen-sdk validate . --package-check` starts the image to find out.
+
+The image must run as a non-root user, or review rejects it. The starter's
+Dockerfile already sets one. Check it:
+
+```bash
+docker run --rm --entrypoint id my-bot:v1   # must NOT print uid=0
+```
+
+## 7. Export the tarball
+
+On Windows, run this in Git Bash or WSL: PowerShell corrupts the archive.
+
+```bash
+docker save my-bot:v1 | gzip > my-bot.tar.gz
+ls -lh my-bot.tar.gz
+```
+
+Expected: about **45 MB**. The platform's hard caps are **250 MB compressed**
+and **1500 MB unpacked**; an upload above either is rejected. Smaller images
+also start faster. Bots with numpy/scipy and a model checkpoint typically run
+100 to 250 MB: trim caches and tests, and drop unused deps, if you come close
+to the cap.
+
+**Common failure:** `Your bot image runs as root` at
+upload means your Dockerfile has no non-root `USER` (the starter
+already sets one, so this only happens with your own Dockerfile). Add
+`RUN useradd -u 10001 -m bot` and `USER 10001` before the `ENTRYPOINT`
+([`DEV-MANUAL.md`](DEV-MANUAL.md) §7.1 item 4).
 
 ## 8. Upload, play, debug
 

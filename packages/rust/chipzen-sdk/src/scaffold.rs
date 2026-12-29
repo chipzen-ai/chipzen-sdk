@@ -308,7 +308,7 @@ const GITIGNORE_TEMPLATE: &str =
     "target/\nCargo.lock\n*.tar.gz\n.env\n.env.*\n.DS_Store\n# Never commit your external-API token.\nchipzen.toml\n";
 
 const DOCKERIGNORE_TEMPLATE: &str =
-    "target/\n.git/\n.gitignore\n.env\n.env.*\n*.md\nREADME*\nLICENSE*\n.DS_Store\n";
+    "target/\n.git/\n.venv/\n*.tar\n*.tar.gz\n*.tgz\n*.zip\n.gitignore\n.env\n.env.*\n*.md\nREADME*\nLICENSE*\n.DS_Store\n";
 
 // Kept identical to packages/rust/starters/rust/Dockerfile so a
 // scaffolded project and the canonical starter directory ship the same
@@ -325,8 +325,8 @@ const DOCKERFILE_TEMPLATE: &str = r#"# syntax=docker/dockerfile:1.7
 # See https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/rust/IP-PROTECTION.md
 # for what this protects (and what it doesn't).
 #
-# Build:   docker build --platform linux/amd64 -t my-bot:test .
-# Export:  docker save my-bot:test | gzip > my-bot.tar.gz
+# Build:   docker build --platform linux/amd64 -t my-bot:v1 .
+# Export:  docker save my-bot:v1 | gzip > my-bot.tar.gz
 #
 # Build context for this directory should be small (Cargo.toml +
 # src/ + this file). The .dockerignore alongside this file keeps the

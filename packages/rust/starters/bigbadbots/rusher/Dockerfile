@@ -7,8 +7,8 @@
 # platform's log-cap wrapper. The runtime image holds no Rust source of your
 # strategy, only the stripped binary.
 #
-# Build:   docker build --platform linux/amd64 -t my-rusher:v1 .
-# Export:  docker save my-rusher:v1 | gzip > my-rusher.tar.gz
+# Build:   docker build --platform linux/amd64 -t my-bot:v1 .
+# Export:  docker save my-bot:v1 | gzip > my-bot.tar.gz
 #
 # The build context for this directory should be small (Cargo.toml, src/,
 # log_cap.py and this file). The .dockerignore alongside this file keeps the

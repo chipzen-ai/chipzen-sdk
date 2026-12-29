@@ -308,7 +308,7 @@ Both must exit 0. The first one also offers to build and start the finished
 package ([`DEV-MANUAL.md` section 4.3](DEV-MANUAL.md#43-the-package-check)).
 An agent has no terminal to answer that question on, so the prompts pass
 `--package-check`, which needs Docker. After that, follow
-[`QUICKSTART.md` section 5](QUICKSTART.md#5-build) onward to build the image,
+[`QUICKSTART.md` section 6](QUICKSTART.md#6-build) onward to build the image,
 export the tarball, and upload.
 
 ## Ways these prompts go wrong

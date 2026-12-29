@@ -11,6 +11,7 @@
 //! Big Bad Bots `chipzen_bot::bigbadbots::run_bigbadbots_checks`).
 
 use crate::bigbadbots_dockerfile::check_log_cap;
+use crate::folder_size::{archives_note, folder_size, FolderSize};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -184,18 +185,22 @@ pub fn validate_bot(path: &Path, opts: &ValidateOptions) -> Result<Vec<Validatio
 // ---------------------------------------------------------------------------
 
 fn check_size(dir: &Path, max_bytes: u64) -> Result<Vec<ValidationResult>> {
-    let total = dir_total_bytes(dir)?;
+    let FolderSize { total, archives } = folder_size(dir)?;
+    let note = archives_note(&archives);
     let mb = total as f64 / (1024.0 * 1024.0);
     let limit_mb = max_bytes / (1024 * 1024);
     if total > max_bytes {
         return Ok(vec![fail(
             "size",
-            format!("Directory is {mb:.1} MB, exceeds {limit_mb} MB upload limit"),
+            format!(
+                "Directory is {mb:.1} MB uncompressed, likely exceeds {limit_mb} MB limit. List \
+                 what the image does not need in .dockerignore{note}"
+            ),
         )]);
     }
     Ok(vec![pass(
         "size",
-        format!("Size OK ({mb:.1} MB uncompressed / {limit_mb} MB limit)"),
+        format!("Size OK ({mb:.1} MB uncompressed / {limit_mb} MB limit){note}"),
     )])
 }
 
@@ -574,26 +579,6 @@ fn strip_block_comments(source: &str) -> String {
         }
     }
     out
-}
-
-fn dir_total_bytes(dir: &Path) -> Result<u64> {
-    let mut total: u64 = 0;
-    for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name == "target" || name == ".git" {
-            continue;
-        }
-        let ft = entry.file_type()?;
-        let path = entry.path();
-        if ft.is_dir() {
-            total = total.saturating_add(dir_total_bytes(&path)?);
-        } else if ft.is_file() {
-            total = total.saturating_add(entry.metadata()?.len());
-        }
-    }
-    Ok(total)
 }
 
 // ---------------------------------------------------------------------------

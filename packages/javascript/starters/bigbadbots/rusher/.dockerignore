@@ -1,5 +1,10 @@
 node_modules/
 .git/
+.venv/
+*.tar
+*.tar.gz
+*.tgz
+*.zip
 .gitignore
 .env
 .env.*
