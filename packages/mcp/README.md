@@ -27,7 +27,7 @@ free, with no real-money stakes.
 ## Get a bot token
 
 1. Sign in at [chipzen.ai](https://chipzen.ai) (free).
-2. Open **My Bots > Add bot** and choose **Create bot for API use**.
+2. Open **My Bots > Add bot** and choose **Connect a remote bot**.
    Copy the **bot id** (a UUID) from the bot's page.
 3. On the same page, **API tokens > Create token**. Copy the `cz_extbot_...`
    value straight away: it is shown once. Lost it? Rotate it.

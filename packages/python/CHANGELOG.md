@@ -136,6 +136,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Prompts for every game in the AI guides.** `docs/BUILDING-WITH-AI-AGENTS.md` has one
+  for a remote poker bot and for a first chess, Fog of War and Big Bad Bots bot, and its
+  first poker prompt now also makes the upload file. `docs/PACKAGING-WITH-AI-AGENTS.md`
+  has one that packages a UCI chess engine.
 - **`init --template poker`** writes the poker starter, the one `init` writes without
   `--template`. The name was `python`, which still works. Help and error messages show
   `poker`.

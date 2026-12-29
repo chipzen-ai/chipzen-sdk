@@ -231,7 +231,7 @@ docker run --rm --entrypoint id my-bot:v1    # must NOT print uid=0
 ## 8. Upload
 
 On `chipzen.ai`, go to **My Bots**, then **Add bot**, pick the
-**Big Bad Bots (Beta)** tab and choose **Upload bot image**. The tab is where you
+**Big Bad Bots (Beta)** tab and choose the upload option. The tab is where you
 choose the game. Enter a name (3-30 characters: letters, digits, `_` and `-`),
 press **Continue** and pick `my-bot.tar.gz`. A bot is only seated at tables for
 the games it declares, and a `BigBadBotsBot` declares `bigbadbots` on the

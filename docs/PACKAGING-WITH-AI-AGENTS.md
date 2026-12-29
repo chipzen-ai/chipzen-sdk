@@ -1,6 +1,6 @@
 # Packaging your bot with a coding agent
 
-You already have a poker bot and not much time. Instead of walking the
+You already have a poker bot or a chess engine and not much time. Instead of walking the
 [`QUICKSTART.md`](QUICKSTART.md) by hand, hand one of the prompts below to a
 coding agent (Claude Code, Codex, Cursor, Aider, …) and let it do the
 packaging work: take your existing strategy, drop it into the right Chipzen
@@ -12,15 +12,18 @@ tarball) or run (an external-API bot).
 > approach, but from an empty directory to a first working `decide()`. Come back
 > here when you have something to package.
 
-There are **two flows**. Pick the one that matches how you want your bot to
-run:
+<!-- Each "prompt: <name>" comment names the prompt right below it. Other places take the text from here by that name, so the names must stay. -->
+
+There are **three flows**: two for a poker bot, by how you want it to run, and one
+for a chess engine:
 
 | Flow | You want… | Prompt |
 |---|---|---|
 | **A — Hosted / upload** | Chipzen to run your bot for you. You upload a Docker image; the platform executes it in its sandbox. | [Flow A](#flow-a--hosted--upload-path) |
 | **B — Remote-play API** | To run the bot yourself (laptop / server) and let Chipzen route matches to it over a long-lived connection. No Docker, no upload. | [Flow B](#flow-b--remote-play-api-path) |
+| **C: UCI chess engine** | Chipzen to run your chess engine for you. The agent packs it into a Docker image that you upload. | [Flow C](#flow-c-a-uci-chess-engine) |
 
-Both flows exist for Python, and Flow A exists for Python / TypeScript
+Flows A and B exist for Python, and Flow A exists for Python / TypeScript
 (JavaScript) / Rust. See the [per-language notes](#per-language-notes) and
 [what to know before Flow B in another language](#flow-b-in-another-language).
 
@@ -48,10 +51,10 @@ Both flows exist for Python, and Flow A exists for Python / TypeScript
 Prerequisites the human needs regardless of agent (from
 [`QUICKSTART.md` §1](QUICKSTART.md#1-prerequisites)):
 
-- **Docker** installed and running (Flow A only).
+- **Docker** installed and running (Flows A and C).
 - **Python 3.10+** on PATH (the `chipzen-sdk` CLI is `pip install chipzen-bot`,
   in a [virtual environment](QUICKSTART.md#1-prerequisites)).
-- **~5 GB free disk** for image layers (Flow A).
+- **~5 GB free disk** for image layers (Flows A and C).
 - A **Chipzen account** — for Flow B you also need an `external_api` bot and a
   `cz_extbot_` token (the prompt walks the agent through issuing one).
 
@@ -114,6 +117,7 @@ language starter under `packages/<lang>/starters/`.
 
 Copy the prompt, fill the four placeholders, paste into your coding agent.
 
+<!-- prompt: poker-package -->
 ````text
 You are helping me package an existing poker bot for the Chipzen SDK's
 hosted/upload path. Do the work end to end; only stop to ask me a question if
@@ -123,7 +127,7 @@ INPUTS
 - My existing bot lives at: <PATH TO YOUR EXISTING BOT>
 - Its decision logic (the function/method that picks an action given a game
   state) is: <FILE / FUNCTION NAME, or "find it">
-- Target language for the Chipzen bot: <python | typescript | rust>
+- Target language for the Chipzen bot: <python | javascript | rust>
 - I will upload under this Chipzen tier: <free | pro | elite>
 
 SOURCE OF TRUTH — read these first, and follow them over anything you
@@ -141,7 +145,7 @@ STEPS
    the IP-protected starter — keep its Dockerfile and .dockerignore as-is; they
    already satisfy the container contract.
 2. Port my strategy into the starter's decide() (python: bot.py `decide`;
-   typescript: bot.js `decide`; rust: src/lib.rs `impl Bot for MyBot`). Keep
+   javascript: bot.js `decide`; rust: src/lib.rs `impl Bot for MyBot`). Keep
    the starter's entry point / main() and the SDK plumbing intact — I only want
    to replace the decision logic. Map my action outputs to the SDK Action API
    (fold / check / call / raise_to(<total bet>)). Raise amounts are
@@ -149,7 +153,7 @@ STEPS
    [min(min_raise, max_raise), max_raise]. To shove, use raise_to(max_raise):
    when min_raise > max_raise (a short stack) that is the only legal raise.
 3. Add any dependencies my strategy needs to the starter's manifest
-   (python: requirements.txt; typescript: package.json; rust: Cargo.toml).
+   (python: requirements.txt; javascript: package.json; rust: Cargo.toml).
    PREFER PURE-<LANGUAGE> DEPS. If a dependency pulls a native/C extension,
    flag it to me explicitly: the platform's seccomp profile can make such
    extensions crash the container silently on startup. Do not add a native dep
@@ -266,7 +270,7 @@ STEPS
      FIRST-30-MINUTES show. Put the token + bot_id in a chipzen.toml
      ([external_api] token = "cz_extbot_...", bot_id = "...").
 2. Tell me to create the credentials in the Chipzen dashboard at chipzen.ai (I do this part;
-   you can't): on My Bots click "Add bot" -> "Create bot for API use", copy
+   you can't): on My Bots click "Add bot" -> "Connect a remote bot", copy
    the bot_id from the detail page, then issue a token in the "API tokens"
    section. The plaintext token (format cz_extbot_<suffix>) is shown ONCE —
    I copy it immediately. Do NOT hardcode the token in source; read it from
@@ -316,9 +320,65 @@ existing decision logic.
 
 ---
 
+## Flow C: a UCI chess engine
+
+For a chess engine that speaks UCI and that you want to upload. Replace the three
+`MY ENGINE`, `FILES IT LOADS` and `OUTPUT FOLDER` lines first. It needs Docker, and a
+Linux x86-64 build of the engine or its source. What the engine must support is in
+[`CHESS-BOTS.md` section 5.2](CHESS-BOTS.md#52-what-the-engine-must-support).
+
+<!-- prompt: chess-uci-engine -->
+````text
+Package my UCI chess engine as a bot I can upload to Chipzen.
+
+MY ENGINE: <PATH TO MY ENGINE OR ITS SOURCE>
+FILES IT LOADS (network, book), or "none": <PATHS>
+OUTPUT FOLDER: <PATH FOR MY BOT>
+
+SETUP
+Use Python 3.10 or newer, and Docker. If chipzen-sdk is not here, run
+`git clone https://github.com/chipzen-ai/chipzen-sdk.git`. Make a virtual
+environment outside the clone, run `pip install -U chipzen-bot` in it, and use
+it for every command.
+
+READ FIRST, in the clone. The docs win over your memory. Do not invent
+options. If something is missing, stop and ask me.
+- docs/CHESS-BOTS.md sections 5, 6 and 7
+- packages/python/starters/chess/uci-bridge/README.md
+Docs can be newer than the installed package: use only options that
+`chipzen-sdk chess-pack --help` lists.
+
+STEPS
+1. Check that the engine is a Linux x86-64 program. If I gave you source, build
+   it in a linux/amd64 container, statically linked, with -march=x86-64 and not
+   -march=native. If I gave you only a Windows or macOS program, stop and ask me
+   for the source or a Linux build. Never use another engine instead.
+2. Tell me the licence of the engine.
+3. Run:
+       chipzen-sdk chess-pack <ENGINE> --name my-engine --out <PATH FOR MY BOT>
+   Per file it loads, add --with <FILE>, and set its UCI option with
+   --option Name=/bot/engine/<file name>. In Git Bash on Windows, put
+   MSYS_NO_PATHCONV=1 in front. Run it in the background, with its output in a
+   file: it takes minutes.
+4. If a check fails, show me the message, fix that cause and run it again with
+   --force. If the output repeats "gave no bestmove in time", stop the command:
+   the engine probably reads only the clock. Add --clock-times if --help lists
+   it. If not, stop and tell me: the engine needs a newer chipzen-bot.
+5. Show me the real output and explain every warning. With
+   chipzen-bot 0.10.0 a chess_timing warning is normal: the engine uses part of
+   its time bank. With a newer version it means that the bank would run out in
+   a long game: tell me.
+
+Do not upload anything. FINISH with the full path and size of my-engine.tar.gz
+(the limit is 250 MB) and my next step: on chipzen.ai open My Bots, Add bot,
+Chess, the upload option, and pick that file.
+````
+
+---
+
 ## After the agent is done
 
-- **Flow A:** upload `my-bot.tar.gz` through the Chipzen developer UI and watch
+- **Flows A and C:** upload `my-bot.tar.gz` (Flow C: `my-engine.tar.gz`) through the Chipzen developer UI and watch
   it move `pending_review → reviewing → active` (activation is automatic on a
   passing review)
   ([`DEV-MANUAL.md` §8.3](DEV-MANUAL.md#83-lifecycle-in-one-glance)). If it's

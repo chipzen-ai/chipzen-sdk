@@ -30,7 +30,7 @@ these games is not open yet on chipzen.ai.
   connection closed at the same moment.
 - The package contains the LICENSE file.
 - **The setup steps name the buttons on chipzen.ai as they are today:** My Bots,
-  Add bot, Create bot for API use. The README gives the 5 s decision clock of
+  Add bot, Connect a remote bot. The README gives the 5 s decision clock of
   tournaments (it said 2 s).
 - `get_status` shows `reconnecting` with the attempt while the SDK waits out an
   outage of the platform (a `chipzen-bot` newer than 0.8.1 keeps trying).
