@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import inspect
 import json
 import logging
 import time
@@ -522,6 +523,7 @@ async def _run_session(
     supported_games: list[str] | None = None,
     on_progress: Callable[[], None] | None = None,
     seat: _StepSeat | None = None,
+    on_hook_error: Callable[[str, Exception | None], None] | None = None,
 ) -> dict | None:
     """Execute a single connected session: handshake + message loop.
 
@@ -534,6 +536,10 @@ async def _run_session(
 
     ``seat`` is what a step game keeps across its sessions: pass the same one to
     every session of a match. Without it the session starts afresh.
+
+    ``on_hook_error``, for ``validate``, is told the name of each hook that raised
+    and what, or ``None`` for an ``async`` hook, which never runs. It changes
+    nothing else.
 
     Returns the ``match_end`` payload on a clean finish, or ``None`` if the
     handshake failed / the socket closed without a ``match_end``.
@@ -561,6 +567,7 @@ async def _run_session(
             supported_games=supported_games,
             on_progress=on_progress,
             seat=seat if seat is not None else _StepSeat(),
+            on_hook_error=on_hook_error,
         )
     except Exception as exc:
         if _is_seat_replaced_close(exc):
@@ -586,6 +593,7 @@ async def _session_loop(
     supported_games: list[str] | None = None,
     on_progress: Callable[[], None] | None = None,
     seat: _StepSeat,
+    on_hook_error: Callable[[str, Exception | None], None] | None = None,
 ) -> dict | None:
     """The body of :func:`_run_session`: handshake + message loop."""
     replaced = ReplacedAnswers(token, ticket)
@@ -638,7 +646,7 @@ async def _session_loop(
         action = _resolve_all_in(action, state.valid_actions, state.max_raise)
         return action, (time.monotonic() - start) * 1000.0
 
-    def _call_hook(hook: Any, *args: Any) -> None:
+    def _call_hook(name: str, *args: Any) -> None:
         """Invoke a bot lifecycle hook with the same safe-mode guard as decide().
 
         A user exception in a lifecycle/stats callback must never tear down
@@ -652,13 +660,19 @@ async def _session_loop(
         :class:`BotDecisionError` so the bug surfaces immediately —
         mirroring the ``decide()`` semantics above.
         """
+        hook = getattr(bot, name)
         try:
-            hook(*args)
+            returned = hook(*args)
+            if on_hook_error is not None and inspect.iscoroutine(returned):
+                returned.close()
+                on_hook_error(name, None)
         except Exception as exc:
+            if on_hook_error is not None:
+                on_hook_error(name, exc)
             logger.exception(
                 "Bot lifecycle hook %s() raised an exception; "
                 "ignoring it and continuing the session",
-                getattr(hook, "__name__", repr(hook)),
+                name,
             )
             if not safe_mode:
                 raise BotDecisionError(str(exc)) from exc
@@ -682,7 +696,7 @@ async def _session_loop(
         )
         if seat.unreported_ms is not None:
             decision_ms, seat.unreported_ms = seat.unreported_ms, None
-            _call_hook(bot.on_decision_latency, decision_ms)
+            _call_hook("on_decision_latency", decision_ms)
 
     # time.monotonic() when the last step request arrived.
     step_arrived_at = 0.0
@@ -1149,7 +1163,7 @@ async def _session_loop(
                     your_seat = int(seat_info.get("seat", 0))
                     seat_known = True
                     break
-            _call_hook(bot.on_match_start, payload)
+            _call_hook("on_match_start", payload)
 
         elif msg_type == "round_start":
             state = payload.get("state", {}) or {}
@@ -1157,7 +1171,7 @@ async def _session_loop(
                 dealer_seat = int(state["dealer_seat"])
                 dealer_known = True
             current_round_id = str(payload.get("round_id", current_round_id))
-            _call_hook(bot.on_round_start, payload)
+            _call_hook("on_round_start", payload)
 
         elif msg_type == "turn_request":
             # ``turn_request`` has no round_id of its own; inject the one we
@@ -1191,7 +1205,7 @@ async def _session_loop(
                     **action.to_wire(),
                 },
             )
-            _call_hook(bot.on_decision_latency, decision_ms)
+            _call_hook("on_decision_latency", decision_ms)
 
         elif msg_type == "action_rejected" and is_bigbadbots:
             # Retry once with the request's protocol default, which is always
@@ -1303,13 +1317,13 @@ async def _session_loop(
                 last_fight = seat.last_fight
                 last_fight["round"] = details.get("round", last_fight["round"])
                 last_fight["action"] = details.get("action", last_fight["action"])
-            _call_hook(bot.on_turn_result, payload)
+            _call_hook("on_turn_result", payload)
 
         elif msg_type == "phase_change":
-            _call_hook(bot.on_phase_change, payload)
+            _call_hook("on_phase_change", payload)
 
         elif msg_type == "round_result":
-            _call_hook(bot.on_round_result, payload)
+            _call_hook("on_round_result", payload)
 
         elif msg_type == "action_timeout":
             logger.info(
@@ -1354,7 +1368,7 @@ async def _session_loop(
                     your_seat = int(seat_info.get("seat", 0))
                     seat_known = True
                     break
-            _call_hook(bot.on_reconnected, payload)
+            _call_hook("on_reconnected", payload)
             pending = payload.get("pending_request")
             if pending and (is_bigbadbots or is_chess):
                 await _answer_step(pending, arrived_at)
@@ -1383,14 +1397,14 @@ async def _session_loop(
                         **action.to_wire(),
                     },
                 )
-                _call_hook(bot.on_decision_latency, decision_ms)
+                _call_hook("on_decision_latency", decision_ms)
 
         elif msg_type == "match_end":
             if seat.step_game and _is_relay_refusal(payload):
                 # Still the bot's last message, so that it can clean up.
-                _call_hook(bot.on_match_end, {**payload, CONNECTION_LOST: True})
+                _call_hook("on_match_end", {**payload, CONNECTION_LOST: True})
                 raise ConnectionLostError
-            _call_hook(bot.on_match_end, payload)
+            _call_hook("on_match_end", payload)
             return payload
 
         else:

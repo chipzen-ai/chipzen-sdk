@@ -283,6 +283,12 @@ export interface SessionWebSocket {
   close(): void;
 }
 
+/** See {@link SessionContext.hookWatch}. */
+export interface HookWatch {
+  returned(hookName: string, value: unknown): void;
+  threw(hookName: string, error: unknown): void;
+}
+
 interface SessionContext {
   matchId: string;
   token: string | null;
@@ -307,6 +313,8 @@ interface SessionContext {
   onProgress?: () => void;
   /** Called with the server's message when it refuses this client for the match's game. */
   onGameUnsupported?: (reason: string) => void;
+  /** For `validate`: told how each lifecycle hook went. Changes nothing in the session. */
+  hookWatch?: HookWatch;
   /**
    * What a Big Bad Bots match keeps across its connections: pass the same one
    * to every session of a match. Without it the session starts afresh.
@@ -398,10 +406,17 @@ function _selfSeat(msg: Record<string, unknown>): number | null {
  * {@link BotDecisionError} so the bug surfaces immediately — mirroring
  * the `_decide` semantics.
  */
-function _callHook(hookName: string, invoke: () => void, safeMode: boolean): void {
+function _callHook(
+  hookName: string,
+  invoke: () => unknown,
+  safeMode: boolean,
+  watch?: HookWatch,
+): void {
   try {
-    invoke();
+    const value = invoke();
+    watch?.returned(hookName, value);
   } catch (err) {
+    watch?.threw(hookName, err);
     console.error(
       `chipzen-sdk: bot ${hookName}() threw; ignoring it and continuing the session (chipzen-ai/chipzen-sdk#80)`,
       err instanceof Error ? (err.stack ?? err.message) : err,
@@ -605,7 +620,7 @@ async function playSession(
           seats.yourSeat = selfSeat;
           seats.seatKnown = true;
         }
-        _callHook("onMatchStart", () => bot.onMatchStart(msg), safeMode);
+        _callHook("onMatchStart", () => bot.onMatchStart(msg), safeMode, ctx.hookWatch);
         break;
       }
 
@@ -616,21 +631,21 @@ async function playSession(
           seats.dealerSeat = dealer;
           seats.dealerKnown = true;
         }
-        _callHook("onRoundStart", () => bot.onRoundStart(msg), safeMode);
+        _callHook("onRoundStart", () => bot.onRoundStart(msg), safeMode, ctx.hookWatch);
         break;
       }
 
       case "phase_change":
-        _callHook("onPhaseChange", () => bot.onPhaseChange(msg), safeMode);
+        _callHook("onPhaseChange", () => bot.onPhaseChange(msg), safeMode, ctx.hookWatch);
         break;
 
       case "turn_result":
         bbb?.noteTurnResult(msg);
-        _callHook("onTurnResult", () => bot.onTurnResult(msg), safeMode);
+        _callHook("onTurnResult", () => bot.onTurnResult(msg), safeMode, ctx.hookWatch);
         break;
 
       case "round_result":
-        _callHook("onRoundResult", () => bot.onRoundResult(msg), safeMode);
+        _callHook("onRoundResult", () => bot.onRoundResult(msg), safeMode, ctx.hookWatch);
         break;
 
       case "turn_request": {
@@ -656,7 +671,7 @@ async function playSession(
           request_id: requestId,
           ...action.toWire(),
         });
-        _callHook("onDecisionLatency", () => bot.onDecisionLatency(latencyMs), safeMode);
+        _callHook("onDecisionLatency", () => bot.onDecisionLatency(latencyMs), safeMode, ctx.hookWatch);
         break;
       }
 
@@ -694,7 +709,7 @@ async function playSession(
           seats.yourSeat = relearnedSeat;
           seats.seatKnown = true;
         }
-        _callHook("onReconnected", () => bot.onReconnected(msg), safeMode);
+        _callHook("onReconnected", () => bot.onReconnected(msg), safeMode, ctx.hookWatch);
         // If a pending_request is included, dispatch it as if it were a
         // fresh turn_request.
         const pending = msg.pending_request as Record<string, unknown> | undefined;
@@ -721,7 +736,7 @@ async function playSession(
             request_id: requestId,
             ...action.toWire(),
           });
-          _callHook("onDecisionLatency", () => bot.onDecisionLatency(latencyMs), safeMode);
+          _callHook("onDecisionLatency", () => bot.onDecisionLatency(latencyMs), safeMode, ctx.hookWatch);
         }
         break;
       }
@@ -731,6 +746,7 @@ async function playSession(
           "onMatchEnd",
           () => bot.onMatchEnd((msg.results as Record<string, unknown>) ?? msg),
           safeMode,
+          ctx.hookWatch,
         );
         return msg; // clean exit — hand the match_end payload to the caller
 

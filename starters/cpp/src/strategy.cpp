@@ -1,7 +1,8 @@
-// Tight-aggressive preflop, check-call postflop.
+// Raises strong hands and calls with the rest preflop, check-call postflop.
 //
 //   Preflop:  raise a strong hand (pairs 77+, big broadways, suited aces);
-//             otherwise call if there is something to call, else check.
+//             otherwise call if there is something to call, whatever it
+//             costs, else check.
 //   Postflop: check when it is free, call up to half the pot, else fold.
 //
 // It is a starting point, not a strong bot: it never bluffs, ignores the

@@ -214,6 +214,12 @@ class _MatchRecord:
     #: The connection was lost for good: ``match_end`` is the relay's and holds
     #: no result.
     connection_lost: bool = False
+    #: The match began for this client: it was told so, or was asked for a move.
+    began: bool = False
+    #: The match was called off before it started.
+    not_started: bool = False
+    #: The rated queues the bot is out of because of a match that never started.
+    queues_left: list[str] = field(default_factory=list)
     #: A step game only: the SDK has stopped playing it, with or without a result.
     seat_closed: bool = False
     #: Registry-wide monotonic rank of this match's most recent result
@@ -237,7 +243,26 @@ class _MatchRecord:
         }
         if self.game_type != POKER:
             summary["game_type"] = self.game_type
+        if self.not_started:
+            summary["not_started"] = True
         return summary
+
+
+class QueueNews:
+    """Something about a rated queue that the agent is told once, by whichever tool is first."""
+
+    def __init__(self, reply: dict[str, Any]) -> None:
+        #: What ``wait_for_turn`` answers.
+        self.reply = reply
+        self._told = threading.Lock()
+
+    @property
+    def told(self) -> bool:
+        return self._told.locked()
+
+    def take(self) -> bool:
+        """Whether it still has to be told. From then on it counts as told."""
+        return self._told.acquire(blocking=False)
 
 
 class TurnRegistry:
@@ -262,6 +287,13 @@ class TurnRegistry:
         #: be pending any more, so waiters return at once and any turn the SDK
         #: publishes mid-teardown is born cancelled (chipzen-ai/Chipzen#3900).
         self._closed = False
+        #: Matches that never started, until the agent has been told.
+        self._untold: list[str] = []
+        #: What the agent has to know of joins whose match never came.
+        self._queue_news: list[QueueNews] = []
+        #: Told the id of a match that never started. Returns the rated queues the bot is
+        #: out of because of it.
+        self.on_not_started: Callable[[str], list[str]] = lambda _match_id: []
 
     def _next_result_seq(self) -> int:
         """Next monotonic result rank. Caller MUST hold ``self._lock``."""
@@ -284,6 +316,7 @@ class TurnRegistry:
         rated: bool | None = None,
         turn_timeout_ms: int | None = None,
         game_type: str | None = None,
+        began: bool = False,
     ) -> None:
         """Record a match the platform dispatched to us.
 
@@ -293,10 +326,12 @@ class TurnRegistry:
         the agent can see the clock it is playing under. At a move-list game
         it is the latest request's clock, so it changes from move to move.
 
-        ``game_type`` is given by the bridges of every game but poker.
+        ``game_type`` is given by the bridges of every game but poker. ``began``: the
+        server said that the match has started.
         """
         with self._lock:
             record = self._record(match_id)
+            record.began = record.began or began
             if rated is not None:
                 record.rated = rated
             if turn_timeout_ms is not None:
@@ -393,6 +428,7 @@ class TurnRegistry:
                 pending.event.set()
                 return pending
             record.last_turn = snapshot
+            record.began = True
             record.pending = pending
             record.hand_number = int(snapshot.state.get("hand_number", record.hand_number))
             self._turn_available.notify_all()
@@ -524,8 +560,16 @@ class TurnRegistry:
 
     def record_match_end(self, match_id: str, end: dict[str, Any]) -> None:
         with self._lock:
+            # The server ends a match this way only while it waits for the players.
+            not_started = end.get("reason") == "cancelled" and not self._record(match_id).began
+        queues_left = self.on_not_started(match_id) if not_started else []
+        with self._lock:
             record = self._record(match_id)
             record.match_end = end
+            if not_started:
+                record.not_started = True
+                record.queues_left = queues_left
+                self._untold.append(match_id)
             # Set by the SDK at the games whose lost connection it can tell
             # from a result (chipzen-bot newer than 0.8.1); absent otherwise.
             if end.get("connection_lost") is True:
@@ -559,6 +603,42 @@ class TurnRegistry:
             del self._matches[record.match_id]
 
     # -- read/answered by MCP tools ----------------------------------------
+
+    def take_not_started(self) -> dict[str, Any] | None:
+        """A match that never started and that the agent was not told of yet. Told once."""
+        with self._lock:
+            while self._untold:
+                match_id = self._untold.pop(0)
+                record = self._matches.get(match_id)
+                if record is not None:
+                    return {
+                        "match_id": match_id,
+                        "game_type": record.game_type,
+                        "queues_left": list(record.queues_left),
+                    }
+            return None
+
+    def match_never_came(self, news: QueueNews) -> None:
+        """A join of a rated queue found an opponent, and no match came."""
+        with self._lock:
+            self._queue_news.append(news)
+
+    def take_queue_news(self) -> dict[str, Any] | None:
+        """The answer that tells of such a join, unless the agent has been told. Told once."""
+        with self._lock:
+            while self._queue_news:
+                news = self._queue_news.pop(0)
+                if news.take():
+                    return news.reply
+            return None
+
+    def joined_queue(self, game: str) -> None:
+        """The agent joined ``game``'s queue again, so it need not be told to."""
+        with self._lock:
+            for record in self._matches.values():
+                if game in record.queues_left:
+                    record.queues_left = [g for g in record.queues_left if g != game]
+                    self._untold = [m for m in self._untold if m != record.match_id]
 
     def wait_for_any_turn(self, timeout_s: float) -> TurnSnapshot | None:
         """Block until any match has a pending turn; ``None`` on timeout.
@@ -735,6 +815,9 @@ class TurnRegistry:
             }
             if best.connection_lost:
                 result["connection_lost"] = True
+            if best.not_started:
+                result["queues_left"] = list(best.queues_left)
+                self._untold = [m for m in self._untold if m != best.match_id]
             if match_id is not None and best.match_end is not None:
                 # Terminal outcome consumed via an explicit read -> evict now.
                 self._matches.pop(best.match_id, None)
@@ -764,11 +847,14 @@ class BridgeBot(Bot):
         self,
         registry: TurnRegistry,
         *,
+        match_id: str = "",
         safety_margin_ms: int = DEFAULT_SAFETY_MARGIN_MS,
     ) -> None:
+        """``match_id``: the match this bot was made for. One that is called off before it
+        starts sends no ``match_start`` to learn it from."""
         self._registry = registry
         self._safety_margin_ms = safety_margin_ms
-        self._match_id: str = ""
+        self._match_id = match_id
         self._turn_timeout_ms: int = DEFAULT_TURN_TIMEOUT_MS
 
     # -- lifecycle hooks (SDK session thread) -------------------------------
@@ -782,7 +868,9 @@ class BridgeBot(Bot):
         # Surface the announced clock on the match record too, so
         # list_matches / get_match_state show what clock each match runs
         # under (~30s for house-bot practice and the rated queue, 5s in a tournament).
-        self._registry.match_started(self._match_id, turn_timeout_ms=self._turn_timeout_ms)
+        self._registry.match_started(
+            self._match_id, turn_timeout_ms=self._turn_timeout_ms, began=True
+        )
 
     def on_reconnected(self, message: dict) -> None:
         """Re-learn match identity from a ``reconnected`` frame (chipzen-ai/chipzen-sdk#119).
@@ -804,7 +892,9 @@ class BridgeBot(Bot):
         if isinstance(announced, (int, float)) and announced > 0:
             self._turn_timeout_ms = int(announced)
         if self._match_id:
-            self._registry.match_started(self._match_id, turn_timeout_ms=self._turn_timeout_ms)
+            self._registry.match_started(
+                self._match_id, turn_timeout_ms=self._turn_timeout_ms, began=True
+            )
 
     def on_round_result(self, message: dict) -> None:
         result = dict(message.get("result", {}) or {})
@@ -1115,6 +1205,9 @@ DEFAULT_STOP_DRAIN_GRACE_S = 5.0
 #: How long ``stop()`` waits for the bot to be taken out of the rated queues.
 LEAVE_QUEUE_GRACE_S = 3.0
 
+#: How long a stop waits for the session to end before it cancels it once more.
+CANCEL_AGAIN_S = 2.0
+
 
 class ExternalSession:
     """Background thread running the SDK's External-API session.
@@ -1163,6 +1256,8 @@ class ExternalSession:
         from chipzen_mcp.rated_wait import RatedWaits
 
         self.rated_waits = RatedWaits(config)
+        registry.on_not_started = lambda match_id: self.rated_waits.match_not_started(match_id)
+        self.rated_waits.on_never_came = registry.match_never_came
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop_event: asyncio.Event | None = None
         self._loop_ready = threading.Event()
@@ -1287,9 +1382,14 @@ class ExternalSession:
         # Cooperative stop: cancel the session (closes lobby + gateway
         # sockets), then give any straggler tasks a grace window to unwind
         # before cancelling them -- mirroring the SDK's own teardown.
-        session_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await session_task
+        # Again if the first one got lost: before Python 3.12, ``asyncio.wait_for``
+        # drops a cancellation that arrives just as its own wait ends (the lobby
+        # closing at that moment), and the session would reconnect and go on.
+        while not session_task.done():
+            session_task.cancel()
+            await asyncio.wait({session_task}, timeout=CANCEL_AGAIN_S)
+        if not session_task.cancelled():
+            session_task.result()
         await self._drain_stragglers()
 
     async def _drain_stragglers(self) -> None:
@@ -1331,8 +1431,9 @@ class ExternalSession:
 
         def poker() -> BridgeBot:
             match_game.set(POKER)
-            self.rated_waits.match_started(POKER, self._tap.matched_rated)
-            return BridgeBot(self._registry)
+            match_id = self._tap.matched_id
+            self.rated_waits.match_started(POKER, self._tap.matched_rated, match_id)
+            return BridgeBot(self._registry, match_id=match_id)
 
         def move_game(game_type: str) -> Callable[[], ChipzenBot]:
             def make() -> ChipzenBot:
@@ -1364,7 +1465,7 @@ class ExternalSession:
         loop = self._loop or asyncio.get_running_loop()
         loop.call_soon_threadsafe(self._settle_step_match, match_id, live)
         if live is None:
-            self.rated_waits.match_started(game_type, self._tap.matched_rated)
+            self.rated_waits.match_started(game_type, self._tap.matched_rated, match_id)
         return live is None
 
     def _perhaps_a_check(self, game_type: str, match_id: str) -> ChipzenBot:

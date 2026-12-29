@@ -16,8 +16,8 @@ The poker starters do not all play the same way:
   `decide()` checks when it can and folds otherwise (the Python one calls
   only when neither check nor fold is on offer). They handle the protocol,
   your table position and unknown actions, and leave the strategy to you.
-- **C++** plays a simple tight-aggressive strategy: it min-raises strong
-  hands preflop and otherwise calls or checks, and postflop it checks when
+- **C++** plays a simple strategy: it min-raises strong hands preflop and
+  otherwise checks or calls, at any price, and postflop it checks when
   it can, calls up to half the pot and folds to anything bigger.
 
 Pick your game and language and start hacking.

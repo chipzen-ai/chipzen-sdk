@@ -43,8 +43,7 @@ struct Decision {
     std::int64_t amount = 0;  // used only for "raise"
 };
 
-// Tight-aggressive preflop, check-call postflop. The same strategy as the
-// other Chipzen poker starters.
+// Raises strong hands and calls with the rest preflop, check-call postflop.
 Decision decide(const TurnState& state);
 
 // "AKo", "QJs", "77": the usual shorthand for two hole cards.

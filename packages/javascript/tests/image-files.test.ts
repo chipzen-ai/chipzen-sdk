@@ -29,7 +29,7 @@ afterAll(() => {
 });
 
 /** A new project whose bot.js starts with `head`, with a strategy.js and a data/odds.js. */
-async function project(head: string, template = "javascript"): Promise<string> {
+async function project(head: string, template = "poker"): Promise<string> {
   const dir = await scaffoldBot(`bot_${counter++}`, { parentDir: workDir, template });
   edit(dir, "bot.js", /^/, `${head}\n`);
   writeFileSync(path.join(dir, "strategy.js"), 'export { odds } from "./data/odds.js";\n');
@@ -55,7 +55,7 @@ const WARNING = {
   message: expect.stringMatching(/^The bot imports strategy\.js, data\/odds\.js, but .*--package-check$/),
 };
 
-describe.each(["javascript", "bigbadbots"])("the %s starter", (template) => {
+describe.each(["poker", "bigbadbots"])("the %s starter", (template) => {
   it("warns once, and says which files are missing", async () => {
     const dir = await project('import { odds } from "./strategy.js";', template);
     expect(await check(dir)).toMatchObject([WARNING]);

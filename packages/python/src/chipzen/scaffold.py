@@ -11,9 +11,10 @@ folder as package data (``chipzen/_starters/python``, mapped in
 so ``init`` and the starter cannot drift apart again (issue #260: the old
 inline templates wrote a ``main.py`` with no ``main()`` and no Dockerfile).
 
-``--template`` picks another starter: ``chess`` (the legal-move chess starter),
-``chess-uci`` (the UCI bridge), ``fogofwar`` (the legal-move Fog of War
-starter) or ``bigbadbots`` (the Big Bad Bots Rusher starter).
+``--template`` picks the starter: ``poker`` (the one above, the default),
+``chess`` (the legal-move chess starter), ``chess-uci`` (the UCI bridge),
+``fogofwar`` (the legal-move Fog of War starter) or ``bigbadbots`` (the Big Bad
+Bots Rusher starter). ``python`` is the older name of ``poker``.
 """
 
 from __future__ import annotations
@@ -88,8 +89,11 @@ class Template:
     no_remote_play: str | None = None
 
 
+_POKER = Template("python", PACKAGED_STARTER, STARTER_FILES, "Edit decide() in bot.py.")
+
 TEMPLATES: dict[str, Template] = {
-    "python": Template("python", PACKAGED_STARTER, STARTER_FILES, "Edit decide() in bot.py."),
+    "poker": _POKER,
+    "python": _POKER,
     "chess": Template(
         "chess/legal-mover",
         "_starters/chess-legal-mover",
@@ -122,7 +126,11 @@ TEMPLATES: dict[str, Template] = {
 }
 
 #: The template ``init`` writes when none is named.
-DEFAULT_TEMPLATE = "python"
+DEFAULT_TEMPLATE = "poker"
+
+#: Older names that still work, with the name that help and messages show.
+_OLD_NAMES = {"python": "poker"}
+_SHOWN_NAMES = tuple(name for name in TEMPLATES if name not in _OLD_NAMES)
 
 
 def starter_root(template: str = DEFAULT_TEMPLATE) -> Traversable:
@@ -156,8 +164,9 @@ def scaffold_bot(
     Args:
         name: Name of the bot project (used as directory name).
         parent_dir: Where to create the directory (default: cwd).
-        template: Which starter: ``"python"`` (the default, a poker bot),
-            ``"chess"``, ``"chess-uci"``, ``"fogofwar"`` or ``"bigbadbots"``.
+        template: Which starter: ``"poker"`` (the default), ``"chess"``,
+            ``"chess-uci"``, ``"fogofwar"`` or ``"bigbadbots"``. ``"python"``, the
+            older name of ``"poker"``, still works.
 
     Returns:
         Path to the created directory.
@@ -168,7 +177,9 @@ def scaffold_bot(
         ValueError: ``template`` is not one of :data:`TEMPLATES`.
     """
     if template not in TEMPLATES:
-        raise ValueError(f"unknown template {template!r}; expected one of: {', '.join(TEMPLATES)}")
+        raise ValueError(
+            f"unknown template {template!r}; expected one of: {', '.join(_SHOWN_NAMES)}"
+        )
     if parent_dir is None:
         parent_dir = Path.cwd()
 
@@ -201,7 +212,7 @@ def init_cli(args: list[str] | None = None) -> None:
 
     parser = argparse.ArgumentParser(
         prog="chipzen-sdk init",
-        description="Scaffold a new Chipzen poker bot project from the Python starter",
+        description="Scaffold a new Chipzen bot project from a starter",
     )
     parser.add_argument(
         "name",
@@ -214,10 +225,11 @@ def init_cli(args: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--template",
-        choices=tuple(TEMPLATES),
+        type=lambda name: _OLD_NAMES.get(name, name),
+        choices=_SHOWN_NAMES,
         default=DEFAULT_TEMPLATE,
         help=(
-            "Which starter to write: python (a poker bot, the default), chess (picks a "
+            "Which starter to write: poker (the default), chess (picks a "
             "legal move), chess-uci (a bridge to your UCI engine), fogofwar (a Fog of War "
             "bot that picks a legal move) or bigbadbots (Rusher, a Big Bad Bots bot)."
         ),

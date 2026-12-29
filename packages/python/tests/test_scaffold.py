@@ -1,6 +1,7 @@
 """Tests for ``chipzen-sdk init``: it writes the canonical Python starter (issue #260)."""
 
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -226,6 +227,34 @@ class TestInitCli:
         assert "run-external" not in out and "chipzen.toml" not in out
         readme = " ".join((tmp_path / "my_bot" / "README.md").read_text("utf-8").split())
         assert f"Remote play is not open for {game} yet" in readme
+
+    @pytest.mark.parametrize("args", [["--template", "poker"], ["--template", "python"]])
+    def test_every_name_of_the_poker_template_writes_the_same(self, tmp_path, capsys, args):
+        written = []
+        for parent, extra in ((tmp_path / "default", []), (tmp_path / "named", args)):
+            init_cli(["my_bot", "--dir", str(parent), *extra])
+            out, err = capsys.readouterr()
+            assert err == ""
+            files = {p.name: p.read_bytes() for p in (parent / "my_bot").iterdir()}
+            written.append((files, out.replace(str(parent), "")))
+        assert set(written[0][0]) == set(STARTER_FILES)
+        assert written[0] == written[1]
+        library = scaffold_bot("my_bot", parent_dir=tmp_path / "library", template=args[1])
+        assert {p.name: p.read_bytes() for p in library.iterdir()} == written[0][0]
+
+    def test_help_and_errors_name_the_template_poker(self, tmp_path, capsys):
+        with pytest.raises(SystemExit):
+            init_cli(["--help"])
+        help_text = capsys.readouterr().out
+        with pytest.raises(SystemExit) as exc_info:
+            init_cli(["my_bot", "--dir", str(tmp_path), "--template", "go"])
+        assert exc_info.value.code == 2
+        with pytest.raises(ValueError, match="expected one of: poker, chess") as error:
+            scaffold_bot("my_bot", parent_dir=tmp_path, template="go")
+        refusal = capsys.readouterr().err
+        for text in (help_text, refusal, str(error.value)):
+            assert "poker" in text and "bigbadbots" in text
+            assert not re.search(r"\bpython\b", text)
 
     def test_poker_does_not_say_that_remote_play_is_closed(self, tmp_path, capsys):
         init_cli(["my_bot", "--dir", str(tmp_path)])

@@ -99,6 +99,9 @@ Open `bot.py`. Your part is `decide()` in the class `MyBot`: it gets a
         return Action.fold()
 ```
 
+This starter only checks or folds. It shows that the connection works; it isn't
+meant to win.
+
 Keep `main()` at the bottom of the file: the image starts the bot by calling
 it. The SDK handles the WebSocket, the handshake, `request_id` echoing,
 ping/pong and retries. See [`DEV-MANUAL.md` §2.1](DEV-MANUAL.md#21-the-three-layer-conceptual-model)

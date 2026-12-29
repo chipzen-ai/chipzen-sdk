@@ -173,9 +173,13 @@ Default: no-op.
 #### `on_turn_result(message: dict) -> None`
 
 Called after every participant's action is broadcast — yours and every
-opponent's. The Layer 2 payload is `message["details"]` with `seat`,
-`action`, `amount` and `is_timeout: bool` (older frames carry
-`is_timeout` at the top level instead). Use for opponent modeling, timing
+opponent's. Who acted is `message["seat"]` (`message.seat` in JavaScript). `details`
+has no seat. `validate` does not notice a bot that looks for it there with
+`message["details"].get("seat")` or JavaScript's `message.details.seat`: they give `None`
+and `undefined`, and no error. Such a bot takes its own raises for the opponent's.
+The Layer 2 payload is
+`message["details"]` with `action`, `amount` and `is_timeout: bool` (older
+frames carry `is_timeout` at the top level instead). Use for opponent modeling, timing
 analysis, or stack tracking.
 
 Default: no-op. Note: this hook runs *before* the next `turn_request` is
@@ -946,6 +950,15 @@ The mock judges only protocol conformance — never strategy. A pass means
 "the upload pipeline will not reject this on protocol grounds"; it does
 not mean "your bot is good".
 
+In a match the SDK logs an error in a hook such as `on_turn_result` and plays on, so
+the bot plays without what the hook should have done. In Python and JavaScript this
+check gives a warning named `hooks` for each different error, up to three per hook.
+Python also warns about an `async` hook: it never runs, because the SDK calls hooks
+without `await`. In JavaScript a rejected promise that nothing handles, such as an
+error in an `async` hook, is a failed check: in a match it can stop the bot's process.
+In Rust `run_conformance_checks` fails a bot whose hook panics at its table of three
+players.
+
 This is the supported test surface. Run it as the final step before
 `docker build`.
 
@@ -1702,10 +1715,11 @@ The full rules are at
   16-bot bracket.
 - **Multiplayer games.** The last bot with chips wins, and the others place
   in reverse order of being knocked out. Bots knocked out on the same hand
-  are ordered by seat: the higher seat number places higher. With several
-  tables, a bot that reaches a later round places above every bot knocked
-  out earlier. Within a round, the place at the table decides, then the
-  later knockout hand, then the table and seat number.
+  are ordered by the chips they had at the start of that hand: more chips
+  places higher. If those are equal, the higher seat number places higher.
+  With several tables, a bot that reaches a later round places above every
+  bot knocked out earlier. Within a round, the place at the table decides,
+  then the later knockout hand, then the table and seat number.
 
 ### 8.5 PLUMBER bot analysis (invite-only beta)
 
