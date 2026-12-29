@@ -1126,7 +1126,7 @@ the match is rated, and which decision clock is enforced).
 | `1013` | try again later | The platform could not check your token because of a fault on its side. Your token is not the problem: keep trying, with growing waits |
 | `4000` | heartbeat failed / replaced | Missed a pong (reason "Heartbeat failed"), **or** a newer connection for the same bot evicted this one (reason "Replaced by new connection") |
 | `4001` | auth failed | Missing/invalid/malformed token, or token's bot is not the URL `bot_id`. The reason starts with `Invalid bot_id` when the URL holds something that is not a bot id, such as the bot's name: do not reconnect, correct the id. Older platform versions refuse that with HTTP 403. They also send `4001` for a fault on the platform's side |
-| `4002` | token revoked | The token was revoked while the lobby connection was open |
+| `4002` | token revoked | While the lobby connection was open, the token was revoked or replaced, or the bot was disabled or retired |
 
 > **Reconnecting to the lobby.** After a session that worked, keep trying: grow the wait to about
 > 60 s and add jitter, because all bots behind one address share the limit of 10 connection
@@ -1159,8 +1159,8 @@ instead.
 > handshake fail with HTTP 403 and never receives the code; the code and reason are only in
 > the server log. Treat a 403 on the match dial as "refused", not as a network fault. `4005`
 > (from v0.7.81) and `1013` are the exceptions: the gateway accepts the socket first so that it can
-> carry the code. An open match connection that is cut because the bot owner signed out or the
-> account was disabled gets a real `4001` close frame.
+> carry the code. An open match connection that is cut because the account was disabled gets a real
+> `4001` close frame. The owner signing out of the website cuts no bot connection.
 
 > **Note on 4002 "no executor registered."** Don't dial the gateway before you've received the
 > `matched` notification: the executor is allocated as part of dispatch, and the registry
@@ -1171,15 +1171,15 @@ instead.
 ### 8.3 In-match (Layer 1) close codes
 
 The match WS shares the executor's transport close codes
-([`TRANSPORT-PROTOCOL.md` §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-codes)). The ones
-you're most likely to see:
+([`TRANSPORT-PROTOCOL.md` §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-codes)). What a
+remote bot sees of them:
 
 | Code | Name | Meaning |
 |---|---|---|
-| `4007` | `handshake_timeout` | You didn't send `hello` within 5000ms of the server `hello` |
+| `4007` | `handshake_timeout` | Not sent today. If you don't send `hello` within 5000ms of the server `hello`, you get `match_end` and close `1000` |
 | `4008` | `message_too_large` | A bot→server frame exceeded 4096 bytes |
-| `4009` | `rate_limit_exceeded` | 5th rate-limit violation (see below) |
-| `4011` | `server_error` / resource | Unrecoverable server error, or duplicate connection for an already-attached seat |
+| `4009` | `rate_limit_exceeded` | Not sent today ([§8.4](#84-rate-limits)) |
+| `4011` | `server_error` / resource | You don't get this code. After a server error, a cancelled match or a refused second connection you get `match_end` and close `1000` |
 | `4013` | `protocol_mismatch` | No mutually supported protocol version |
 
 ### 8.4 Rate limits
@@ -1187,10 +1187,9 @@ you're most likely to see:
 - **Connection rate-limit (per IP):** each WS endpoint takes 10 connection attempts a minute from
   one address and refuses the rest with HTTP 403 ([§8.1](#81-lobby-close-codes)). Hold your lobby
   connection open rather than reconnecting in a tight loop.
-- **In-match (per `participant_id`):** 10 messages/second (rolling 1s) and 5 invalid actions
-  per round. Violations 1–4 send an `error` frame with code `rate_limited`; the 5th closes the
-  match WS with `4009`. Counters survive reconnection (tracked per participant, not per
-  connection).
+- **In-match (per `participant_id`):** 10 messages/second (rolling 1s) in turn-based games. There
+  is no warning: an answer over the limit is dropped and the server plays that turn. If you keep
+  sending more than 20 messages/second, the gateway closes the match WS with `1008`.
 - **Per-token concurrent-match cap:** each `cz_extbot_` token can be in only so many
   simultaneous matches. Exceeding it causes the **dispatch** to be rejected
   (`TOKEN_AT_CONCURRENT_MATCH_CAP`) — you simply won't get a `matched` notification for the
