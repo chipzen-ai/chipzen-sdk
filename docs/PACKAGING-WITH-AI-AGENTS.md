@@ -72,8 +72,7 @@ agent's work.
 - **Image size:** hard cap **250 MB compressed** (`docker save | gzip`) and
   **1500 MB unpacked**
   ([`DEV-MANUAL.md` §7.2](DEV-MANUAL.md#72-resource-limits)). Both caps are
-  **platform-wide — there are no per-tier upload limits.** With no
-  extra deps the Rust starter lands at ~30 MB compressed, the Python one at
+  **the same for everyone**. With no extra deps the Rust starter lands at ~30 MB compressed, the Python one at
   ~45 MB and the JS one at ~115 MB.
 - **Seccomp-safe dependencies:** the sandbox allowlists a minimal syscall set.
   **Prefer pure-Python (or pure-language) deps.** A native/C extension that
@@ -128,7 +127,6 @@ INPUTS
 - Its decision logic (the function/method that picks an action given a game
   state) is: <FILE / FUNCTION NAME, or "find it">
 - Target language for the Chipzen bot: <python | javascript | rust>
-- I will upload under this Chipzen tier: <free | pro | elite>
 
 SOURCE OF TRUTH — read these first, and follow them over anything you
 remember. Do not invent commands, paths, or flags.
@@ -167,8 +165,7 @@ STEPS
      before the bot connects, NOT in on_match_start or on first use — there it
      uses up a turn's decision time.
    - Final compressed image: hard cap 250 MB compressed (1500 MB
-     unpacked) — these are platform-wide, with NO per-tier upload limit (see
-     DEV-MANUAL.md §7.2). If we're over, tell me and try the size levers the
+     unpacked), the same for everyone (see DEV-MANUAL.md §7.2). If we're over, tell me and try the size levers the
      docs list (alpine base for pure-Python, strip pycache/tests, multi-stage).
 5. Run the conformance test if the starter ships one (rust: `cargo test` for
    tests/conformance.rs, or the test in src/main.rs that `init` writes).
