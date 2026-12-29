@@ -114,7 +114,7 @@ agent's work.
 validated Docker image (`.tar.gz`) ready to upload, using the IP-protected
 language starter under `packages/<lang>/starters/`.
 
-Copy the prompt, fill the four placeholders, paste into your coding agent.
+Copy the prompt, fill the three placeholders, paste into your coding agent.
 
 <!-- prompt: poker-package -->
 ````text
@@ -128,7 +128,7 @@ INPUTS
   state) is: <FILE / FUNCTION NAME, or "find it">
 - Target language for the Chipzen bot: <python | javascript | rust>
 
-SOURCE OF TRUTH — read these first, and follow them over anything you
+SOURCE OF TRUTH: read these first, and follow them over anything you
 remember. Do not invent commands, paths, or flags.
 - docs/QUICKSTART.md                        (the build→validate→export loop)
 - docs/DEV-MANUAL.md  sections 2, 6, 7, 9   (SDK surface, perf, containers, troubleshooting)
@@ -140,11 +140,11 @@ show me the error rather than substituting a different command.
 STEPS
 1. Copy the starter directory packages/<lang>/starters/<lang>/ to a NEW
    directory OUTSIDE this SDK repo (so my bot is a standalone project). This is
-   the IP-protected starter — keep its Dockerfile and .dockerignore as-is; they
+   the IP-protected starter; keep its Dockerfile and .dockerignore as-is; they
    already satisfy the container contract.
 2. Port my strategy into the starter's decide() (python: bot.py `decide`;
    javascript: bot.js `decide`; rust: src/lib.rs `impl Bot for MyBot`). Keep
-   the starter's entry point / main() and the SDK plumbing intact — I only want
+   the starter's entry point / main() and the SDK plumbing intact: I only want
    to replace the decision logic. Map my action outputs to the SDK Action API
    (fold / check / call / raise_to(<total bet>)). Raise amounts are
    TOTAL bet sizes, not increments, and must be in
@@ -156,13 +156,13 @@ STEPS
    flag it to me explicitly: the platform's seccomp profile can make such
    extensions crash the container silently on startup. Do not add a native dep
    without telling me.
-4. Respect these hard constraints — treat them as acceptance criteria:
+4. Respect these hard constraints; treat them as acceptance criteria:
    - decide() must return within the decision timeout: 5000 ms for a hosted
      bot (30000 ms for a remote External API bot). Keep decide() fast
      and synchronous; build expensive tables once, before the bot connects, not per hand.
    - Start-up in a few seconds. Upload review allows 60 s to start, connect and
      play a short test match. If my bot loads a model or a big table, load it
-     before the bot connects, NOT in on_match_start or on first use — there it
+     before the bot connects, NOT in on_match_start or on first use: there it
      uses up a turn's decision time.
    - Final compressed image: hard cap 250 MB compressed (1500 MB
      unpacked), the same for everyone (see DEV-MANUAL.md §7.2). If we're over, tell me and try the size levers the
@@ -181,11 +181,11 @@ STEPS
        docker build --platform linux/amd64 -t my-bot:v1 <my new bot dir>
        docker save my-bot:v1 | gzip > my-bot.tar.gz
    Report the compressed size (`ls -lh my-bot.tar.gz`) and confirm it's within
-   budget. (On Windows, run the docker save | gzip pipe in Git Bash or WSL —
+   budget. (On Windows, run the docker save | gzip pipe in Git Bash or WSL:
    PowerShell corrupts the archive.)
 8. Verify the IP protection worked using the check in the starter README
    (list /bot inside the image; the readable strategy source must NOT be
-   present — the compiled .so / binary should be).
+   present; the compiled .so / binary should be).
 
 DELIVERABLES
 - The new standalone bot directory (starter + my ported strategy).
