@@ -28,7 +28,7 @@ This directory is a Cargo workspace. The crates in it:
 | Crate | What it is |
 |---|---|
 | [`chipzen-bot`](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/rust/chipzen-bot) | The SDK library. `Bot` trait, `Action`/`Card`/`GameState` types, async WebSocket client, and the conformance harness. |
-| `chipzen-sdk` | The `chipzen-sdk` CLI binary — `init` for scaffolding new bot projects (`--template bigbadbots` for Big Bad Bots, in releases after 0.7.0), `validate` for pre-upload checks. |
+| `chipzen-sdk` | The `chipzen-sdk` CLI binary — `init` for scaffolding new bot projects (`--template poker`, the default, or `--template bigbadbots`, in releases after 0.7.0), `validate` for pre-upload checks. |
 
 ## Quick start
 
@@ -70,8 +70,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
 Or let the CLI write a whole project: `cargo install chipzen-sdk`, then
-`chipzen-sdk init my-bot`. Both need a C linker and the OpenSSL headers; on Debian
-and Ubuntu, first run `sudo apt install build-essential pkg-config libssl-dev`.
+`chipzen-sdk init my-bot --template poker`. Both need a C linker and the OpenSSL
+headers; on Debian and Ubuntu, first run
+`sudo apt install build-essential pkg-config libssl-dev`.
 Needs Rust 1.88 or newer; run `rustup update`.
 
 ### External-API remote-play

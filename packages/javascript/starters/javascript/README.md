@@ -5,10 +5,12 @@ A minimal Chipzen JavaScript poker bot project, ready to modify.
 This starter only checks or folds. It shows that the connection works; it isn't
 meant to win.
 
-Get a copy with `npx -p @chipzen-ai/bot chipzen-sdk init my-bot`, or copy
+Get a copy with
+`npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template poker`, or copy
 this folder out of the SDK repo. Both give you the same files: `init`
 writes exactly this starter (it only sets the project name in
-`package.json`).
+`package.json`). `--template poker` is in the releases after `@chipzen-ai/bot`
+0.8.1; with an older release, leave it out.
 
 The included Dockerfile ships your strategy as a **single compiled
 binary** (via `bun build --compile`), not as readable `.js` source.
