@@ -23,7 +23,7 @@ chipzen-sdk init my-bot --template poker
 cd my-bot
 ```
 
-`--template poker` is in the releases after 0.10.0. With an older release, leave it
+`--template poker` is there from 0.11.0. With an older release, leave it
 out: `init` writes the same poker starter.
 
 `init` writes a copy of the Python starter

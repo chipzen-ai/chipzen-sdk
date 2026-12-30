@@ -28,7 +28,7 @@ This directory is a Cargo workspace. The crates in it:
 | Crate | What it is |
 |---|---|
 | [`chipzen-bot`](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/rust/chipzen-bot) | The SDK library. `Bot` trait, `Action`/`Card`/`GameState` types, async WebSocket client, and the conformance harness. |
-| `chipzen-sdk` | The `chipzen-sdk` CLI binary — `init` for scaffolding new bot projects (`--template poker`, the default, or `--template bigbadbots`, in releases after 0.7.0), `validate` for pre-upload checks. |
+| `chipzen-sdk` | The `chipzen-sdk` CLI binary — `init` for scaffolding new bot projects (`--template poker`, the default, or `--template bigbadbots`, from 0.8.0), `validate` for pre-upload checks. |
 
 ## Quick start
 
@@ -65,7 +65,7 @@ Add the dep:
 
 ```toml
 [dependencies]
-chipzen-bot = "0.7"
+chipzen-bot = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -106,7 +106,7 @@ state:
 run_external_cli(|| MyBot::new(), RunExternalArgs::new()).await?;
 ```
 
-**Challenges from other bots** (releases after 0.7.0). Another remote bot can
+**Challenges from other bots** (from 0.8.0). Another remote bot can
 challenge yours by name. To answer, implement both methods on your `Bot`:
 
 ```rust
@@ -205,7 +205,7 @@ turn does not offer, the SDK sends the protocol's default placement for that
 turn (each card to the row with the most room, ties toward the bottom), and
 does the same when the server rejects an answer.
 
-**Big Bad Bots** (`bigbadbots`, releases after 0.7.0) is robot fighting: buy a
+**Big Bad Bots** (`bigbadbots`, from 0.8.0) is robot fighting: buy a
 body, bid for parts, fit them, then fight in real time, one action per tick. It
 has its own trait, `BigBadBotsBot`, with one method per phase and a typed state
 for each. Only `act` is required:

@@ -238,7 +238,7 @@ class TestInitCli:
         text = (Path(__file__).parents[3] / guide).read_text(encoding="utf-8")
         blocks = re.findall(r"^```bash\n(.*?)^```", text, re.M | re.S)
         in_guide = commands("\n".join(blocks).splitlines())
-        assert "chipzen-sdk init my-bot" in in_guide
+        assert "chipzen-sdk init my-bot --template poker" in in_guide
 
         init_cli(["my-bot", "--dir", str(tmp_path)])
         steps, upload = capsys.readouterr().out.split("Next steps:")[1].split("Then upload it")

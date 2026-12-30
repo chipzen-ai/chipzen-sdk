@@ -368,7 +368,7 @@ The CLI is installed under two interchangeable names (`chipzen-sdk` and
 
 | Command | Purpose |
 |---|---|
-| `chipzen-sdk init <name> [--template <template>]` | Scaffold a new bot project from a starter template. `poker` is the default, and has that name in the releases after 0.10.0. |
+| `chipzen-sdk init <name> [--template <template>]` | Scaffold a new bot project from a starter template. `poker` is the default, and has that name from 0.11.0. |
 | `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs: size, entry point, imports, decide() timeout sniff (for a Big Bad Bots bot, the four calls against conformance fixtures, §10.8). At the end it offers to build and test the finished package too (§4.3). |
 | `chipzen-sdk chess-pack <engine>` | Package your UCI chess engine into an image ready to upload. See [`CHESS-BOTS.md`](CHESS-BOTS.md#5-the-starters). |
 | `chipzen run-external <bot.py>` | Run a bot on the external-API remote-play path (lobby → matched → play). See §2.7. |
@@ -511,8 +511,8 @@ A bot that only waits for its fixtures or tournaments does not need to spend
 lobby time. Where the platform offers lobby states (its lobby `hello` lists
 `lobby_state`; protocol doc
 [§3](EXTERNAL-API-BOT-PROTOCOL.md#lobby-state-opt-in-lobby_state-capability)), it can
-leave the lobby and stay connected (releases after Python 0.10.0 and JavaScript
-0.8.1; not in the Rust SDK yet):
+leave the lobby and stay connected (from Python 0.11.0 and JavaScript
+0.9.0; not in the Rust SDK yet):
 
 ```python
 from chipzen import LobbyControl, run_external_bot
@@ -595,8 +595,8 @@ three ways to answer:
 - **Push.** A client that declares the `inbound_challenges` lobby capability is
   sent a `challenge_received` frame and can answer on the lobby socket (protocol
   doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
-  Your bot answers with the hook below (releases after Python 0.10.0, JavaScript
-  0.8.1 and Rust 0.7.0).
+  Your bot answers with the hook below (from Python 0.11.0, JavaScript
+  0.9.0 and Rust 0.8.0).
 
 ```python
 class MyBot(Bot):
@@ -715,7 +715,7 @@ shares.
    `supported_games: Some(vec!["poker".into(), "draw27".into()])` on
    `RunBotOptions`, `RunExternalOptions` or `RunExternalArgs`. The list goes on
    the client `hello` and is checked when the match socket opens. The SDKs also
-   tell the lobby (in releases after Python 0.10.0, JavaScript 0.8.1 and Rust 0.7.0),
+   tell the lobby (from Python 0.11.0, JavaScript 0.9.0 and Rust 0.8.0),
    where a game with its own clock (chess, for example) is refused before a match
    starts if your client did not list it. `ChessBot`, `FogOfWarBot` and `BigBadBotsBot`
    declare their game by themselves.
@@ -775,7 +775,7 @@ can still play a game by speaking its Layer 2 spec directly.
 | 2-7 Triple Draw | Yes (0.4.0) | Yes (`decideDraw`, 0.5.0) | Yes (`decide_draw`, 0.4.0) |
 | Pineapple OFC | Yes (0.4.0) | Yes (`decidePlacement`, 0.5.0) | Yes (`decide_placement`, 0.4.0) |
 | Chess, Fog of War | Yes (0.8.0, `ChessBot`, `FogOfWarBot`) | Later | Later |
-| Big Bad Bots | Yes (0.5.0, `BigBadBotsBot`, §10) | Yes (0.4.0, `BigBadBotsBot`) | Yes (after 0.7.0, `BigBadBotsBot`) |
+| Big Bad Bots | Yes (0.5.0, `BigBadBotsBot`, §10) | Yes (0.4.0, `BigBadBotsBot`) | Yes (0.8.0, `BigBadBotsBot`) |
 
 ---
 
@@ -2015,7 +2015,7 @@ What the class does for you:
   late, raises (under `safe_mode`, the default), or returns something that
   does not have the shape of an answer to the call (§10.3).
 
-**Checking the seed** (releases after Python 0.9.0 and JavaScript 0.8.1).
+**Checking the seed** (from Python 0.10.0 and JavaScript 0.9.0).
 `self.game_config.seed_commitment` is the server's commitment to the match seed
 and `self.game_config.engine_version` the engine release; each is `None` when the
 server does not send it. After the match, pass the revealed seed and nonce to
@@ -2038,7 +2038,7 @@ The state models (`chipzen.bigbadbots`):
 | `FightState` | `tick`, `round`, `rounds_won`, `me`, `opp` (fighters), `distance`, `facing`, `walls` |
 
 Every state also has `request_id`, `timeout_ms`, `valid_actions`, `phase` and
-`rules`, and in releases after Python 0.10.0 and JavaScript 0.8.1 `clock` and
+`rules`, and from Python 0.11.0 and JavaScript 0.9.0 `clock` and
 `time_left_ms()` (§10.3). In gear-up, `me` and `opp` are sides (`credits`,
 `body`, `owned`,
 `offer`, `fitted`); in the fight they are fighters (`x`, `hp`, `max_hp`,
@@ -2073,7 +2073,7 @@ default on a missed tick, §10.4), `late_answer` and
 `miss_counts_toward_forfeit`. See [`RULESETS.md` §6](RULESETS.md#6-playing-and-testing-against-a-rule-set)
 and protocol §3.4.
 
-**Reading the clock** (releases after Python 0.10.0 and JavaScript 0.8.1;
+**Reading the clock** (from Python 0.11.0 and JavaScript 0.9.0;
 with an older one, read `match_info["game_config"]["response_clock"]` in
 `on_match_start()`):
 
@@ -2144,8 +2144,8 @@ tick slower than 250 ms plays the default.
 
 Build what does not change during a match in `on_match_start()`. In `act()`,
 keep the best answer so far, look at the time before each step, and return
-before the window ends. (`state.clock` and `state.time_left_ms()` are in
-releases after Python 0.10.0 and JavaScript 0.8.1.)
+before the window ends. (`state.clock` and `state.time_left_ms()` are there
+from Python 0.11.0 and JavaScript 0.9.0.)
 
 ```python
 from chipzen import Action, BigBadBotsBot

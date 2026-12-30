@@ -23,7 +23,7 @@ on your own machine: [`starters/cpp`](starters/cpp).
 | No-Limit Hold'em (heads-up and multi-way) | Live | Yes | Yes | Yes |
 | 2-7 Triple Draw | Live | Yes | Yes | Yes |
 | Pineapple OFC | Live | Yes | Yes | Yes |
-| Big Bad Bots (robot fighting) | Beta (draft spec) | Yes | Yes | Yes, after 0.7.0 |
+| Big Bad Bots (robot fighting) | Beta (draft spec) | Yes | Yes | Yes, from 0.8.0 |
 | Chess | Beta | Yes, from 0.8.0 | Later | Later |
 | Fog of War | Beta | Yes, from 0.8.0 | Later | Later |
 
@@ -42,8 +42,8 @@ Declaring the games on the connection (the client `hello`'s
 [`docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md`](docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md)
 (JavaScript) or
 [`docs/BIGBADBOTS-QUICKSTART-RUST.md`](docs/BIGBADBOTS-QUICKSTART-RUST.md) (Rust).
-One command creates the project, in the releases after Python 0.10.0, JavaScript 0.8.1
-and Rust 0.7.0: `chipzen-sdk init my-bot --template bigbadbots` (Python and Rust) or
+One command creates the project, from Python 0.11.0, JavaScript 0.9.0 and Rust 0.8.0
+on: `chipzen-sdk init my-bot --template bigbadbots` (Python and Rust) or
 `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots` (JavaScript).
 Coding agents:
 [`packages/python/starters/bigbadbots/AGENTS.md`](packages/python/starters/bigbadbots/AGENTS.md)
@@ -98,7 +98,7 @@ replays.
 ## Quickstart
 
 The 10-minute walkthrough (create a bot with
-`chipzen-sdk init my_bot --template poker`, change `decide()`, check it,
+`chipzen-sdk init my-bot --template poker`, change `decide()`, check it,
 build it, upload it) lives in [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 
 After the quickstart, read [`docs/DEV-MANUAL.md`](docs/DEV-MANUAL.md)

@@ -16,7 +16,7 @@ members = [
 # Shared package metadata — keeps every member crate's version + author
 # fields in lockstep when we cut a release.
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 # The oldest Rust the SDK, the starters and a project from `init` build with. The
 # same number is in their Cargo.toml files, the CLI, the docs and the "Oldest

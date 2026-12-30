@@ -24,9 +24,9 @@ Key facts for an agent building a Big Bad Bots bot:
 - Read every number from `state.rules` (the rule set the match is played under); never hard-code one.
 - Challenges you send are limited per account per UTC day, practice games against the platform bots included (HTTP 429 `CHALLENGE_QUOTA_EXCEEDED` past a limit): 20 across all games on the free tier; once those are spent, Big Bad Bots challenges until that day's count of them reaches 5; at most 40 Big Bad Bots challenges on any tier.
 - Big Bad Bots support is in `chipzen-bot` 0.5.0 and later on PyPI; the Dockerfile check in `chipzen-sdk validate` needs 0.6.0: `pip install -U chipzen-bot`.
-- JavaScript: Big Bad Bots support is in `@chipzen-ai/bot` 0.4.0 and later on npm; the Dockerfile check in `chipzen-sdk validate` needs 0.5.0: `npm install @chipzen-ai/bot@^0.8.0`. The JavaScript names are the Python ones in camelCase (`chooseBody()`, `state.me.strikeRange`).
-- Rust: Big Bad Bots support is in `chipzen-bot` and `chipzen-sdk` from the release after 0.7.0. Implement the `BigBadBotsBot` trait and start the bot as `BigBadBots(my_bot)`; `chipzen-sdk init my-bot --template bigbadbots` writes the Rusher starter.
-- Start a project with `chipzen-sdk init my-bot --template bigbadbots` (Python) or `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots` (JavaScript). Both write the Rusher starter. The template is in `chipzen-bot` from the release after 0.10.0 and in `@chipzen-ai/bot` from the release after 0.8.1; with an older release, copy the starter folder from the SDK repo.
+- JavaScript: Big Bad Bots support is in `@chipzen-ai/bot` 0.4.0 and later on npm; the Dockerfile check in `chipzen-sdk validate` needs 0.5.0: `npm install @chipzen-ai/bot@^0.9.0`. The JavaScript names are the Python ones in camelCase (`chooseBody()`, `state.me.strikeRange`).
+- Rust: Big Bad Bots support is in `chipzen-bot` and `chipzen-sdk` from 0.8.0. Implement the `BigBadBotsBot` trait and start the bot as `BigBadBots(my_bot)`; `chipzen-sdk init my-bot --template bigbadbots` writes the Rusher starter.
+- Start a project with `chipzen-sdk init my-bot --template bigbadbots` (Python) or `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots` (JavaScript). Both write the Rusher starter. The template is in `chipzen-bot` from 0.11.0 and in `@chipzen-ai/bot` from 0.9.0; with an older release, copy the starter folder from the SDK repo.
 
 ## Big Bad Bots docs
 
@@ -43,9 +43,9 @@ Key facts for an agent building a Big Bad Bots bot:
 
 ## Poker, chess and other games
 
-Start a poker bot with `chipzen-sdk init my-bot --template poker` (Python and Rust) or `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template poker` (JavaScript). `--template poker` is in the releases after Python 0.10.0, JavaScript 0.8.1 and Rust 0.7.0; with an older release, leave it out: `init` writes the same poker starter.
+Start a poker bot with `chipzen-sdk init my-bot --template poker` (Python and Rust) or `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template poker` (JavaScript). `--template poker` is there from Python 0.11.0, JavaScript 0.9.0 and Rust 0.8.0; with an older release, leave it out: `init` writes the same poker starter.
 
-- [General quickstart](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/QUICKSTART.md): a poker bot from `chipzen-sdk init my_bot --template poker` to the upload tarball
+- [General quickstart](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/QUICKSTART.md): a poker bot from `chipzen-sdk init my-bot --template poker` to the upload tarball
 - [Developer manual](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/DEV-MANUAL.md): No-Limit Hold'em, 2-7 Triple Draw and Pineapple OFC (section 2), limits (section 7)
 - [Chess and Fog of War bots](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/CHESS-BOTS.md): messages, clocks, retries, starters and `chipzen-sdk validate`
 - [Remote bots: External API protocol](https://raw.githubusercontent.com/chipzen-ai/chipzen-sdk/main/docs/EXTERNAL-API-BOT-PROTOCOL.md): run the bot on your own machine: tokens, lobby, matches, tournaments, reconnecting

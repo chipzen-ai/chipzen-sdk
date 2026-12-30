@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] — not released yet
+
 ### Fixed
 
 - **`validate` no longer counts files that do not get into the image** towards the 250 MB

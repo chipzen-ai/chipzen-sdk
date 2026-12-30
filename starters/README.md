@@ -41,7 +41,7 @@ kick range) and [Turtle](../packages/python/starters/bigbadbots/turtle/)
 covers the per-tick time budget and running against prod or staging.
 
 `chipzen-sdk init my-bot --template bigbadbots` writes Rusher into a new folder
-(`chipzen-bot` from the release after 0.10.0). Or copy a starter folder.
+(`chipzen-bot` from 0.11.0). Or copy a starter folder.
 
 ## Big Bad Bots (JavaScript)
 
@@ -49,7 +49,7 @@ covers the per-tick time budget and running against prod or staging.
 Python starter to a `BigBadBotsBot` from `@chipzen-ai/bot`, with the same
 IP-protected `bun build --compile` packaging as the JavaScript poker starter.
 `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots`
-writes it into a new folder (`@chipzen-ai/bot` from the release after 0.8.1). Or copy
+writes it into a new folder (`@chipzen-ai/bot` from 0.9.0). Or copy
 the starter folder.
 Walkthrough:
 [`../docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md`](../docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md).
@@ -60,15 +60,15 @@ Coding agents:
 
 [Rusher](../packages/rust/starters/bigbadbots/rusher/) again, as a `BigBadBotsBot`
 from the `chipzen-bot` crate. `chipzen-sdk init my-bot --template bigbadbots` writes it
-into a new folder (releases after 0.7.0). Walkthrough:
+into a new folder (from 0.8.0). Walkthrough:
 [`../docs/BIGBADBOTS-QUICKSTART-RUST.md`](../docs/BIGBADBOTS-QUICKSTART-RUST.md).
 Coding agents:
 [`../packages/rust/starters/bigbadbots/AGENTS.md`](../packages/rust/starters/bigbadbots/AGENTS.md).
 
 ## Quick Start (poker)
 
-`--template poker` is in the releases after Python 0.10.0, JavaScript 0.8.1 and Rust
-0.7.0. With an older release, leave it out: `init` writes the same poker starter.
+`--template poker` is there from Python 0.11.0, JavaScript 0.9.0 and Rust
+0.8.0. With an older release, leave it out: `init` writes the same poker starter.
 
 ### Python
 

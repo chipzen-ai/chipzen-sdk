@@ -75,8 +75,8 @@ chipzen-sdk init my-bot --template poker
 cd my-bot
 ```
 
-`--template poker` is in the releases after Python 0.10.0, JavaScript 0.8.1 and Rust
-0.7.0. If `init` stops with an error about `--template`, your release does not have
+`--template poker` is there from Python 0.11.0, JavaScript 0.9.0 and Rust
+0.8.0. If `init` stops with an error about `--template`, your release does not have
 it: leave it out. `init` then writes the same poker starter.
 
 You get a folder with `bot.py`, `Dockerfile`, `requirements.txt`, `README.md`,
