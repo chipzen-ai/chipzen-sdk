@@ -2015,7 +2015,7 @@ What the class does for you:
   late, raises (under `safe_mode`, the default), or returns something that
   does not have the shape of an answer to the call (§10.3).
 
-**Checking the seed** (from Python 0.10.0 and JavaScript 0.9.0).
+**Checking the seed** (from Python 0.11.0 and JavaScript 0.9.0).
 `self.game_config.seed_commitment` is the server's commitment to the match seed
 and `self.game_config.engine_version` the engine release; each is `None` when the
 server does not send it. After the match, pass the revealed seed and nonce to

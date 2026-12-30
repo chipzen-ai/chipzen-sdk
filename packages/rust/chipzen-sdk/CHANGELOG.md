@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.8.0] — not released yet
 
+Released with `chipzen-bot` 0.8.0, which it requires. It needs Rust 1.88. `validate` can fail a
+bot that passed before, and `--package-check` ends with exit code 1 when it cannot run. In the
+library, `cli::Command::Init` has a new field. Install with
+`cargo install chipzen-sdk --version 0.8.0`.
+
 ### Added
 
 - **`init --template poker`** writes the poker starter, the one `init` writes without
@@ -23,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`validate --package-check` can run twice at the same moment.** Two checks that started
+  in the same microsecond in one process used the same container name.
 - **`validate` no longer counts files that do not get into the image** towards the 250 MB
   limit: what `.dockerignore` leaves out, `.venv`, `.git`, `target`, and archives in the bot
   folder itself, such as the finished `my-bot.tar.gz`. It does count one of these if a
@@ -56,6 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`chipzen-sdk init` pins `chipzen-bot = "0.8"`**, and so does the `validate` hint for a
+  missing dependency.
 - The company name in the package metadata is corrected to Chipzen Ltd.
 - **Needs Rust 1.88 or newer**, instead of 1.75: packages the SDK depends on need it, so
   a fresh build with an older Rust already failed. Run `rustup update`.
@@ -253,6 +262,7 @@ template.
 
 Apache-2.0.
 
+[0.8.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.8.0
 [0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.7.0
 [0.6.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.6.0
 [0.5.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.1

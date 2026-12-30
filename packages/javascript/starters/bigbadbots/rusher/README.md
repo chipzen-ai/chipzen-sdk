@@ -54,7 +54,7 @@ keeps working when a new rule set changes the numbers.
 ## Get a copy
 
 Big Bad Bots support (`BigBadBotsBot`) is in `@chipzen-ai/bot` 0.4.0 and
-later, and `package.json` already depends on it (`^0.9.0`, which also has the log-cap check in `chipzen-sdk validate`). Create
+later, and `package.json` already depends on it (`^0.8.0 || ^0.9.0`, which also has the log-cap check in `chipzen-sdk validate`). Create
 the project, install and check it:
 
 ```bash
