@@ -334,7 +334,7 @@ Operational hygiene that pays off later:
   is revoked and a new plaintext is issued in one transaction, so
   there's no window where both are valid.
 - **Revoke** instantly if a token leaked. Open WS connections using
-  that token are closed on the next heartbeat cycle.
+  that token are closed at once, also in the middle of a match.
 
 ### Make the bot actually good
 
