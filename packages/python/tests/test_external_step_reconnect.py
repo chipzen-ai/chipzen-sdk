@@ -28,6 +28,7 @@ from fake_remote_platform import (
 from test_external_games_unchanged import AUTHENTICATE, DECLARED, HELLO, SCRIPTS, _AnyGameBot
 
 from chipzen import ChessBot, ConnectionLostError, RetryPolicy, external, run_bot
+from chipzen.chess_bot import REMOTE_SEND_MARGIN_MS, use_remote_send_margin
 from chipzen.external import run_external_bot
 
 FAST_RETRY = RetryPolicy(max_reconnect_attempts=5, initial_backoff_ms=10, max_backoff_ms=10)
@@ -519,3 +520,32 @@ async def test_other_games_wait_for_their_decision_before_they_reconnect():
 
     await _run(match, Bot())
     assert decided[0] == 1 and match.connects == 2
+
+
+# ---------------------------------------------------------------------------
+# The send margin: a remote bot's answer has a longer way
+# ---------------------------------------------------------------------------
+
+
+async def test_a_remote_bot_keeps_more_time_for_the_way():
+    bot = _Bot()
+    match = ChessMatch("m1", 0)
+    platform, results = await _run(match, bot)
+    assert platform.problems == []
+    _assert_whole_game(match, bot, results)
+    assert bot.send_margin_ms == REMOTE_SEND_MARGIN_MS > ChessBot.send_margin_ms
+
+
+def test_a_margin_of_its_own_stays():
+    class InClass(_Bot):
+        send_margin_ms = 150
+
+    class Below(InClass):
+        pass
+
+    own = _Bot()
+    own.send_margin_ms = 50
+    for bot, margin in ((InClass(), 150), (Below(), 150), (own, 50)):
+        use_remote_send_margin(bot)
+        assert bot.send_margin_ms == margin
+    assert ChessBot.send_margin_ms == 150  # an uploaded bot

@@ -54,6 +54,7 @@ import websockets
 
 from chipzen import __version__ as _VERSION  # noqa: N812
 from chipzen.bot import ChipzenBot
+from chipzen.chess_bot import use_remote_send_margin
 from chipzen.client import (
     CONNECTION_LOST_LOG,
     GAME_UNSUPPORTED_LOG,
@@ -456,6 +457,7 @@ async def _play_one_match(
     Nor is a step game's refused reconnect, which raises
     :class:`~chipzen.client.ConnectionLostError` the same way.
     """
+    use_remote_send_margin(bot)
     seat = _StepSeat(step_game=game_type in STEP_GAMES)
     progressed = [False]
 

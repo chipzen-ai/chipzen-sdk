@@ -149,15 +149,19 @@ shows `clock.window_ms`, your bank (`my_bank_ms`) and your opponent's
 
 - The platform measures your time from sending the request to receiving your
   answer, rounded up to whole milliseconds, so it includes the network both
-  ways. Keep at least 50 ms for that, from the measured transit
+  ways. For an uploaded bot keep at least 50 ms for that, from the measured transit
   (chipzen-ai/Chipzen#8199); the starters default to 150 ms for extra headroom.
+  A remote bot's answer takes longer: measured there and back, about 150 ms per move
+  from the Middle East and 250 ms from South-East Asia, now and then 400 ms.
 - A rejected answer does not stop the clock: a retry (section 4) must arrive
   within the same `timeout_ms`, counted from when the request was sent.
 - Start-up is not on the clock: the clock starts with the first
   `turn_request`. Do slow work (starting an engine, loading a network) before
   connecting; anything still loading when the first request arrives is
   charged to that move.
-- `ChessBot.send_margin_ms` (default 150 ms, at least 50 ms) is that margin. The SDK stops
+- `ChessBot.send_margin_ms` (default 150 ms, at least 50 ms) is that margin. In a remote
+  bot (`run_external_bot`) it is 400 ms, in releases after `chipzen-bot` 0.11.0, unless you
+  set it yourself: `send_margin_ms = 250` in your class. The SDK stops
   waiting for `choose_move` `send_margin_ms` before `timeout_ms` runs out and
   sends `fallback_move(state)` (the first legal move unless you override it),
   so a slow bot still moves. While that late `choose_move` is still running,
