@@ -894,16 +894,16 @@ def _wait_for_room(
 ) -> dict[str, Any] | None:
     """Repeat a join that found no room only because a match was called off just now.
 
-    Any other reply is returned as it is, and so is this one once the time is up.
+    Its ``retry_after_s`` is meant for a match that is being played, so it doesn't count
+    here. Any other reply is returned as it is, and so is this one once the time is up.
     ``None``: given up meanwhile.
     """
     result: dict[str, Any] | None = refused
     while result is not None and result.get("server_error_code") == "CONCURRENT_MATCH_CAP":
         since = None if registry is None else registry.since_not_started()
-        pause = max(ROOM_RETRY_S, float(result.get("retry_after_s") or 0))
-        if since is None or since + pause > ROOM_WAIT_S:
+        if since is None or since + ROOM_RETRY_S > ROOM_WAIT_S:
             return result
-        until = time.monotonic() + pause
+        until = time.monotonic() + ROOM_RETRY_S
         while (left := until - time.monotonic()) > 0:
             if given_up():
                 return None

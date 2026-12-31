@@ -146,7 +146,10 @@ async def test_a_match_that_did_not_come_from_the_queue(queue: _Queue, game: str
     assert queue.sent == []
 
 
-NO_ROOM = HttpResult(429, {"error_code": "CONCURRENT_MATCH_CAP", "message": "Busy."})
+#: The platform's own refusal. Its two minutes are meant for a match that is being played.
+NO_ROOM = HttpResult(
+    429, {"error_code": "CONCURRENT_MATCH_CAP", "message": "Busy.", "retry_after_s": 120}
+)
 
 
 @pytest.mark.parametrize("game", ["chess", "fogofwar"])
@@ -166,21 +169,20 @@ async def test_joining_again_at_once_waits_until_the_platform_has_room(
 async def test_a_platform_without_room_for_longer_is_passed_on(
     queue: _Queue, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("chipzen_mcp.server.ROOM_RETRY_S", 0.05)
+    monkeypatch.setattr("chipzen_mcp.server.ROOM_RETRY_S", 0.1)
+    monkeypatch.setattr("chipzen_mcp.server.ROOM_WAIT_S", 2.0)
     go = asyncio.Event()
     async with _agent(_called_off("chess"), go) as agent:
         go.set()
         await agent.peek("wait_for_turn", timeout_ms=10_000)
-        # It says when to ask again, and that is later than this server waits.
-        later = HttpResult(429, {**NO_ROOM.body, "retry_after_s": 40})
-        queue.instead["join"] = [NO_ROOM, later]
+        queue.instead["join"] = [NO_ROOM] * 30
         [refused] = await agent.peek("join_rated_queue", game_type="chess")
-        assert refused["error"] == "match_running" and queue.count("join") == 2
-
-        monkeypatch.setattr("chipzen_mcp.server.ROOM_WAIT_S", 0.0)
-        queue.instead["join"] = [NO_ROOM]
+        assert (refused["error"], refused["retry_after_s"]) == ("match_running", 120)
+        tries = queue.count("join")
+        assert 2 <= tries <= 21
+        # The time is up, so the next join is told at once.
         [refused] = await agent.peek("join_rated_queue", game_type="chess")
-        assert refused["error"] == "match_running" and queue.count("join") == 3
+        assert refused["error"] == "match_running" and queue.count("join") == tries + 1
 
 
 async def test_no_room_without_such_a_match_is_told_at_once(queue: _Queue) -> None:
