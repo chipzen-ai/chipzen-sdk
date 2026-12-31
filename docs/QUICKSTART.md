@@ -234,8 +234,9 @@ documented in
   model before the bot connects, not in `on_match_start`, where it uses up
   your first turn's decision time.
 - **`decide()` timeout is 5 s end-to-end** (10 s against a human). Includes Python overhead and
-  any network hop. Blow it and the server safe-defaults to fold — your
-  bot will look like it's folding randomly but is actually timing out.
+  any network hop. Blow it and the server plays `check` for you if that is
+  legal, else `fold`: your bot will look like it's folding randomly but is
+  actually timing out.
   Always check `decide()` traces or the per-match log drawer when a
   bot's decisions look unexpectedly passive.
 
