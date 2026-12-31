@@ -42,6 +42,8 @@ jobs:
             'chipzen-sdk test'          # cut CLI subcommand (Decision A)
             'chipzen[._]testing'        # cut local-match-simulator module
             'docs/arch/'                # internal monorepo path; public is docs/protocol/
+            '/mirror-header -->'        # the platform copy's prologue, copied over with the doc
+            'src/chipzen/(api|services)/' # internal source paths
           )
 
           # Excluded from the scan:

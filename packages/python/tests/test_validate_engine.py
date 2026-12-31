@@ -10,7 +10,6 @@ from __future__ import annotations
 import functools
 import json
 import shutil
-import socket
 import sys
 from pathlib import Path
 
@@ -313,8 +312,6 @@ def test_the_last_line_does_not_read_as_if_the_engine_was_tested(bot, cannot_run
 @pytest.fixture
 def docker(monkeypatch, tmp_path):
     """``package_check`` with the fake docker, whose image holds the given engine."""
-    with socket.create_server(("127.0.0.1", 0)) as free:
-        monkeypatch.setenv("PKGCHECK_PORT", str(free.getsockname()[1]))
     monkeypatch.setattr(
         validate,
         "package_check",

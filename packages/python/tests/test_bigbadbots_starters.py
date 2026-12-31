@@ -48,6 +48,8 @@ from chipzen.run_external import _find_bot_subclasses, _load_bot_module, run_ext
 STARTERS_DIR = Path(__file__).parent.parent / "starters" / "bigbadbots"
 STARTERS = {"rusher": "Rusher", "zoner": "Zoner", "turtle": "Turtle"}
 
+BOT_ID = "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
+
 #: The provisional per-tick deadline (protocol section 3.4). Every answer must
 #: come back well inside it.
 DEADLINE_MS = 100
@@ -496,12 +498,12 @@ def test_starter_runs_against_staging_or_prod(
         monkeypatch.setenv("CHIPZEN_ENV", env_var)
     stub = _install_connect_stub(monkeypatch)
 
-    args = [str(STARTERS_DIR / name / "bot.py"), "--bot-id", "bbb-bot", "--token", "cz_extbot_t"]
+    args = [str(STARTERS_DIR / name / "bot.py"), "--bot-id", BOT_ID, "--token", "cz_extbot_t"]
     if flag is not None:
         args += ["--env", flag]
     run_external_cli(args)
 
-    assert stub.urls == [f"wss://{expected_host}/ws/external/bot/bbb-bot"]
+    assert stub.urls == [f"wss://{expected_host}/ws/external/bot/{BOT_ID}"]
 
 
 # ---------------------------------------------------------------------------

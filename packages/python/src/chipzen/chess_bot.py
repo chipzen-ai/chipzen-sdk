@@ -168,7 +168,8 @@ class ChessBot(MoveListBot):
 
     **Timing.** ``state.timeout_ms`` is the free window plus your bank left
     (``state.clock``). The SDK waits for :meth:`choose_move` until
-    :attr:`send_margin_ms` before ``timeout_ms`` ends; past that it sends
+    :attr:`send_margin_ms` before ``timeout_ms`` ends (``state.time_left_ms()``
+    says how much is left now); past that it sends
     :meth:`fallback_move` and logs a warning, because a chess seat that sends
     nothing in time loses on time. The same fallback is sent when
     :meth:`choose_move` raises (under ``safe_mode``) or returns a move that is

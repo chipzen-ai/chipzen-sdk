@@ -25,6 +25,7 @@ from chipzen.dockerfile import (
     dockerfile_instructions,
     final_stage,
 )
+from chipzen.folder_size import archives_note, folder_size
 from chipzen.image_contents import check_image_contents, check_image_data, record_opened_files
 from chipzen.package_check import ON_FLAG, Outcome, package_check, someone_there
 
@@ -215,11 +216,9 @@ def _check_zip_size(zip_path: Path, max_bytes: int) -> list[tuple[Severity, str,
 
 
 def _check_dir_size(dir_path: Path, max_bytes: int) -> list[tuple[Severity, str, str]]:
-    """Estimate compressed size of a directory."""
-    total = 0
-    for f in dir_path.rglob("*"):
-        if f.is_file():
-            total += f.stat().st_size
+    """Compare what the image can get from the folder, uncompressed, with the upload limit."""
+    total, archives = folder_size(dir_path)
+    note = archives_note(archives)
     mb = total / (1024 * 1024)
     limit_mb = max_bytes / (1024 * 1024)
     if total > max_bytes:
@@ -227,10 +226,11 @@ def _check_dir_size(dir_path: Path, max_bytes: int) -> list[tuple[Severity, str,
             (
                 "fail",
                 "size",
-                f"Directory is {mb:.1f}MB uncompressed, likely exceeds {limit_mb:.0f}MB limit",
+                f"Directory is {mb:.1f}MB uncompressed, likely exceeds {limit_mb:.0f}MB limit. "
+                f"List what the image does not need in .dockerignore{note}",
             )
         ]
-    return [("pass", "size", f"Size OK ({mb:.1f}MB uncompressed / {limit_mb:.0f}MB limit)")]
+    return [("pass", "size", f"Size OK ({mb:.1f}MB uncompressed / {limit_mb:.0f}MB limit){note}")]
 
 
 def _check_directory(
@@ -860,6 +860,9 @@ def validate_cli(args: list[str] | None = None) -> None:
             "                         imports\n"
             "  image_data             The Dockerfile copies every file the bot opened\n"
             "                         during the checks (shown only on a problem)\n"
+            "                         These three only read the Dockerfile, so they\n"
+            f"                         warn and never fail; {ON_FLAG}\n"
+            "                         starts the image and decides\n"
             "  smoke_test             Bot can be instantiated and returns an Action\n"
             "                         preflop, on the flop, turn and river, and at a\n"
             "                         table of three players\n"
@@ -877,6 +880,9 @@ def validate_cli(args: list[str] | None = None) -> None:
             "  retry_storm_bounded        (with --check-connectivity) Verify the SDK\n"
             "                             responds reactively to 3 back-to-back\n"
             "                             action_rejected messages without hanging\n"
+            "  hooks                      (with --check-connectivity) No hook such as\n"
+            "                             on_turn_result raises an error (shown only\n"
+            "                             on a problem, as a warning)\n"
             "\n"
             "A Big Bad Bots bot (a BigBadBotsBot subclass, or --game bigbadbots)\n"
             "gets these in place of decide_method, smoke_test and timeout:\n"
@@ -886,8 +892,8 @@ def validate_cli(args: list[str] | None = None) -> None:
             "  bigbadbots_fit             server judges it: a malformed answer fails,\n"
             "  bigbadbots_act             a corrected (illegal) one warns\n"
             "  bigbadbots_state_mutation  No handler changes the state it is handed\n"
-            "  bigbadbots_timing          Answers within timeout_ms and the per-tick\n"
-            "                             deadline\n"
+            "  bigbadbots_timing          Answers in time: 250 ms per fight tick and\n"
+            "                             one 3 s time bank for all of them\n"
             "  bigbadbots_exit            No handler raises SystemExit or another\n"
             "                             BaseException\n"
             "  bigbadbots_crash_every_tick  act() does not crash on every tick\n"

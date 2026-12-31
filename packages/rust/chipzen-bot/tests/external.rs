@@ -525,6 +525,8 @@ async fn test_explicit_token_overrides_config() {
     );
 }
 
+const BOT_ID: &str = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
+
 #[tokio::test]
 async fn test_bot_id_plus_env_builds_lobby_url() {
     let cfg = ChipzenConfig {
@@ -532,7 +534,7 @@ async fn test_bot_id_plus_env_builds_lobby_url() {
         ..Default::default()
     };
     let opts = RunExternalOptions {
-        bot_id: Some("abc".to_string()),
+        bot_id: Some(BOT_ID.to_string()),
         env: Some(EnvName::Staging),
         config: Some(cfg),
         max_matches: Some(1),
@@ -542,7 +544,72 @@ async fn test_bot_id_plus_env_builds_lobby_url() {
     run(CollectBot::default, opts, transport).await.unwrap();
     assert_eq!(
         calls.lobby_urls.lock().unwrap()[0],
-        "wss://staging.chipzen.ai/ws/external/bot/abc"
+        format!("wss://staging.chipzen.ai/ws/external/bot/{BOT_ID}")
+    );
+}
+
+#[tokio::test]
+async fn test_a_wrong_bot_id_never_connects() {
+    for (bot_id, message) in [
+        ("MyBot", "`MyBot` is not a bot id."),
+        ("cz_extbot_s3cret", "The token was given where"),
+    ] {
+        let opts = RunExternalOptions {
+            bot_id: Some(bot_id.to_string()),
+            token: Some("cz_extbot_x".to_string()),
+            config: Some(ChipzenConfig::default()),
+            ..Default::default()
+        };
+        let (transport, calls) = install(vec![], None);
+        let err = run(CollectBot::default, opts, transport).await.unwrap_err();
+        assert!(matches!(err, Error::InvalidBotId(_)), "{err:?}");
+        assert!(err.to_string().starts_with(message), "{err}");
+        assert!(!format!("{err} {err:?}").contains("s3cret"));
+        assert!(calls.lobby_urls.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn test_url_in_the_config_needs_no_bot_id() {
+    let from_file = "wss://from.file/ws/external/bot/b1";
+    let cfg = ChipzenConfig {
+        token: Some("cz_extbot_x".to_string()),
+        url: Some(from_file.to_string()),
+        ..Default::default()
+    };
+    // An explicit url still wins.
+    for (explicit, expected) in [(None, from_file), (Some(LOBBY_URL), LOBBY_URL)] {
+        let opts = RunExternalOptions {
+            url: explicit.map(str::to_string),
+            config: Some(cfg.clone()),
+            max_matches: Some(1),
+            ..Default::default()
+        };
+        let (transport, calls) = install(vec![Some(server_hello_lobby()), Some(matched())], None);
+        run(CollectBot::default, opts, transport).await.unwrap();
+        assert_eq!(calls.lobby_urls.lock().unwrap()[0], expected);
+        assert_eq!(calls.lobby_sent.lock().unwrap()[0]["token"], "cz_extbot_x");
+    }
+}
+
+#[tokio::test]
+async fn test_explicit_bot_id_wins_over_the_config() {
+    let opts = RunExternalOptions {
+        bot_id: Some(BOT_ID.to_string()),
+        env: Some(EnvName::Staging),
+        config: Some(ChipzenConfig {
+            token: Some("cz_extbot_x".to_string()),
+            bot_id: Some("9b2d7c10-5e4f-4a3b-8c6d-0123456789ab".to_string()),
+            ..Default::default()
+        }),
+        max_matches: Some(1),
+        ..Default::default()
+    };
+    let (transport, calls) = install(vec![Some(server_hello_lobby()), Some(matched())], None);
+    run(CollectBot::default, opts, transport).await.unwrap();
+    assert_eq!(
+        calls.lobby_urls.lock().unwrap()[0],
+        format!("wss://staging.chipzen.ai/ws/external/bot/{BOT_ID}")
     );
 }
 

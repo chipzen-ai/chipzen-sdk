@@ -33,7 +33,9 @@ this release does not know are ignored (LAYER2-COMMON section 3, rule 5).
 from __future__ import annotations
 
 import dataclasses
+import math
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -93,6 +95,7 @@ UCI_MOVE = re.compile(r"[a-h][1-8][a-h][1-8][qrbn]?")
 
 #: The Layer 1 ``turn_request`` envelope fields a :class:`ChessState` carries.
 _ENVELOPE = ("request_id", "seat", "timeout_ms", "valid_actions")
+_NOT_ON_THE_WIRE = ("game_config", "_arrived_at")
 
 
 class ChessStateParseError(StateParseError):
@@ -225,15 +228,47 @@ class ChessGameConfig:
         return cls.from_dict(config)
 
 
+class _AnswerClock:
+    """:meth:`time_left_ms` of a chess and a Fog of War state."""
+
+    __slots__ = ()
+
+    timeout_ms: int
+    _arrived_at: float
+
+    def time_left_ms(self) -> int:
+        """How much of ``timeout_ms`` is left now, in whole milliseconds, never below 0.
+
+        That is what is left of the free window and your bank together, counted
+        on a monotonic clock from when the SDK received this request. A request
+        sent again after a reconnect counts from its new arrival. The network's
+        way there and back is not in it: the server's count started when it sent
+        the request, and runs until your answer is there. A request that comes in
+        while one of your hooks blocks the SDK is only seen after the hook, and
+        the value is then too high by that wait.
+
+        The bot's ``send_margin_ms`` (150 by default) **is** in it: the SDK
+        stops waiting for ``choose_move`` when that much is left, and sends the
+        fallback move. So stop a search well above ``send_margin_ms``, not at 0.
+        To keep your bank, stop above ``clock.my_bank_ms + send_margin_ms``.
+
+        A state that did not come from a match (parsed or built in a test, or
+        by ``chipzen validate``) counts from when it was made. A copy made with
+        ``dataclasses.replace`` keeps the count of the original.
+        """
+        elapsed_ms = (time.monotonic() - self._arrived_at) * 1000.0
+        return max(math.floor(self.timeout_ms - elapsed_ms), 0)
+
+
 @dataclass(frozen=True, slots=True)
-class ChessState:
+class ChessState(_AnswerClock):
     """One ``move`` request (standard chess).
 
     Envelope attributes (Layer 1):
         request_id: Echo it in the ``turn_action`` (the SDK does).
         seat: The receiving seat. **Not your colour**: read :attr:`side`.
         timeout_ms: The whole time the server waits for this answer:
-            ``clock.window_ms + clock.my_bank_ms``.
+            ``clock.window_ms + clock.my_bank_ms``. See also :meth:`time_left_ms`.
         valid_actions: Always ``["move"]``.
 
     State attributes (Layer 2):
@@ -282,6 +317,10 @@ class ChessState:
     game_config: ChessGameConfig | None = dataclasses.field(
         default=None, kw_only=True, compare=False, repr=False
     )
+    # time.monotonic() when the request arrived, or when the state was made.
+    _arrived_at: float = dataclasses.field(
+        default_factory=lambda: time.monotonic(), kw_only=True, compare=False, repr=False
+    )
 
     @property
     def own_moves_left(self) -> int | None:
@@ -320,7 +359,7 @@ class ChessState:
         """Return the ``turn_request.state`` payload this state was parsed from."""
         out: dict[str, Any] = {}
         for f in dataclasses.fields(self):
-            if f.name in _ENVELOPE or f.name == "game_config":
+            if f.name in _ENVELOPE or f.name in _NOT_ON_THE_WIRE:
                 continue
             value = getattr(self, f.name)
             out[f.name] = value.to_dict() if isinstance(value, ChessClock) else _to_wire(value)

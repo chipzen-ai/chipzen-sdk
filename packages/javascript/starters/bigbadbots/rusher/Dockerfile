@@ -10,8 +10,8 @@
 # See https://github.com/chipzen-ai/chipzen-sdk/blob/main/packages/javascript/IP-PROTECTION.md
 # for what this protects (and what it doesn't).
 #
-# Build:   docker build --platform linux/amd64 -t my-bigbadbots-bot:test .
-# Export:  docker save my-bigbadbots-bot:test | gzip > my-bigbadbots-bot.tar.gz
+# Build:   docker build --platform linux/amd64 -t my-bot:v1 .
+# Export:  docker save my-bot:v1 | gzip > my-bot.tar.gz
 #
 # Build context for this directory should be small (bot.js + package.json +
 # log_cap.py + this file). The .dockerignore alongside this file keeps
@@ -37,7 +37,7 @@ WORKDIR /build
 # keep the build context narrow so the .dockerignore is the only allowlist.
 COPY package.json bot.js ./
 
-# Resolve @chipzen-ai/bot (Big Bad Bots support is in 0.4.0 and later; the starter pins ^0.8.0) + ws so
+# Resolve @chipzen-ai/bot (Big Bad Bots support is in 0.4.0 and later; the starter pins ^0.8.0 || ^0.9.0) + ws so
 # `bun build` can bundle them. No lockfile is committed; the registry pin in
 # package.json is enough for a fresh install at build time.
 RUN bun install --production

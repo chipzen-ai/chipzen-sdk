@@ -7,7 +7,6 @@
 //! check of `chipzen-sdk validate` fails a bot that wrote it.
 
 use std::cell::Cell;
-use std::io::Write;
 use std::sync::Once;
 
 /// How the line starts. The package check of all three SDKs looks for this text.
@@ -27,11 +26,24 @@ const SECRET_LENGTH: usize = 8;
 /// Folders, which belong in a message such as "No such file".
 const NOT_SECRET: &[&str] = &["HOME", "PWD", "OLDPWD"];
 
+/// `eprintln!` that does not panic when stderr is closed. The library logs with
+/// nothing else: a panic on a log line ends the match, and in the lobby all of
+/// them. `lib.rs` denies the clippy lints for the usual macros.
+macro_rules! log_line {
+    ($($text:tt)*) => {{
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), $($text)*);
+    }};
+}
+pub(crate) use log_line;
+
 /// Reports the answers the SDK replaced, on one connection.
 pub(crate) struct ReplacedAnswers {
     /// The token and the values of the environment, longest first.
     secrets: Vec<String>,
     pub(crate) count: u64,
+    /// Why the first action that was not on offer was replaced. `None`: there was none.
+    pub(crate) not_offered: Option<String>,
 }
 
 impl ReplacedAnswers {
@@ -54,7 +66,11 @@ impl ReplacedAnswers {
             .collect();
         secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
         secrets.dedup();
-        Self { secrets, count: 0 }
+        Self {
+            secrets,
+            count: 0,
+            not_offered: None,
+        }
     }
 
     /// Whether the panic message of the next decision should still be printed.
@@ -65,8 +81,7 @@ impl ReplacedAnswers {
     /// Write the line, unless this connection has written enough of them.
     pub(crate) fn report(&mut self, reason: &str, sent: &str) {
         if let Some(line) = self.line(reason, sent) {
-            // Not `eprintln!`, which panics when stderr is closed.
-            let _ = writeln!(std::io::stderr(), "{line}");
+            log_line!("{line}");
         }
     }
 

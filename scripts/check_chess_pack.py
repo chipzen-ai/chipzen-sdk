@@ -42,20 +42,25 @@ def check(condition: bool, what: str) -> None:
     print(f"ok: {what}")
 
 
+def recorded_answers() -> str:
+    """The table for ``chess_pack_engine.c``: a legal move for every recorded position."""
+    rows = []
+    for pair in load_fixtures()["pairs"]:
+        state = pair["request"]["state"]
+        position = f"position fen {state['start_fen']}"
+        if state["moves"]:
+            position += " moves " + " ".join(state["moves"])
+        rows.append(f"{position}\t{state['legal_moves'][-1]}\n")
+    return "".join(rows)
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary) / "my engines"
         folder.mkdir()
 
-        rows = []
-        for pair in load_fixtures()["pairs"]:
-            state = pair["request"]["state"]
-            position = f"position fen {state['start_fen']}"
-            if state["moves"]:
-                position += " moves " + " ".join(state["moves"])
-            rows.append(f"{position}\t{state['legal_moves'][-1]}\n")
         table = folder / "table.txt"
-        table.write_text("".join(rows), encoding="utf-8")
+        table.write_text(recorded_answers(), encoding="utf-8")
 
         engine = folder / "table-engine"
         run("gcc", "-O1", "-o", engine, SOURCE)

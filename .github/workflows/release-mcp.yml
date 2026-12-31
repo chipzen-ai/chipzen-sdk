@@ -62,6 +62,8 @@ jobs:
         run: pip install --upgrade build
       - name: Build sdist + wheel
         working-directory: packages/mcp
+        # Without --wheel: the wheel is then built from the sdist, which has the
+        # licence beside pyproject.toml.
         run: python -m build --outdir dist/
       - name: Sanity-check produced artifacts
         working-directory: packages/mcp

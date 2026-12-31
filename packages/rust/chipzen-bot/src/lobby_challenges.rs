@@ -9,8 +9,9 @@
 //!
 //! Mirrors the Python SDK's `chipzen.lobby_challenges`.
 
-use crate::bot::Bot;
 use crate::client::panic_message;
+use crate::play::AnyBot;
+use crate::replaced::log_line;
 use futures_util::future::BoxFuture;
 use futures_util::FutureExt;
 use serde_json::{json, Value};
@@ -47,15 +48,28 @@ pub struct InboundChallenge {
     pub challenger_rating: Option<f64>,
     /// The game the match will be played under.
     pub game_type: String,
-    /// Whether the match will be rated.
+    /// Whether the match will be rated. `false` for a challenge from another bot
+    /// of your own account.
     pub rated: bool,
-    /// The time per decision in the match.
-    pub decision_timeout_ms: u64,
+    /// The time per decision in the match. `None` for a game played on a rule set
+    /// with its own clock (chess, for example): the fields from `rule_set_id` on
+    /// describe that clock.
+    pub decision_timeout_ms: Option<u64>,
     /// Seconds left to answer when the challenge arrived.
     pub expires_in_seconds: f64,
     /// The platform already accepted it for the bot's owner. Always `false` in
     /// the hook, which such a challenge never reaches.
     pub auto_accepted: bool,
+    /// The rule set of the match, for a game with its own clock. `None` for every
+    /// other game, and so are the three below.
+    pub rule_set_id: Option<String>,
+    /// The free time for each move, in ms. `None` when the rule set has no such
+    /// limit, as for the two below.
+    pub window_ms: Option<u64>,
+    /// Each player's reserve time for the whole match, in ms.
+    pub bank_ms: Option<u64>,
+    /// The most moves, both players counted, before the match is ended.
+    pub ply_cap: Option<u64>,
 }
 
 impl InboundChallenge {
@@ -70,6 +84,14 @@ impl InboundChallenge {
                 .as_f64()
                 .ok_or_else(|| format!("{key} must be a number"))
         };
+        let rule_set_id = text("rule_set_id").ok();
+        // Without a rule set the clock fields say nothing either.
+        let own_clock = rule_set_id.is_some();
+        let limit = |key: &str| match frame[key] {
+            _ if !own_clock => Ok(None),
+            Value::Null => Ok(None),
+            _ => number(key).map(|value| Some(value as u64)),
+        };
         Ok(Self {
             challenge_id: text("challenge_id")?,
             source: text("source")?,
@@ -81,9 +103,18 @@ impl InboundChallenge {
             },
             game_type: text("game_type").unwrap_or_else(|_| DEFAULT_GAME_TYPE.to_string()),
             rated: frame["rated"].as_bool().ok_or("rated must be a boolean")?,
-            decision_timeout_ms: number("decision_timeout_ms")? as u64,
+            // Only a rule set, which brings its own clock, may stand in for it.
+            decision_timeout_ms: if own_clock {
+                limit("decision_timeout_ms")?
+            } else {
+                Some(number("decision_timeout_ms")? as u64)
+            },
             expires_in_seconds: number("expires_in_seconds")?,
             auto_accepted: frame["auto_accepted"].as_bool().unwrap_or(false),
+            rule_set_id,
+            window_ms: limit("window_ms")?,
+            bank_ms: limit("bank_ms")?,
+            ply_cap: limit("ply_cap")?,
         })
     }
 }
@@ -91,7 +122,7 @@ impl InboundChallenge {
 /// One call for the bot that answers challenges.
 enum Job {
     Challenge {
-        challenge: InboundChallenge,
+        challenge: Box<InboundChallenge>,
         /// When nobody waits for the answer any more.
         deadline: Instant,
         /// The answer, or the message of a panic.
@@ -111,7 +142,7 @@ pub(crate) struct ChallengeDesk {
 }
 
 impl ChallengeDesk {
-    pub(crate) fn new<B: Bot>(mut bot: B) -> Self {
+    pub(crate) fn new<B: AnyBot>(mut bot: B) -> Self {
         let (jobs, inbox) = mpsc::channel();
         // Ends when the desk is dropped.
         std::thread::spawn(move || {
@@ -133,7 +164,7 @@ impl ChallengeDesk {
                         let done =
                             catch_unwind(AssertUnwindSafe(|| bot.on_challenge_update(&frame)));
                         if let Err(payload) = done {
-                            eprintln!(
+                            log_line!(
                                 "chipzen-sdk: lobby: on_challenge_update panicked: {}",
                                 panic_message(payload.as_ref())
                             );
@@ -152,16 +183,20 @@ impl ChallengeDesk {
         match frame["type"].as_str() {
             Some("challenge_received") => self.received(&frame),
             Some("challenge_answer_result") => {
-                eprintln!(
+                log_line!(
                     "chipzen-sdk: lobby: challenge {}: answer {} (error_code={})",
-                    frame["challenge_id"], frame["status"], frame["error_code"]
+                    frame["challenge_id"],
+                    frame["status"],
+                    frame["error_code"]
                 );
                 None
             }
             Some("challenge_update") => {
-                eprintln!(
+                log_line!(
                     "chipzen-sdk: lobby: challenge {} you sent: {} ({})",
-                    frame["challenge_id"], frame["status"], frame["detail"]
+                    frame["challenge_id"],
+                    frame["status"],
+                    frame["detail"]
                 );
                 let _ = self.jobs.send(Job::Update(frame));
                 None
@@ -174,13 +209,13 @@ impl ChallengeDesk {
         let challenge = match InboundChallenge::parse(frame) {
             Ok(challenge) => challenge,
             Err(why) => {
-                eprintln!("chipzen-sdk: lobby: ignoring an unreadable challenge: {why}");
+                log_line!("chipzen-sdk: lobby: ignoring an unreadable challenge: {why}");
                 return None;
             }
         };
         let id = challenge.challenge_id.clone();
         // `{:?}`: the name is another user's text, so escape control characters.
-        eprintln!(
+        log_line!(
             "chipzen-sdk: lobby: challenge {id:?} from {:?} (game {:?}, rated={}, \
              auto_accepted={})",
             challenge.challenger_name,
@@ -192,12 +227,12 @@ impl ChallengeDesk {
             return None;
         }
         let Some(limit) = hook_time(challenge.expires_in_seconds) else {
-            eprintln!("chipzen-sdk: lobby: challenge {id:?}: no time left to answer");
+            log_line!("chipzen-sdk: lobby: challenge {id:?}: no time left to answer");
             return None;
         };
         let (reply, answer) = oneshot::channel();
         let _ = self.jobs.send(Job::Challenge {
-            challenge,
+            challenge: Box::new(challenge),
             deadline: Instant::now() + limit,
             reply,
         });
@@ -209,11 +244,11 @@ impl ChallengeDesk {
                     Ok(Ok(Ok(Some(true)))) => "challenge_accept",
                     Ok(Ok(Ok(Some(false)))) => "challenge_decline",
                     Ok(Ok(Ok(None))) => {
-                        eprintln!("chipzen-sdk: lobby: challenge {id:?}: left unanswered");
+                        log_line!("chipzen-sdk: lobby: challenge {id:?}: left unanswered");
                         return None;
                     }
                     Ok(Ok(Err(panic))) => {
-                        eprintln!(
+                        log_line!(
                             "chipzen-sdk: lobby: challenge {id:?}: on_challenge panicked: \
                              {panic}; not answering"
                         );
@@ -221,7 +256,7 @@ impl ChallengeDesk {
                     }
                     // Too late, or the bot's thread skipped it for that reason.
                     Err(_) | Ok(Err(_)) => {
-                        eprintln!(
+                        log_line!(
                             "chipzen-sdk: lobby: challenge {id:?}: on_challenge gave no answer \
                              within {:.1}s; not answering",
                             limit.as_secs_f64()

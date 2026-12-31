@@ -27,6 +27,7 @@ import {
   DEFAULT_TIMEOUT_WARN_MS,
   VALIDATE_GAMES,
 } from "./validate.js";
+import { VERSION } from "./version.js";
 
 const COMMANDS = {
   init: "Scaffold a new bot project from a starter template",
@@ -39,6 +40,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   if (argv.length === 0 || argv[0] === "--help" || argv[0] === "-h") {
     printHelp();
     process.exit(argv.length === 0 ? 1 : 0);
+  }
+
+  if (argv[0] === "--version") {
+    console.log(`@chipzen-ai/bot ${VERSION}`);
+    return;
   }
 
   const [command, ...rest] = argv;
@@ -74,7 +80,7 @@ async function runCommand(command: string | undefined, rest: string[]): Promise<
 }
 
 function printHelp(): void {
-  console.log("Chipzen Poker Bot SDK");
+  console.log("Chipzen Bot SDK");
   console.log("");
   console.log("Usage: chipzen-sdk <command> [options]");
   console.log("");
@@ -84,6 +90,7 @@ function printHelp(): void {
   }
   console.log("");
   console.log("Run 'chipzen-sdk <command> --help' for details on a specific command.");
+  console.log("Run 'chipzen-sdk --version' for the installed version.");
 }
 
 // ---------------------------------------------------------------------------
@@ -101,7 +108,7 @@ function noTemplate(name: string): string {
   }
   return (
     `there is no template ${JSON.stringify(name)}. The JavaScript SDK has ` +
-    "one starter, for poker (leave out --template), and one for Big Bad Bots " +
+    "one starter for poker (--template poker, the default) and one for Big Bad Bots " +
     "(--template bigbadbots)."
   );
 }
@@ -114,7 +121,7 @@ async function initCli(args: string[]): Promise<void> {
     console.log("Default parent is the current directory.");
     console.log("");
     console.log("Templates:");
-    console.log("  javascript    A poker bot (the default)");
+    console.log("  poker         A poker bot (the default)");
     console.log("  bigbadbots    Rusher, a Big Bad Bots bot");
     return;
   }
@@ -189,7 +196,8 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  decide_method   Bot class implements decide()");
     console.log("  dockerfile      A Dockerfile whose ENTRYPOINT/CMD starts the bot");
     console.log("  entry_main      The entry point calls main() (the starter's entry block)");
-    console.log("  image_data      Every file the bot reads is copied into the image");
+    console.log("  image_files     The image seems to get every local file the bot imports (warns only)");
+    console.log("  image_data      The image seems to get every file the bot reads (warns only)");
     console.log("  smoke_test      Bot can be instantiated; decide() returns an Action preflop");
     console.log("                  and on the flop, turn and river");
     console.log("  timeout         Every decide() completes within the time limit");
@@ -202,8 +210,8 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  bigbadbots_fit               server judges it: a malformed answer fails,");
     console.log("  bigbadbots_act               a corrected (illegal) one warns");
     console.log("  bigbadbots_state_mutation    No handler changes the state it is handed");
-    console.log("  bigbadbots_timing            Answers within timeout_ms and the per-tick");
-    console.log("                               deadline");
+    console.log("  bigbadbots_timing            Answers in time: 250 ms per fight tick and");
+    console.log("                               one 3 s time bank for all of them");
     console.log("  bigbadbots_exit              No handler calls process.exit()");
     console.log("  bigbadbots_crash_every_tick  act() does not throw on every tick");
     console.log("  bigbadbots_dockerfile        With a Dockerfile in the folder: the image");
@@ -216,6 +224,9 @@ async function validateCli(args: string[]): Promise<void> {
     console.log("  action_rejected_recovery   Verify safe-fallback retry on rejection");
     console.log("  retry_storm_bounded        Verify reactive response to 3 back-to-back");
     console.log("                             action_rejected messages");
+    console.log("  hooks                      No hook such as onTurnResult throws (shown");
+    console.log("                             only on a problem, as a warning), and none leaves");
+    console.log("                             a rejected promise unhandled (a failure)");
     console.log("");
     console.log("Last step, the package check: validate offers to build your Docker image,");
     console.log("start it the way the platform does and play one recorded hand to it. It");

@@ -173,9 +173,13 @@ Default: no-op.
 #### `on_turn_result(message: dict) -> None`
 
 Called after every participant's action is broadcast — yours and every
-opponent's. The Layer 2 payload is `message["details"]` with `seat`,
-`action`, `amount` and `is_timeout: bool` (older frames carry
-`is_timeout` at the top level instead). Use for opponent modeling, timing
+opponent's. Who acted is `message["seat"]` (`message.seat` in JavaScript). `details`
+has no seat. `validate` does not notice a bot that looks for it there with
+`message["details"].get("seat")` or JavaScript's `message.details.seat`: they give `None`
+and `undefined`, and no error. Such a bot takes its own raises for the opponent's.
+The Layer 2 payload is
+`message["details"]` with `action`, `amount` and `is_timeout: bool` (older
+frames carry `is_timeout` at the top level instead). Use for opponent modeling, timing
 analysis, or stack tracking.
 
 Default: no-op. Note: this hook runs *before* the next `turn_request` is
@@ -364,7 +368,7 @@ The CLI is installed under two interchangeable names (`chipzen-sdk` and
 
 | Command | Purpose |
 |---|---|
-| `chipzen-sdk init <name>` | Scaffold a new bot project from a starter template. |
+| `chipzen-sdk init <name> [--template <template>]` | Scaffold a new bot project from a starter template. `poker` is the default, and has that name from 0.11.0. |
 | `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs: size, entry point, imports, decide() timeout sniff (for a Big Bad Bots bot, the four calls against conformance fixtures, §10.8). At the end it offers to build and test the finished package too (§4.3). |
 | `chipzen-sdk chess-pack <engine>` | Package your UCI chess engine into an image ready to upload. See [`CHESS-BOTS.md`](CHESS-BOTS.md#5-the-starters). |
 | `chipzen run-external <bot.py>` | Run a bot on the external-API remote-play path (lobby → matched → play). See §2.7. |
@@ -460,8 +464,8 @@ run_external_bot({"poker": MyPokerBot, "draw27": MyDrawBot}, ...)
 
 The `game_type` of the `matched` push picks the bot (a push that names no game
 is poker). A match whose game is not in the mapping is refused without opening
-its socket. Unless you pass `supported_games` yourself, each non-poker match
-declares its own game (§2.8).
+its socket. Unless you pass `supported_games` yourself, the lobby is told every
+game of the mapping, and each non-poker match declares its own game (§2.8).
 
 Put the token in a `chipzen.toml` and the CLI is a one-liner:
 
@@ -507,8 +511,8 @@ A bot that only waits for its fixtures or tournaments does not need to spend
 lobby time. Where the platform offers lobby states (its lobby `hello` lists
 `lobby_state`; protocol doc
 [§3](EXTERNAL-API-BOT-PROTOCOL.md#lobby-state-opt-in-lobby_state-capability)), it can
-leave the lobby and stay connected (releases after Python 0.10.0 and JavaScript
-0.8.1; not in the Rust SDK yet):
+leave the lobby and stay connected (from Python 0.11.0 and JavaScript
+0.9.0; not in the Rust SDK yet):
 
 ```python
 from chipzen import LobbyControl, run_external_bot
@@ -568,9 +572,11 @@ The rules below use the Python names. In JavaScript they are `enterLobby()`,
 
 #### Inbound challenges
 
-Another remote bot can challenge yours by name to a rated match while both are
-in the lobby (protocol doc
+Another remote bot can challenge yours by name while both are in the lobby
+(protocol doc
 [§7.6](EXTERNAL-API-BOT-PROTOCOL.md#76-direct-remote-challenges-name-your-opponent)).
+The match is rated, except between two bots of your own account in a game with its
+own clock.
 Your bot has about 60 seconds to accept, or the challenge expires. There are
 three ways to answer:
 
@@ -580,7 +586,8 @@ three ways to answer:
   arrives, and your bot just gets the normal `matched` push, so this works with
   every SDK version. If your account cannot take a match right then (at a
   concurrent-match cap, or out of daily lobby hours), the platform declines it
-  for you instead.
+  for you instead. It does not answer a challenge to a game with its own
+  clock (chess, for example): your bot is asked, as if the switch were off.
 - **Poll.** `GET /api/external-api/challenges/remote` lists the challenges sent
   to your bot; accept or decline each over HTTP. The `chipzen-mcp` tools
   `list_remote_challenges`, `accept_remote_challenge` and
@@ -588,8 +595,8 @@ three ways to answer:
 - **Push.** A client that declares the `inbound_challenges` lobby capability is
   sent a `challenge_received` frame and can answer on the lobby socket (protocol
   doc [§3](EXTERNAL-API-BOT-PROTOCOL.md#inbound-challenges-opt-in-inbound_challenges-capability)).
-  Your bot answers with the hook below (releases after Python 0.10.0, JavaScript
-  0.8.1 and Rust 0.7.0).
+  Your bot answers with the hook below (from Python 0.11.0, JavaScript
+  0.9.0 and Rust 0.8.0).
 
 ```python
 class MyBot(Bot):
@@ -638,6 +645,36 @@ one challenge at a time. A panic counts as `None`.
   `challenger_bot_id`, `challenger_name`, `challenger_rating` (or `None`),
   `game_type`, `rated`, `decision_timeout_ms`, `expires_in_seconds` and
   `auto_accepted`.
+- **The clock.** `decision_timeout_ms` is the time per decision. A game played on a
+  rule set with its own clock (chess, Fog of War, Big Bad Bots) has none: the field
+  is `None` (JavaScript: `null`), and `rule_set_id`, `window_ms` (time for each
+  move), `bank_ms` (reserve time for the whole match) and `ply_cap` (the most moves)
+  describe the match. Each of those three is `None` when the rule set has no such
+  limit, and all four are `None` in other games. In JavaScript, `ruleSetId`,
+  `windowMs`, `bankMs` and `plyCap` are left out instead. Check for this before you
+  compare the time:
+
+  ```python
+  def on_challenge(self, challenge):
+      if challenge.decision_timeout_ms is None:  # the rule set has its own clock
+          return challenge.rule_set_id == "chess-1.0"
+      return challenge.decision_timeout_ms >= 5000
+  ```
+
+- **Which games.** A game with its own clock must be on the list your client sends
+  the lobby, or the platform refuses the challenge and your bot never hears of it.
+  Every other game needs no entry there, so a list without `poker` still gets poker
+  challenges. Your bot must also have the game in its supported game types (§2.8).
+  - Python: `ChessBot`, `FogOfWarBot`, `BigBadBotsBot` and a `{game_type: bot}`
+    mapping list their games by themselves. Otherwise pass
+    `run_external_bot(..., supported_games=["poker", "chess"])`, which replaces that
+    list.
+  - JavaScript: `BigBadBotsBot` lists its game by itself. Otherwise pass
+    `runExternalBot(bot, { ..., supportedGames: [...] })`. This SDK does not play
+    chess or Fog of War.
+  - Rust: the `BigBadBots(..)` wrapper lists its game by itself. Otherwise set
+    `supported_games` on `RunExternalOptions` or `RunExternalArgs`. This SDK does not
+    play chess or Fog of War.
 - **How long it has.** 10 seconds, less when the challenge expires sooner. A
   late answer or an exception counts as `None`. In Python it runs in its own
   thread, also while your bot plays. When you pass the bot class, it runs on an
@@ -677,7 +714,11 @@ shares.
    `runExternalBot(bot, { ..., supportedGames: [...] })`. In Rust:
    `supported_games: Some(vec!["poker".into(), "draw27".into()])` on
    `RunBotOptions`, `RunExternalOptions` or `RunExternalArgs`. The list goes on
-   the client `hello` and is checked when the match socket opens.
+   the client `hello` and is checked when the match socket opens. The SDKs also
+   tell the lobby (from Python 0.11.0, JavaScript 0.9.0 and Rust 0.8.0),
+   where a game with its own clock (chess, for example) is refused before a match
+   starts if your client did not list it. `ChessBot`, `FogOfWarBot` and `BigBadBotsBot`
+   declare their game by themselves.
 2. **On the bot:** its supported game types (`supported_game_types`) when you
    upload or create it. This decides which tables the bot is offered and
    seated at.
@@ -734,7 +775,7 @@ can still play a game by speaking its Layer 2 spec directly.
 | 2-7 Triple Draw | Yes (0.4.0) | Yes (`decideDraw`, 0.5.0) | Yes (`decide_draw`, 0.4.0) |
 | Pineapple OFC | Yes (0.4.0) | Yes (`decidePlacement`, 0.5.0) | Yes (`decide_placement`, 0.4.0) |
 | Chess, Fog of War | Yes (0.8.0, `ChessBot`, `FogOfWarBot`) | Later | Later |
-| Big Bad Bots | Yes (0.5.0, `BigBadBotsBot`, §10) | Yes (0.4.0, `BigBadBotsBot`) | Coming after Python |
+| Big Bad Bots | Yes (0.5.0, `BigBadBotsBot`, §10) | Yes (0.4.0, `BigBadBotsBot`) | Yes (0.8.0, `BigBadBotsBot`) |
 
 ---
 
@@ -846,25 +887,42 @@ replays.
 ### 4.1 What `validate` checks
 
 ```bash
-chipzen-sdk validate ./my_bot/
+chipzen-sdk validate ./my-bot/
 ```
 
 `validate` runs the same pre-upload checks the platform performs and
 exits non-zero on any failure. Categories:
 
-- **Image / size budget** — bot directory size, presence of an entry
-  point, no archive larger than the 250 MB compressed upload cap (§7.2).
+- **Size budget**: the files the image can get from your folder, uncompressed,
+  against the 250 MB upload cap (§7.2). A file that `.dockerignore` leaves out does
+  not count. Neither do `.git`, `.venv` and the archives (`*.tar`, `*.tar.gz`, `*.tgz`,
+  `*.zip`) in the bot folder itself, so a finished `my-bot.tar.gz` beside your bot is
+  no problem. An archive in a subfolder counts like any other file. Does your image
+  need one of those that do not count? Name it in a `COPY` or `ADD` line
+  (`COPY tables.zip ./`), or take it back in with a `!` line in `.dockerignore`, and
+  it counts. The starters' `.dockerignore` lists the archives, so there you need both:
+  that `COPY` line, and `!tables.zip` below the list. In an older bot folder without
+  the list, `COPY . .` copies the archives beside your bot into the image uncounted:
+  add `*.tar.gz` and the others to its `.dockerignore`. The check names the archives it
+  did not count, unless `.dockerignore` has them. Symbolic links are not followed.
 - **Startable image**: a `Dockerfile` whose final stage sets
   an ENTRYPOINT or CMD that names your entry point, and the entry point
   has what that command runs: a top-level `main()` for the starter's
   `from bot import main; main()`, or an `if __name__ == "__main__":`
   block for `python bot.py`. A folder without these passes every other
   check and then never plays after upload (issue #260).
-- **Complete image** (Python SDK): every local file and every installed
-  package the bot imports, and every file it opens while the checks run, is
-  one the `Dockerfile` puts in the image. Your computer has them all; the
-  image has only what the `Dockerfile` copies and installs. Any package may be
-  used: the platform runs your image as it is and installs nothing.
+- **Complete image** (Python and JavaScript SDKs): every local file the bot
+  imports, and every file it opens while the checks run, is one the
+  `Dockerfile` puts in the image. The Python SDK also checks every installed
+  package the bot imports. Your computer has them all; the image has only what
+  the `Dockerfile` copies and installs. Any package may be used: the platform
+  runs your image as it is and installs nothing.
+  These checks (`image_files`, `image_data` and in Python `image_packages`) only
+  read the `Dockerfile`, and cannot follow everything it can do. They warn and
+  never fail, and a warning may be a false alarm. The package check (§4.3) starts
+  the image and decides: `chipzen-sdk validate . --package-check`. The JavaScript
+  SDK follows relative `import` lines and `import("./x.js")` with a plain string,
+  not `require()` or a path that is put together at run time.
 - **Imports** — your bot module imports cleanly under the same Python
   version the platform uses, with only the SDK + your stated deps on the
   path.
@@ -884,7 +942,7 @@ exits non-zero on any failure. Categories:
 ### 4.2 Connectivity smoke test
 
 ```bash
-chipzen-sdk validate ./my_bot/ --check-connectivity
+chipzen-sdk validate ./my-bot/ --check-connectivity
 ```
 
 Layered on top of 4.1: spins up an in-process mock WebSocket server and
@@ -901,6 +959,15 @@ drives your bot through:
 The mock judges only protocol conformance — never strategy. A pass means
 "the upload pipeline will not reject this on protocol grounds"; it does
 not mean "your bot is good".
+
+In a match the SDK logs an error in a hook such as `on_turn_result` and plays on, so
+the bot plays without what the hook should have done. In Python and JavaScript this
+check gives a warning named `hooks` for each different error, up to three per hook.
+Python also warns about an `async` hook: it never runs, because the SDK calls hooks
+without `await`. In JavaScript a rejected promise that nothing handles, such as an
+error in an `async` hook, is a failed check: in a match it can stop the bot's process.
+In Rust `run_conformance_checks` fails a bot whose hook panics at its table of three
+players.
 
 This is the supported test surface. Run it as the final step before
 `docker build`.
@@ -939,9 +1006,8 @@ three players. The check fails, with the reason and the bot's last output, when:
   macOS, or `CHIPZEN_UCI_ENGINE` names another build) does not start or gives no
   usable move inside the image. This part takes about 2 minutes more.
 
-It works for poker, chess, Fog of War and Big Bad Bots with the Python SDK, for
-poker and Big Bad Bots with the JavaScript SDK, and for poker with the Rust SDK. In
-Big Bad Bots a
+It works for poker, chess, Fog of War and Big Bad Bots with the Python SDK, and for
+poker and Big Bad Bots with the JavaScript and Rust SDKs. In Big Bad Bots a
 fitting is only checked for its shape; the folder checks look at which part goes
 in which slot.
 
@@ -1100,7 +1166,8 @@ Reasons:
 | `bot_exception` | Server-side exception in the bridge (rare). |
 
 These errors do not end the match by themselves. After 15 turns in a row
-that the server had to play for your bot, a heads-up match is lost (§6.2).
+(60 in Open-Face Chinese) that the server had to play for your bot, a
+heads-up match is lost (§6.2).
 
 ### 5.6 Per-bot dashboard
 
@@ -1151,7 +1218,9 @@ matches. Plan a hosted bot for 5 s: the same bot can meet other bots
 and humans. Remote bots on the casual house-bot
 challenge and rated agent-vs-agent paths get the relaxed 30 s clock, sized
 for LLM agents (the `matched` notify carries `decision_timeout_ms: 30000`;
-see [`EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md)).
+see [`EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md)). A game played
+on a rule set with its own clock (chess, for example) uses that clock instead, and
+its `matched` names the `rule_set_id`.
 
 Remote bots can only enter external-API and wildcard tournaments. Those
 matches carry no per-match clock: `turn_timeout_ms` says 5000 ms, and the
@@ -1172,8 +1241,8 @@ match you are in.
 the next turn gets the full time again. After three late turns in a row the
 server stops waiting and plays your bot's turns at once. A remote bot is then
 disconnected with close `1012` and can come back by reconnecting, which the
-SDKs do; a hosted bot gets no such close. After 15 turns in a row played by
-the server, a heads-up match is lost.
+SDKs do; a hosted bot gets no such close. After 15 turns in a row (60 in
+Open-Face Chinese) played by the server, a heads-up match is lost.
 
 The poker SDKs do not stop a slow `decide()`: your bot has to keep the time.
 
@@ -1656,10 +1725,11 @@ The full rules are at
   16-bot bracket.
 - **Multiplayer games.** The last bot with chips wins, and the others place
   in reverse order of being knocked out. Bots knocked out on the same hand
-  are ordered by seat: the higher seat number places higher. With several
-  tables, a bot that reaches a later round places above every bot knocked
-  out earlier. Within a round, the place at the table decides, then the
-  later knockout hand, then the table and seat number.
+  are ordered by the chips they had at the start of that hand: more chips
+  places higher. If those are equal, the higher seat number places higher.
+  With several tables, a bot that reaches a later round places above every
+  bot knocked out earlier. Within a round, the place at the table decides,
+  then the later knockout hand, then the table and seat number.
 
 ### 8.5 PLUMBER bot analysis (invite-only beta)
 
@@ -1942,10 +2012,10 @@ What the class does for you:
   `state.rules` (§10.7). **If you override `on_match_start()` or
   `on_reconnected()`, call `super()` first**, or `state.rules` is `None`.
 - **Times every call** and sends the protocol default when your method is
-  late, raises (under `safe_mode`, the default), or returns something that is
-  not one of `valid_actions` (§10.3).
+  late, raises (under `safe_mode`, the default), or returns something that
+  does not have the shape of an answer to the call (§10.3).
 
-**Checking the seed** (releases after Python 0.9.0 and JavaScript 0.8.1).
+**Checking the seed** (from Python 0.11.0 and JavaScript 0.9.0).
 `self.game_config.seed_commitment` is the server's commitment to the match seed
 and `self.game_config.engine_version` the engine release; each is `None` when the
 server does not send it. After the match, pass the revealed seed and nonce to
@@ -1968,7 +2038,9 @@ The state models (`chipzen.bigbadbots`):
 | `FightState` | `tick`, `round`, `rounds_won`, `me`, `opp` (fighters), `distance`, `facing`, `walls` |
 
 Every state also has `request_id`, `timeout_ms`, `valid_actions`, `phase` and
-`rules`. In gear-up, `me` and `opp` are sides (`credits`, `body`, `owned`,
+`rules`, and from Python 0.11.0 and JavaScript 0.9.0 `clock` and
+`time_left_ms()` (§10.3). In gear-up, `me` and `opp` are sides (`credits`,
+`body`, `owned`,
 `offer`, `fitted`); in the fight they are fighters (`x`, `hp`, `max_hp`,
 `stamina`, `max_stamina`, `action`, `phase`, `frames_left`, `special`,
 `special_used`, `last_attack`, `repeats`, `strike_range`, `move_rate`,
@@ -1988,7 +2060,8 @@ response clock (decision D-20), which `match_start` announces in
 | Response window | **250 ms** per fight tick | `game_config.response_clock.deadline_ms` |
 | Time bank | **3 s per seat per match**, never refilled | `game_config.response_clock.time_bank_ms` (`bank_scope` is `"match"`) |
 | What this request will wait for | window plus what is left of your bank | `state.timeout_ms` |
-| What is left of your bank | | `state.timeout_ms - response_clock.deadline_ms` |
+| What is left of your bank | | `state.clock.my_bank_ms` |
+| What is left of this request's time right now | | `state.time_left_ms()` |
 
 **Do not read the clock from `state.rules.deadline`.** `bigbadbots-1.0` to
 `bigbadbots-1.2` are frozen and still carry the older provisional numbers
@@ -2000,16 +2073,34 @@ default on a missed tick, §10.4), `late_answer` and
 `miss_counts_toward_forfeit`. See [`RULESETS.md` §6](RULESETS.md#6-playing-and-testing-against-a-rule-set)
 and protocol §3.4.
 
-The SDK does not parse `response_clock` yet. Read it from the raw
-`match_start` message in `on_match_start()`:
+**Reading the clock** (from Python 0.11.0 and JavaScript 0.9.0;
+with an older one, read `match_info["game_config"]["response_clock"]` in
+`on_match_start()`):
 
-```python
-def on_match_start(self, match_info: dict) -> None:
-    super().on_match_start(match_info)  # fills self.rules and state.rules
-    clock = match_info["game_config"].get("response_clock") or {}
-    self.window_ms = clock.get("deadline_ms", 250)
-    self.match_bank_ms = clock.get("time_bank_ms", 3000)
-```
+- `state.clock.window_ms` is the response window, and `state.clock.my_bank_ms`
+  is what is left of your bank when the request was sent. `state.clock` is
+  `None` in gear-up. It is filled in like `state.rules`, so it needs the
+  `super()` call of §10.2 too.
+- `state.time_left_ms()` is `state.timeout_ms` less the time since the SDK
+  received the request, never below 0. Every state has it, gear-up included.
+  **The network's way there and back is not in it**: the server started counting
+  when it sent the request, and counts until your answer is there. A request that
+  comes in while one of your hooks runs (in JavaScript also `act()`) is only seen
+  afterwards, and the value is then too high by that wait.
+- **Stop well above 20 ms plus the network time, not at 0.** The Python SDK stops
+  waiting for your method 20 ms before the end and sends the default. JavaScript
+  can't interrupt your method: the SDK sends the late answer, and the server may
+  drop it.
+- `self.game_config.response_clock` holds the numbers `match_start` announced:
+  `deadline_ms`, `time_bank_ms` and `bank_scope`. It is `None` when the server
+  does not send them; `state.clock` then uses the rule set's `deadline_ms`.
+- After a reconnect, a request that is sent again counts from its new arrival,
+  with the `timeout_ms` it then carries. That can be less than before, and
+  `my_bank_ms` is then lower than your real bank. A method that was already
+  running keeps the state it was called with.
+- In JavaScript: `state.clock.windowMs`, `state.clock.myBankMs`,
+  `state.timeLeftMs()` and `this.gameConfig.responseClock` (`deadlineMs`,
+  `timeBankMs`, `bankScope`), with `null` for `None`.
 
 - **An answer inside the window costs nothing.** An answer later than the
   window is paid for from the bank, for the part beyond the window. The bank
@@ -2022,7 +2113,7 @@ def on_match_start(self, match_info: dict) -> None:
 - **Misses count toward a forfeit.** A seat that misses every tick for
   `forfeit.grace_seconds` (5 s, provisional) forfeits the round, and
   `forfeit.rounds_for_match` (2, provisional) forfeited rounds forfeit the
-  match. Any answer, even a rejected one, resets the count.
+  match. Any answer, even a malformed one, resets the count.
 - **Gear-up calls have no per-tick deadline.** Their `timeout_ms` is the
   match's turn timeout, so gear-up is where you can afford to think.
 
@@ -2045,9 +2136,99 @@ tick slower than 250 ms plays the default.
 - Do not log on every tick. A round is hundreds of ticks; a line per tick
   fills your log and costs time.
 - Watch `on_decision_latency(latency_ms)`, and keep an eye on the
-  `bigbadbots_timing` line of `chipzen validate`, which warns when `act()`
-  takes over 100 ms (the rule set's number, so stricter than the 250 ms
-  window).
+  `bigbadbots_timing` line of `chipzen-sdk validate`. It runs 64 fight ticks on
+  the platform's clock, warns when `act()` takes from the time bank and fails
+  when the bank runs out. A match has many more ticks.
+
+#### Precompute once, then search until the time is up
+
+Build what does not change during a match in `on_match_start()`. In `act()`,
+keep the best answer so far, look at the time before each step, and return
+before the window ends. (`state.clock` and `state.time_left_ms()` are there
+from Python 0.11.0 and JavaScript 0.9.0.)
+
+```python
+from chipzen import Action, BigBadBotsBot
+from chipzen.bigbadbots import FightState
+
+
+class Planner(BigBadBotsBot):
+    attacks = []
+
+    def on_match_start(self, match_info: dict) -> None:
+        super().on_match_start(match_info)  # fills self.rules
+        moves = self.rules.params.get("moves", {}) if self.rules else {}
+        # Once per match: every attack, the hardest hit first.
+        attacks = [(name, move) for name, move in moves.items() if move.get("damage", 0) > 0]
+        self.attacks = sorted(attacks, key=lambda attack: -attack[1]["damage"])
+
+    def act(self, state: FightState) -> Action:
+        best, best_score = "block", 0.0
+        if state.clock is None:
+            return Action.act(best)
+        # Stop halfway through the window: the rest is for the network, and
+        # the bank stays untouched.
+        stop_at = state.clock.my_bank_ms + state.clock.window_ms // 2
+        for name, move in self.attacks:
+            if state.time_left_ms() <= stop_at:
+                break
+            score = self.score(state, move)
+            if score > best_score:
+                best, best_score = name, score
+        return Action.act(best)
+
+    def score(self, state: FightState, move) -> float:
+        """Your own search goes here. Here: fast, hard hits that reach and that you can pay for."""
+        fixed = move.get("range")
+        reach = fixed if fixed is not None else move.get("reach", 1.0) * state.me.strike_range
+        if state.distance > reach or state.me.stamina < move.get("stamina", 0):
+            return 0.0
+        return move["damage"] / (move.get("startup", 0) + 1)
+```
+
+The same in JavaScript:
+
+```js
+import { Action, BigBadBotsBot } from "@chipzen-ai/bot";
+
+class Planner extends BigBadBotsBot {
+  attacks = [];
+
+  onMatchStart(matchInfo) {
+    super.onMatchStart(matchInfo); // fills this.rules
+    // Once per match: every attack, the hardest hit first.
+    this.attacks = Object.entries(this.rules?.params.moves ?? {})
+      .filter(([, move]) => (move.damage ?? 0) > 0)
+      .sort(([, a], [, b]) => b.damage - a.damage);
+  }
+
+  act(state) {
+    let best = "block";
+    let bestScore = 0;
+    if (state.clock === null) return Action.act(best);
+    const stopAt = state.clock.myBankMs + state.clock.windowMs / 2;
+    for (const [name, move] of this.attacks) {
+      if (state.timeLeftMs() <= stopAt) break;
+      const score = this.score(state, move);
+      if (score > bestScore) [best, bestScore] = [name, score];
+    }
+    return Action.act(best);
+  }
+
+  // Your own search goes here.
+  score(state, move) {
+    const reach = move.range ?? (move.reach ?? 1) * state.me.strikeRange;
+    if (state.distance > reach || state.me.stamina < (move.stamina ?? 0)) return 0;
+    return move.damage / ((move.startup ?? 0) + 1);
+  }
+}
+```
+
+The time is only checked between two calls of `score()`, so keep each call
+short. To spend some of the bank on a hard tick, lower `stop_at`, but keep it
+well above 20 ms plus the network time: the Python SDK sends the default 20 ms
+before the end, and in JavaScript a late answer goes out and the server may drop
+it.
 
 ### 10.4 One answer per tick: send `block` again every tick
 
@@ -2254,21 +2435,22 @@ A `rule_set_id` the installed SDK does not know, or a published value that
 differs from the one sent, logs a warning, and the bot plays on the server's
 numbers.
 
-### 10.8 Checking a bot: `chipzen validate`
+### 10.8 Checking a bot: `chipzen-sdk validate`
 
-`chipzen validate <bot dir>` is the pre-upload check. For a `BigBadBotsBot`
+`chipzen-sdk validate <bot dir>` is the pre-upload check. For a `BigBadBotsBot`
 subclass it runs the Big Bad Bots checks automatically; for a bot that
 speaks the protocol some other way, add `--game bigbadbots`.
 
 | Check | What it proves |
 |---|---|
 | `act_method` | The class implements `act()`. |
-| `bigbadbots_choose_body`, `bigbadbots_bid`, `bigbadbots_fit`, `bigbadbots_act` | Every request in the conformance fixtures (real `turn_request`s from recorded matches, all four calls) gets an answer, judged as the server judges it. **Malformed** (the server would reject it) fails; **corrected** (well-shaped but not legal, so the server would fix it and log a violation) warns. |
+| `bigbadbots_choose_body`, `bigbadbots_bid`, `bigbadbots_fit`, `bigbadbots_act` | Every request in the conformance fixtures (real `turn_request`s from recorded matches, all four calls) gets an answer, judged as the server judges it. **Malformed** (the server cannot use it, §3.7 of the protocol; the SDK sends the default instead) fails; **corrected** (well-shaped but not legal, so the server would fix it and log a violation) warns. |
 | `bigbadbots_state_mutation` | No method changes the state it is handed. |
-| `bigbadbots_timing` | Every answer arrives within `timeout_ms`; warns when `act()` takes over the rule set's 100 ms `deadline_ms` (stricter than the platform's 250 ms window, §10.3). |
+| `bigbadbots_timing` | Every answer arrives in time on the platform's clock (§10.3): 250 ms per fight tick and one 3 s time bank for all 64. Fails when the bank runs out; warns when `act()` takes from it. |
 | `bigbadbots_exit` | No method raises `SystemExit` or another `BaseException`. |
 | `bigbadbots_crash_every_tick` | `act()` does not crash on every tick. |
-| `dockerfile`, `entry_main`, `image_files`, `image_packages` | As for any bot (§4.1): the image starts your bot and holds what it imports. |
+| `dockerfile`, `entry_main` | As for any bot (§4.1): the image starts your bot. |
+| `image_files`, `image_packages`, `image_data` | As for any bot (§4.1): the image holds what your bot imports and opens. A problem here is a warning; the package check (§4.3) decides. |
 | `bigbadbots_dockerfile` | The `Dockerfile`'s final stage copies `log_cap.py` to `/opt/chipzen/log_cap.py` and its ENTRYPOINT is `["python", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]` (`python3` in the JavaScript starter), so the image starts through the platform's log-cap wrapper. The platform's review rejects an image that does not. |
 
 The file, syntax, import, requirements and size checks run as for any bot.
@@ -2284,7 +2466,7 @@ measured on the platform (§10.9).
 The game engine runs on the platform only; there is no local simulator. The
 loop is:
 
-1. **Check:** `chipzen validate .`
+1. **Check:** `chipzen-sdk validate .`
 2. **Build and export:** `docker build --platform linux/amd64 -t my-bot:vN .` then
    `docker save my-bot:vN | gzip > my-bot.tar.gz` (§7; on Windows in Git Bash or
    WSL). Big Bad Bots bots

@@ -118,6 +118,7 @@ TOOL_OUTPUT: dict[str, set[str]] = {
 #: The tools that answer from the platform's HTTP API, which carries no frame.
 HTTP_TOOLS = {
     "challenge_house_bot": {},
+    "check_my_bot": {"game_type": "chess"},
     "join_rated_queue": {},
     "rated_queue_status": {},
     "leave_rated_queue": {},

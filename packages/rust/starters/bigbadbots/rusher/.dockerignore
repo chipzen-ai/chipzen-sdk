@@ -1,0 +1,16 @@
+target/
+Cargo.lock
+.git/
+.venv/
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+.gitignore
+.env
+.env.*
+*.md
+README*
+LICENSE*
+*.log
+.DS_Store

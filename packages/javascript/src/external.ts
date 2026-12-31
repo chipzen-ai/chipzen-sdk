@@ -12,7 +12,7 @@
  *
  *     lobby WS  /ws/external/bot/{botId}      (token in authenticate frame)
  *         -> one optional client hello after the server's hello
- *            (client_name, client_version, capabilities)
+ *            (client_name, client_version, capabilities, supported_games)
  *         -> "matched" notify (carries matchId + gatewayWsUrl)
  *         -> per-match gateway WS /ws/external/match/{mid}/{pid}
  *                                  (token in Sec-WebSocket-Protocol header)
@@ -47,7 +47,9 @@ import WebSocket from "ws";
 
 import type { Bot } from "./bot.js";
 import {
+  _ownGames,
   _NodeWebSocketReader,
+  _BigBadBotsSeat,
   _runSession,
   _seatReplacedLog,
   type AsyncMessageReader,
@@ -55,6 +57,7 @@ import {
   SeatReplacedError,
 } from "./client.js";
 import { _protocolCloseLog, ProtocolCloseError } from "./close_codes.js";
+import { _surviveClosedOutput } from "./closed_output.js";
 import {
   type ChipzenConfig,
   loadChipzenConfig,
@@ -206,6 +209,7 @@ async function sendLobbyClientHello(
   clientName: string,
   clientVersion: string,
   capabilities: readonly string[],
+  supportedGames: readonly string[],
 ): Promise<void> {
   try {
     await conn.send(
@@ -214,6 +218,8 @@ async function sendLobbyClientHello(
         client_name: clientName,
         client_version: clientVersion,
         capabilities,
+        // Left out when empty: the server reads that as "poker only".
+        ...(supportedGames.length > 0 && { supported_games: supportedGames }),
       }),
     );
   } catch {
@@ -252,6 +258,16 @@ export function asFactory(bot: Bot | BotFactory): BotFactory {
     "runExternalBot(bot=...) must be a Bot instance or a callable returning one, " +
       `got ${typeof bot}.`,
   );
+}
+
+/** `make`, except that the first bot it returns is `first`. */
+function firstThen(first: Bot, make: BotFactory): BotFactory {
+  let ready: Bot | null = first;
+  return () => {
+    const bot = ready ?? make();
+    ready = null;
+    return bot;
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -454,6 +470,7 @@ interface PlayMatchParams {
 async function playOneMatch(params: PlayMatchParams): Promise<Record<string, unknown> | null> {
   const { gatewayUrl, matchId, token, bot, policy, transport } = params;
   let attempt = 0;
+  const bigBadBots = new _BigBadBotsSeat();
   for (;;) {
     let conn: ExternalConnection | null = null;
     let reason: string;
@@ -477,6 +494,7 @@ async function playOneMatch(params: PlayMatchParams): Promise<Record<string, unk
           clientVersion: params.clientVersion,
           safeMode: params.safeMode,
           supportedGames: params.supportedGames,
+          bigBadBots,
         },
         conn.reader,
       );
@@ -528,7 +546,10 @@ interface LobbyOnceParams {
   clientName: string;
   clientVersion: string;
   safeMode: boolean;
+  /** What each match's `hello` declares. */
   supportedGames: readonly string[] | null;
+  /** What the lobby client `hello` declares; empty for a bot that plays only poker. */
+  lobbyGames: readonly string[];
   userAgent: string;
   maxMatches: number | null;
   stop: { value: boolean };
@@ -660,7 +681,13 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
           const declared: string[] = [];
           if (hasStates) declared.push(LOBBY_STATE);
           if (takesChallenges) declared.push(INBOUND_CHALLENGES);
-          await sendLobbyClientHello(conn, p.clientName, p.clientVersion, declared);
+          await sendLobbyClientHello(
+            conn,
+            p.clientName,
+            p.clientVersion,
+            declared,
+            p.lobbyGames,
+          );
           p.lobby?._attach(conn, hasStates);
           if (hasStates) reportState(p.onLobbyState, "IN_LOBBY", REASON_CONNECTED);
         }
@@ -818,11 +845,12 @@ export interface RunExternalBotOptions {
   /** When `true` (default), a `decide()` throw is folded; `false` propagates a {@link BotDecisionError}. */
   safeMode?: boolean;
   /**
-   * The games this client can actually play, declared in each per-match
-   * `hello` as `supported_games`. `undefined` / `null` (the default) omits
-   * the field, which the platform reads as "poker only", so the default
-   * `hello` is unchanged; a `BigBadBotsBot` declares `["bigbadbots"]`. See
-   * `RunBotOptions.supportedGames`.
+   * The games this client can actually play, declared in the lobby `hello` and in
+   * each per-match `hello` as `supported_games`. `undefined` / `null` (the default)
+   * omits the field, which the platform reads as "poker only", so a poker bot's
+   * `hello` is unchanged; a `BigBadBotsBot` declares `["bigbadbots"]`. With a
+   * factory function the first match's bot is then made before connecting, to see
+   * which game it plays. See `RunBotOptions.supportedGames`.
    */
   supportedGames?: readonly string[] | null;
   /** Stop after this many matches complete. `undefined` runs until the bot is evicted. */
@@ -885,18 +913,20 @@ export interface RunExternalBotOptions {
  * @returns A list of per-match result objects (`{matchId, end}`), one per
  *   match played this session.
  * @throws Error if no token can be resolved, or neither `url` nor a
- *   `botId` is available to build the lobby URL, or `onLobbyState` is given
- *   without a `lobby`, or `onChallengeUpdate` without an `onChallenge` hook.
+ *   `botId` is available to build the lobby URL, or that `botId` is not a
+ *   UUID, or `onLobbyState` is given without a `lobby`, or `onChallengeUpdate`
+ *   without an `onChallenge` hook.
  * @throws Error if the lobby could not be reached, or refused the token, until
  *   the retry budget ran out; if the server ended a session with a final close,
- *   such as 4002 (token revoked); or if the connection was lost and
- *   `maxReconnectAttempts` is 0.
+ *   such as 4002 (token revoked) or 4001 for a wrong bot id in `url`; or if the
+ *   connection was lost and `maxReconnectAttempts` is 0.
  * @throws BotDecisionError if `safeMode` is `false` and `bot.decide()` throws.
  */
 export async function runExternalBot(
   bot: Bot | BotFactory,
   options: RunExternalBotOptions = {},
 ): Promise<MatchResult[]> {
+  _surviveClosedOutput();
   const config = options.config !== undefined ? options.config : loadChipzenConfig();
   const transport = options.transport ?? defaultTransport;
   const clientName = options.clientName ?? "chipzen-sdk-js";
@@ -949,7 +979,7 @@ export async function runExternalBot(
     );
   }
 
-  const factory = asFactory(bot);
+  let factory = asFactory(bot);
   const hook = options.onChallenge ?? ownChallengeHook(bot);
   const onChallengeUpdate = options.onChallengeUpdate ?? null;
   if (hook === null && onChallengeUpdate !== null) {
@@ -959,6 +989,15 @@ export async function runExternalBot(
     );
   }
   const challenges = hook === null ? null : new ChallengeDesk(hook, onChallengeUpdate);
+  const supportedGames = options.supportedGames ?? null;
+  let lobbyGames = supportedGames;
+  if (lobbyGames === null) {
+    // Only a bot it made shows which game a factory function is for. For an
+    // instance this is the instance itself.
+    const first = factory();
+    factory = firstThen(first, factory);
+    lobbyGames = _ownGames(first) ?? [];
+  }
   const results: MatchResult[] = [];
   const stop = { value: false };
   const fatal: Error[] = [];
@@ -997,7 +1036,8 @@ export async function runExternalBot(
         clientName,
         clientVersion,
         safeMode,
-        supportedGames: options.supportedGames ?? null,
+        supportedGames,
+        lobbyGames,
         userAgent,
         maxMatches,
         stop,

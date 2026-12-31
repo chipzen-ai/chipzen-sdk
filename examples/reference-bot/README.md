@@ -1,7 +1,7 @@
 # Reference bot (`reference-bot`)
 
 A non-trivial **demonstration** Chipzen bot built on top of the
-public `chipzen-bot` SDK. ~250 lines of plain, readable Python that
+public `chipzen-bot` SDK. About 330 lines of plain, readable Python that
 shows off everything the protocol exposes:
 
 - Per-match state via `on_match_start` (seat assignment).
@@ -71,12 +71,11 @@ On Windows, run the `docker save` line in Git Bash or WSL, not PowerShell.
 
 1. Sign in to the Chipzen platform as a developer.
 2. Developer page -> **Upload Bot**.
-3. Name: `reference-bot`. Description: "always check/fold -- pipeline
-   smoke target". Accept the rules and select `reference-bot.tar.gz`.
+3. Name: `reference-bot`. Description: "simple tight strategy --
+   SDK demonstration". Accept the rules and select `reference-bot.tar.gz`.
 4. Wait for the review to move through
    `uploading -> pending_review -> reviewing -> active` (activation is
-   automatic on a passing review). Because this bot has no interesting
-   strategy, the review should complete in under 30 seconds.
+   automatic on a passing review).
 5. Click **Play** on the active bot to start a free human-vs-bot
    match. The bot should produce a first log line within ~2 seconds
    and act on every turn without triggering the server's
@@ -109,11 +108,10 @@ On Linux without Docker Desktop, use `--network=host` and
 
 ## Logging
 
-Every `decide()` call emits two INFO lines:
+Every `decide()` call emits one INFO line:
 
 ```
-<ts> reference-bot INFO decide hand=<n> phase=<street> legal=<csv>
-<ts> reference-bot INFO action=<check|fold>
+<ts> reference-bot INFO decide hand=<n> phase=<street> legal=<csv> opp_aggro=<n> action=<action>
 ```
 
 No hole cards, no board, no stakes, no tokens, no user identifiers.

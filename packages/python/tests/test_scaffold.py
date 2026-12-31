@@ -1,6 +1,7 @@
 """Tests for ``chipzen-sdk init``: it writes the canonical Python starter (issue #260)."""
 
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -59,6 +60,19 @@ class TestNoDrift:
         assert written == set(STARTER_FILES)
         for name in STARTER_FILES:
             assert (bot_dir / name).read_bytes() == (STARTER_DIR / name).read_bytes(), name
+
+    def test_no_starter_lets_an_old_upload_into_the_image(self, tmp_path):
+        folders = [
+            scaffold_bot(template, parent_dir=tmp_path, template=template)
+            for template in scaffold.TEMPLATES
+        ]
+        # And the starters that `init` does not write.
+        folders += [p.parent for p in (PACKAGE_DIR / "starters").rglob("Dockerfile")]
+        folders.append(PACKAGE_DIR.parents[1] / "starters" / "cpp")
+        for folder in folders:
+            lines = (folder / ".dockerignore").read_text("utf-8").splitlines()
+            for line in [".git/", ".venv/", "*.tar", "*.tar.gz", "*.tgz", "*.zip"]:
+                assert line in lines, f"{folder}: {line}"
 
     def test_source_checkout_reads_the_starter_folder(self):
         # This suite runs against src/ (an editable install has no package
@@ -214,6 +228,33 @@ class TestInitCli:
         assert "chipzen.toml" in out and "[external_api]" in out
         assert "CHIPZEN_UCI_ENGINE" not in out
 
+    @pytest.mark.parametrize("guide", ["docs/QUICKSTART.md", "packages/python/QUICKSTART.md"])
+    def test_the_quickstarts_have_the_same_commands_in_the_same_order(
+        self, tmp_path, capsys, guide
+    ):
+        def commands(lines):
+            return [line.split("  #")[0].strip() for line in lines if not line.startswith("#")]
+
+        text = (Path(__file__).parents[3] / guide).read_text(encoding="utf-8")
+        blocks = re.findall(r"^```bash\n(.*?)^```", text, re.M | re.S)
+        in_guide = commands("\n".join(blocks).splitlines())
+        assert "chipzen-sdk init my-bot --template poker" in in_guide
+
+        init_cli(["my-bot", "--dir", str(tmp_path)])
+        steps, upload = capsys.readouterr().out.split("Next steps:")[1].split("Then upload it")
+        steps = commands(line.strip() for line in steps.splitlines() if line.strip())
+        upload = upload.split("Or run it on this computer")[0].splitlines()[1:]
+        upload = commands(line.strip() for line in upload if line.strip())
+        assert steps == ["cd my-bot", "chipzen-sdk validate ."]
+        assert [line.split()[:2] for line in upload] == [["docker", "build"], ["docker", "save"]]
+        # The Python page stops before the build and points to the other one for it.
+        expected = steps if guide.startswith("packages") else steps + upload
+        assert [line for line in in_guide if line in expected] == expected
+        # And no other name for the folder, the image or the archive.
+        names = r"(?:init|cd|-t|save) (\S+)|([\w-]+)\.tar\.gz"
+        found = {a or b for a, b in re.findall(names, "\n".join(in_guide))}
+        assert found <= {"my-bot", "my-bot:v1"}
+
     @pytest.mark.parametrize(
         "template, game",
         [("chess", "chess"), ("chess-uci", "chess"), ("fogofwar", "Fog of War")],
@@ -226,6 +267,34 @@ class TestInitCli:
         assert "run-external" not in out and "chipzen.toml" not in out
         readme = " ".join((tmp_path / "my_bot" / "README.md").read_text("utf-8").split())
         assert f"Remote play is not open for {game} yet" in readme
+
+    @pytest.mark.parametrize("args", [["--template", "poker"], ["--template", "python"]])
+    def test_every_name_of_the_poker_template_writes_the_same(self, tmp_path, capsys, args):
+        written = []
+        for parent, extra in ((tmp_path / "default", []), (tmp_path / "named", args)):
+            init_cli(["my_bot", "--dir", str(parent), *extra])
+            out, err = capsys.readouterr()
+            assert err == ""
+            files = {p.name: p.read_bytes() for p in (parent / "my_bot").iterdir()}
+            written.append((files, out.replace(str(parent), "")))
+        assert set(written[0][0]) == set(STARTER_FILES)
+        assert written[0] == written[1]
+        library = scaffold_bot("my_bot", parent_dir=tmp_path / "library", template=args[1])
+        assert {p.name: p.read_bytes() for p in library.iterdir()} == written[0][0]
+
+    def test_help_and_errors_name_the_template_poker(self, tmp_path, capsys):
+        with pytest.raises(SystemExit):
+            init_cli(["--help"])
+        help_text = capsys.readouterr().out
+        with pytest.raises(SystemExit) as exc_info:
+            init_cli(["my_bot", "--dir", str(tmp_path), "--template", "go"])
+        assert exc_info.value.code == 2
+        with pytest.raises(ValueError, match="expected one of: poker, chess") as error:
+            scaffold_bot("my_bot", parent_dir=tmp_path, template="go")
+        refusal = capsys.readouterr().err
+        for text in (help_text, refusal, str(error.value)):
+            assert "poker" in text and "bigbadbots" in text
+            assert not re.search(r"\bpython\b", text)
 
     def test_poker_does_not_say_that_remote_play_is_closed(self, tmp_path, capsys):
         init_cli(["my_bot", "--dir", str(tmp_path)])

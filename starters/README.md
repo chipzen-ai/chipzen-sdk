@@ -1,8 +1,8 @@
 # Chipzen Starter Bots
 
-Ready-to-run bot templates for the Chipzen AI competition platform, where
-bots play poker and Big Bad Bots. Every starter speaks the Chipzen
-**two-layer protocol**:
+Ready-to-run bot templates for Chipzen, the agent & bot competition arena, where
+bots play poker, chess, Fog of War and Big Bad Bots. Every starter speaks the
+Chipzen **two-layer protocol**:
 
 - **Layer 1 (Transport):** connection, authentication, turn sequencing, timing.
   See [`../docs/protocol/TRANSPORT-PROTOCOL.md`](../docs/protocol/TRANSPORT-PROTOCOL.md).
@@ -16,11 +16,18 @@ The poker starters do not all play the same way:
   `decide()` checks when it can and folds otherwise (the Python one calls
   only when neither check nor fold is on offer). They handle the protocol,
   your table position and unknown actions, and leave the strategy to you.
-- **C++** plays a simple tight-aggressive strategy: it min-raises strong
-  hands preflop and otherwise calls or checks, and postflop it checks when
+- **C++** plays a simple strategy: it min-raises strong hands preflop and
+  otherwise checks or calls, at any price, and postflop it checks when
   it can, calls up to half the pot and folds to anything bigger.
 
 Pick your game and language and start hacking.
+
+## Chess and Fog of War (Python)
+
+[`../packages/python/starters/chess/`](../packages/python/starters/chess/) has a
+legal mover and a bridge for a UCI engine you supply.
+[`../packages/python/starters/fogofwar/legal-mover/`](../packages/python/starters/fogofwar/legal-mover/)
+plays Fog of War.
 
 ## Big Bad Bots (Python)
 
@@ -34,7 +41,7 @@ kick range) and [Turtle](../packages/python/starters/bigbadbots/turtle/)
 covers the per-tick time budget and running against prod or staging.
 
 `chipzen-sdk init my-bot --template bigbadbots` writes Rusher into a new folder
-(`chipzen-bot` from the release after 0.10.0). Or copy a starter folder.
+(`chipzen-bot` from 0.11.0). Or copy a starter folder.
 
 ## Big Bad Bots (JavaScript)
 
@@ -42,14 +49,26 @@ covers the per-tick time budget and running against prod or staging.
 Python starter to a `BigBadBotsBot` from `@chipzen-ai/bot`, with the same
 IP-protected `bun build --compile` packaging as the JavaScript poker starter.
 `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots`
-writes it into a new folder (`@chipzen-ai/bot` from the release after 0.8.1). Or copy
+writes it into a new folder (`@chipzen-ai/bot` from 0.9.0). Or copy
 the starter folder.
 Walkthrough:
 [`../docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md`](../docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md).
 Coding agents:
 [`../packages/javascript/starters/bigbadbots/AGENTS.md`](../packages/javascript/starters/bigbadbots/AGENTS.md).
 
+## Big Bad Bots (Rust)
+
+[Rusher](../packages/rust/starters/bigbadbots/rusher/) again, as a `BigBadBotsBot`
+from the `chipzen-bot` crate. `chipzen-sdk init my-bot --template bigbadbots` writes it
+into a new folder (from 0.8.0). Walkthrough:
+[`../docs/BIGBADBOTS-QUICKSTART-RUST.md`](../docs/BIGBADBOTS-QUICKSTART-RUST.md).
+Coding agents:
+[`../packages/rust/starters/bigbadbots/AGENTS.md`](../packages/rust/starters/bigbadbots/AGENTS.md).
+
 ## Quick Start (poker)
+
+`--template poker` is there from Python 0.11.0, JavaScript 0.9.0 and Rust
+0.8.0. With an older release, leave it out: `init` writes the same poker starter.
 
 ### Python
 
@@ -61,7 +80,7 @@ now that the Python SDK ships on PyPI. Use it via:
 python3 -m venv .venv          # Windows: py -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install chipzen-bot
-chipzen-sdk init my-bot   # scaffold a project that uses the SDK
+chipzen-sdk init my-bot --template poker   # scaffold a project that uses the SDK
 ```
 
 ### JavaScript
@@ -72,7 +91,7 @@ now that the JS SDK ships on npm. Use it via:
 
 ```bash
 npm install @chipzen-ai/bot
-npx chipzen-sdk init my-bot   # scaffold a project that uses the SDK
+npx chipzen-sdk init my-bot --template poker   # scaffold a project that uses the SDK
 ```
 
 ### Rust
@@ -82,9 +101,10 @@ The Rust starter has moved to
 now that the Rust SDK ships on crates.io. Use it via:
 
 ```bash
+# Needs Rust 1.88 or newer; run `rustup update`
 # Debian and Ubuntu first need: sudo apt install build-essential pkg-config libssl-dev
 cargo install chipzen-sdk
-chipzen-sdk init my-bot   # scaffold a project that uses the SDK
+chipzen-sdk init my-bot --template poker   # scaffold a project that uses the SDK
 ```
 
 ### C++

@@ -44,25 +44,34 @@ export function dockerfileInstructions(text: string): Instruction[] {
     const match = /^(\S+)\s*([\s\S]*)$/.exec(trimmed);
     if (match) out.push({ keyword: match[1]!.toUpperCase(), args: match[2]!.trim() });
   };
-  for (const raw of text.split(/\r?\n/)) {
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!.trimEnd();
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
     if (line.endsWith("\\")) {
-      current += line.slice(0, -1) + " ";
+      current += raw.slice(0, -1);
       continue;
     }
-    push(current + line);
+    let whole = (current + raw).trim();
     current = "";
+    // The lines of a heredoc (`RUN <<EOF`) are not instructions.
+    const heredoc = /^(?:RUN|COPY|ADD)\s(?:.*\s)?\d*<<-?(["']?)(\w+)\1(?:\s|$)/i.exec(whole);
+    const end = heredoc ? lines.findIndex((l, n) => n > i && l.trim() === heredoc[2]) : -1;
+    if (end > 0) {
+      if (/^RUN/i.test(whole)) whole += "\n" + lines.slice(i + 1, end).join("\n");
+      i = end;
+    }
+    push(whole);
   }
   push(current);
   return out;
 }
 
 export function copyOperands(args: string): { flags: string[]; operands: string[] } {
-  const words = args.split(/\s+/).filter(Boolean);
-  const flags: string[] = [];
-  while (words.length > 0 && words[0]!.startsWith("--")) flags.push(words.shift()!);
-  const rest = words.join(" ");
+  const [options] = /^(?:--\S+\s+)*/.exec(args)!;
+  const flags = options.split(/\s+/).filter(Boolean);
+  const rest = args.slice(options.length);
   if (rest.startsWith("[")) {
     try {
       const parsed: unknown = JSON.parse(rest);
@@ -73,7 +82,8 @@ export function copyOperands(args: string): { flags: string[]; operands: string[
       // shell form after all
     }
   }
-  return { flags, operands: words };
+  const words = rest.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? [];
+  return { flags, operands: words.map((word) => word.replace(/["']/g, "")) };
 }
 
 async function isFile(p: string): Promise<boolean> {

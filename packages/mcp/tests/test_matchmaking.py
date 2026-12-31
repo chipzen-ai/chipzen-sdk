@@ -243,7 +243,7 @@ class TestJoinErrors:
     def test_404_server_not_deployed_yet(self) -> None:
         result = self._result(404, {"error_code": "NOT_FOUND_001", "message": "Not Found"})
         assert result["error"] == "endpoint_not_available"
-        assert "3907" in result["note"]
+        assert "Chipzen#" not in result["note"]
 
     def test_unexpected_status(self) -> None:
         result = self._result(503, {"message": "maintenance"})

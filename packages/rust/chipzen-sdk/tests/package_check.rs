@@ -21,12 +21,8 @@ fn repo(path: &str) -> PathBuf {
 /// Run the check with a fake docker whose environment holds `settings`.
 /// `answer` is what a person types; `None` when nobody is there.
 fn check(wanted: Option<bool>, answer: Option<Option<&str>>, settings: &[(&str, &str)]) -> Outcome {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .unwrap()
-        .port();
     // The settings go into the command, because tests share one environment.
-    let mut start = format!("import os, runpy; os.environ['PKGCHECK_PORT'] = '{port}'; ");
+    let mut start = String::from("import os, runpy; ");
     for (name, value) in settings {
         // A JSON string is also a Python string literal.
         let value = serde_json::to_string(value).unwrap();

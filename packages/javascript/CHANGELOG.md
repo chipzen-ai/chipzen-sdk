@@ -8,8 +8,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] — not released yet
+
+Minor release. Before you upgrade: `runBot` rejects when its retries are used up, where it
+resolved with `null`; `validate` can fail a bot that passed before (three players, a crash in
+`decide()`, an unhandled rejection in a hook); `validate --package-check` ends with exit code 1
+when it cannot run; TypeScript code that writes a whole Big Bad Bots state or config by hand
+needs the new members. Upgrade with `npm install @chipzen-ai/bot@^0.9.0`.
+
 ### Fixed
 
+- **`validate` no longer counts files that do not get into the image** towards the 250 MB
+  limit: what `.dockerignore` leaves out, `.venv`, `.git`, `node_modules`, and archives in the bot
+  folder itself, such as the finished `my-bot.tar.gz`. It does count one of these if a
+  `COPY` or `ADD` line names it or a `!` line in `.dockerignore` takes it back in.
+  So a folder that the Dockerfile copies, as in `COPY node_modules ./node_modules`,
+  counts now; it never did before.
+  Symbolic links are not followed.
+- **The `.dockerignore` of every starter, and of what `init` writes, lists `.venv` and
+  archives** (`*.tar`, `*.tar.gz`, `*.tgz`, `*.zip`), so a `COPY . .` no longer takes an
+  old upload in the bot folder itself into the image. If your bot needs an archive
+  there, add a line such as `!tables.zip`. In an older project, copy the lines from the starter.
+- **`validate --check-connectivity` plays messages with the fields a match has.** The
+  seat that acted was inside the `details` of `turn_result`; the server sends it on the
+  message itself. `match_start`, `round_start`, `turn_request`, `action_rejected` and
+  `match_end` also have the fields of the protocol documents now, and no others
+  (`total_hands`, and `rank` and `score` in the results, are gone). `pot` and `stacks` in
+  `turn_result` follow the actions, and `action_history` has the blinds. `validate` does not
+  notice a bot that reads `details.seat`: that is `undefined` and throws nothing.
+- **`validate --check-connectivity` warns when a hook such as `onTurnResult` throws.**
+  In a match the SDK logs the error and plays on. The same happened in `validate`, but
+  the results did not mention it.
+  A rejected promise that nothing handles, such as an error in an `async` hook, is a
+  failed check: in a match it can stop the bot's process. `validate` ended with Node's
+  error message and no results; now it shows them all.
+- **A wrong bot id is named as the problem.** `runExternalBot` stops before it
+  connects when the bot id is not a UUID, such as the bot's name or a placeholder, and
+  says where to find the id. It tried about 6 times and then blamed something else. If the token was given in
+  its place, the message says so and does not show it. A lobby that refuses the bot id
+  in a `url` is not tried again either.
+- **A seat taken over while `decide()` runs is not taken back.** `decide()` blocks the
+  event loop, and when the answer could no longer be sent, the SDK missed what the server
+  had sent meanwhile and connected again. It now reads that first, so a normal close and a
+  `match_end` count too. Not while the process plays several matches at once: there an
+  answer would have to wait for the other matches' bots.
+- **`runBot` connects again when the connection drops in the middle of a match**, as the
+  Python SDK does. It resolved with `null` and the bot's process ended. A normal close, a
+  seat taken over by another connection (`4000`) and the terminal codes still end the
+  match. When the retries are used up it rejects instead of resolving with `null`.
+- **Big Bad Bots: `validate` uses the platform's clock**: 250 ms per fight tick and one
+  3 s time bank for all its ticks. It warned above 100 ms, which the platform allows,
+  and gave every tick a full bank, so a bot that would run out of time passed.
+- **Big Bad Bots: a remote match keeps its last answer over a reconnect.** A request
+  that is sent again gets the same answer, and the bot is not asked twice. The default
+  for a tick still repeats the last block or step; it was `idle` after a reconnect.
+- **Big Bad Bots: a malformed answer is replaced by the protocol's default**, with the
+  usual line in the log: in a fight the block or step of the tick before, otherwise
+  `idle`. Examples are a bid of `12.5` and an extra parameter. The platform does not ask
+  again after such an answer, and in a fight it counts as `idle`. An answer that is
+  well-formed but not legal still goes out as it is.
+- **Big Bad Bots: the default sent after an `action_rejected` repeats the tick before**
+  the rejected one, not the rejected answer. The platform sends no `action_rejected` for
+  this game today.
+- **A bot keeps playing when its output is closed**, for example after
+  `node bot.js 2>&1 | head`. The next log line, the SDK's or the bot's own, ended
+  the process in the middle of the match. Such a line is lost now, nothing else.
+- **The npm package contains the LICENSE file.**
+- **`validate` warns when the image seems to lack a file the bot imports**
+  (`image_files`). A bot split into `bot.js` and `strategy.js` passed, and its image
+  could not be built or did not start. It checks relative `import` lines and
+  `import("./x.js")` with a plain string, not `require()` or a path that is put
+  together at run time. An image can get a file in ways the check does not see, so
+  it never fails a bot; `validate . --package-check` tests the real image.
+- **`validate` reads more Dockerfiles**: quoted file names, `[...]` patterns and
+  heredocs. A `/*` in a string or a line comment no longer hides the code after it.
+- **The types work in a CommonJS TypeScript project.** With `"module": "node16"`,
+  `tsc` stopped with TS1479 on the import of this package.
+- **`npm start` and `node bot.js` start the bot in any folder.** On Node 20 a
+  starter did nothing, without an error, when its path had a space or a letter such
+  as `ü` in it. In a bot you already have, copy the lines above
+  `await main();` and the two `node:` imports from the new starter.
 - **The package check fails a bot whose `decide()` crashes** (#367). The SDK
   answers in place of such a bot, and `validate` called it "ready to upload". The
   check now fails and gives the reason. For an image with an older SDK, which does
@@ -29,6 +107,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The company name in the package metadata is corrected to Chipzen Ltd.
 - **`validate` also asks a poker bot a question at a table of three players** (#369),
   in the folder checks and in the package check, which starts the bot a second time
   for it. A bot that crashes with more than one opponent now fails.
@@ -36,6 +115,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`init --template poker`** writes the poker starter, the one `init` writes without
+  `--template`.
+- **`chipzen-sdk --version`** prints the installed version.
 - **`init --template bigbadbots` starts a Big Bad Bots bot** (#328). It writes the
   Rusher starter, with the log-cap wrapper as the image's ENTRYPOINT. The links in
   that starter's README work in a new project. Without `--template`, `init` writes
@@ -47,7 +129,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   may be `async` and has 10 seconds, less when the challenge expires sooner.
   `onChallengeUpdate` gets the outcome of the challenges your bot sent. Nothing
   changes for a bot without the hook, or on a platform that does not offer inbound
-  challenges.
+  challenges. For a game with its own clock, such as chess,
+  `challenge.decisionTimeoutMs` is `null` and `ruleSetId`, `windowMs`, `bankMs` and
+  `plyCap` describe the clock.
 - **`LobbyControl`: stay connected without being in the lobby** (#285). Pass
   `lobby: new LobbyControl()` to `runExternalBot` and call `leaveLobby()` and
   `enterLobby()` while the bot runs. Out of the lobby it is still seated for its
@@ -58,14 +142,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The lobby is told which client and version is connected.** `runExternalBot`
   sends one client `hello` per lobby connection, after the server's. A platform
   that does not know the frame drops it.
-- **`validate` fails a bot that reads a file the image will not have**
-  (`image_data`), as the Python one does.
+- **The lobby is told which games the bot plays.** `runExternalBot` sends
+  `supportedGames` in that `hello` too, and `["bigbadbots"]` for a `BigBadBotsBot`.
+  Without it the platform refuses a challenge to a game with its own clock. When you
+  pass a factory function and no `supportedGames`, it is called once before
+  connecting, to see which game its bots play; the first match gets that bot.
+- **`validate` warns when the image seems to lack a file the bot reads**
+  (`image_data`). Like `image_files`, it never fails a bot.
 - **Big Bad Bots: check that a match was played from the seed the server
   committed to** (#191). The game config has `engineVersion` and
   `seedCommitment` (`null` from a server that does not send them), and
   `verifySeed(commitment, seed, nonce)` checks the seed and nonce revealed after
   the match. Pass a large seed as a string or a `bigint`: `JSON.parse` changes
   its last digits.
+- **Big Bad Bots: the clock, and the time you have left** (#150).
+  `state.clock.windowMs` is the response window of a fight tick and
+  `state.clock.myBankMs` what is left of your time bank, from the platform's
+  response clock (`gameConfig.responseClock`). `state.timeLeftMs()` says how much of
+  `timeoutMs` is left now. The docs told you to work out the bank from
+  `rules.deadline.deadlineMs`, which is 100 ms in rule sets 1.0 to 1.2 while the
+  platform's window is 250 ms. DEV-MANUAL section 10.3 has an example.
+  TypeScript code that writes a whole state or config literal by hand, for example in
+  a test, needs the new members (`clock` and `timeLeftMs`, or `responseClock`);
+  reading them changes nothing.
 
 ## [0.8.1] — 2026-12-24
 
@@ -752,6 +851,8 @@ and
 
 Apache-2.0.
 
+[0.9.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.9.0
+[0.8.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.8.1
 [0.8.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.8.0
 [0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.7.0
 [0.6.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/javascript-v0.6.1

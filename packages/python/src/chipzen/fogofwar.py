@@ -37,6 +37,7 @@ ignored (LAYER2-COMMON section 3, rule 5).
 from __future__ import annotations
 
 import dataclasses
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -61,6 +62,7 @@ from chipzen.chess import (
     ChessClock,
     ChessGameConfig,
     ChessStateParseError,
+    _AnswerClock,
 )
 
 #: The ``game.state_shape`` (and ``game_type``) of a Fog of War table.
@@ -82,6 +84,7 @@ SQUARES = frozenset(f + r for f in "abcdefgh" for r in "12345678")
 
 #: The Layer 1 ``turn_request`` envelope fields a :class:`FogOfWarState` carries.
 _ENVELOPE = ("request_id", "seat", "timeout_ms", "valid_actions")
+_NOT_ON_THE_WIRE = ("game_config", "_arrived_at")
 
 
 class FogOfWarStateParseError(ChessStateParseError):
@@ -95,14 +98,14 @@ FogOfWarGameConfig = ChessGameConfig
 
 
 @dataclass(frozen=True, slots=True)
-class FogOfWarState:
+class FogOfWarState(_AnswerClock):
     """One ``move`` request at a Fog of War table.
 
     Envelope attributes (Layer 1):
         request_id: Echo it in the ``turn_action`` (the SDK does).
         seat: The receiving seat. **Not your colour**: read :attr:`side`.
         timeout_ms: The whole time the server waits for this answer:
-            ``clock.window_ms + clock.my_bank_ms``.
+            ``clock.window_ms + clock.my_bank_ms``. See also :meth:`time_left_ms`.
         valid_actions: Always ``["move"]``.
 
     State attributes (Layer 2):
@@ -156,6 +159,10 @@ class FogOfWarState:
     clock: ChessClock
     game_config: ChessGameConfig | None = dataclasses.field(
         default=None, kw_only=True, compare=False, repr=False
+    )
+    # time.monotonic() when the request arrived, or when the state was made.
+    _arrived_at: float = dataclasses.field(
+        default_factory=lambda: time.monotonic(), kw_only=True, compare=False, repr=False
     )
 
     @property
@@ -213,7 +220,7 @@ class FogOfWarState:
         """Return the ``turn_request.state`` payload this state was parsed from."""
         out: dict[str, Any] = {}
         for f in dataclasses.fields(self):
-            if f.name in _ENVELOPE or f.name == "game_config":
+            if f.name in _ENVELOPE or f.name in _NOT_ON_THE_WIRE:
                 continue
             value = getattr(self, f.name)
             out[f.name] = value.to_dict() if isinstance(value, ChessClock) else _to_wire(value)

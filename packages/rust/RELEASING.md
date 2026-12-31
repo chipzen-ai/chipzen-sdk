@@ -82,7 +82,9 @@ In the chipzen-sdk repo on GitHub:
 1. **Bump the version** in
    [`packages/rust/Cargo.toml`](Cargo.toml) (the `[workspace.package]`
    `version` field — applies to both crates) and add the release notes
-   to [`CHANGELOG.md`](CHANGELOG.md). Open a normal PR and merge.
+   to the crates' changelogs,
+   [`chipzen-bot/CHANGELOG.md`](chipzen-bot/CHANGELOG.md) and
+   [`chipzen-sdk/CHANGELOG.md`](chipzen-sdk/CHANGELOG.md). Open a normal PR and merge.
 2. **Verify locally**:
    ```bash
    cd packages/rust
@@ -144,7 +146,7 @@ reproducibility.
 ## Notes on the two-crate workspace
 
 `chipzen-sdk` (the CLI) **depends on** `chipzen-bot`
-(`chipzen-bot = { version = "0.7", path = "../chipzen-bot" }`), which
+(`chipzen-bot = { version = "0.8", path = "../chipzen-bot" }`), which
 fixes the publish order: `chipzen-bot` must reach the crates.io index
 first or `cargo publish -p chipzen-sdk` cannot resolve it. The workflow
 publishes them in that order for exactly this reason, and `cargo publish`
@@ -157,7 +159,7 @@ has not been published yet. `chipzen-sdk` is verified at publish time by
 `cargo publish` itself.
 
 `chipzen-bot` can be republished on its own; `chipzen-sdk` cannot be
-published ahead of a `chipzen-bot` version that satisfies its `"0.7"`
+published ahead of a `chipzen-bot` version that satisfies its `"0.8"`
 requirement.
 
 The IP-protected starter at [`starters/rust/`](starters/rust/) uses
@@ -177,4 +179,13 @@ The `chipzen-sdk init` scaffold pin lives in
 [`chipzen-sdk/src/scaffold.rs`](chipzen-sdk/src/scaffold.rs). It is only
 read by projects scaffolded from a published CLI, which is always
 published after the matching `chipzen-bot`, so it moves straight to the
+new minor in the bump PR. So do the versions in
+[`chipzen-sdk/Cargo.toml`](chipzen-sdk/Cargo.toml), [`README.md`](README.md), the
+`imports` hint in [`chipzen-sdk/src/validate.rs`](chipzen-sdk/src/validate.rs) and
+[the reference bot's README](../../examples/reference-bot-rust/README.md).
+
+The Big Bad Bots pin is in two files that a test keeps equal:
+[`starters/bigbadbots/rusher/Cargo.toml`](starters/bigbadbots/rusher/Cargo.toml) and
+[`chipzen-sdk/src/templates/bigbadbots/manifest.toml`](chipzen-sdk/src/templates/bigbadbots/manifest.toml).
+The published CLI writes the second one into new projects, so move both straight to the
 new minor in the bump PR.

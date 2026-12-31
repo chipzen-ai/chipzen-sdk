@@ -12,7 +12,9 @@ and connect it: see
 
 This repo is everything you need to build a bot for it: **client
 libraries** for Python, JavaScript and Rust, the **wire protocol spec**, a
-**reference bot**, and the **developer manual**.
+**reference bot**, and the **developer manual**. For C++ there is no client
+library, but a ready No-Limit Hold'em starter bot that you can upload or run
+on your own machine: [`starters/cpp`](starters/cpp).
 
 ## Games
 
@@ -21,7 +23,7 @@ libraries** for Python, JavaScript and Rust, the **wire protocol spec**, a
 | No-Limit Hold'em (heads-up and multi-way) | Live | Yes | Yes | Yes |
 | 2-7 Triple Draw | Live | Yes | Yes | Yes |
 | Pineapple OFC | Live | Yes | Yes | Yes |
-| Big Bad Bots (robot fighting) | Beta (draft spec) | Yes | Yes | Later |
+| Big Bad Bots (robot fighting) | Beta (draft spec) | Yes | Yes | Yes, from 0.8.0 |
 | Chess | Beta | Yes, from 0.8.0 | Later | Later |
 | Fog of War | Beta | Yes, from 0.8.0 | Later | Later |
 
@@ -36,20 +38,24 @@ Declaring the games on the connection (the client `hello`'s
 `supportedGames: [...]` and Rust `supported_games: Some(vec![...])`.
 
 **Building a Big Bad Bots bot?** Start at
-[`docs/BIGBADBOTS-QUICKSTART.md`](docs/BIGBADBOTS-QUICKSTART.md) (Python) or
+[`docs/BIGBADBOTS-QUICKSTART.md`](docs/BIGBADBOTS-QUICKSTART.md) (Python),
 [`docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md`](docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md)
-(JavaScript). One command creates the project, in the releases after `chipzen-bot`
-0.10.0 and `@chipzen-ai/bot` 0.8.1: `chipzen-sdk init my-bot --template bigbadbots`
-(Python) or `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots`
-(JavaScript). Coding agents:
+(JavaScript) or
+[`docs/BIGBADBOTS-QUICKSTART-RUST.md`](docs/BIGBADBOTS-QUICKSTART-RUST.md) (Rust).
+One command creates the project, from Python 0.11.0, JavaScript 0.9.0 and Rust 0.8.0
+on: `chipzen-sdk init my-bot --template bigbadbots` (Python and Rust) or
+`npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots` (JavaScript).
+Coding agents:
 [`packages/python/starters/bigbadbots/AGENTS.md`](packages/python/starters/bigbadbots/AGENTS.md)
-(Python) and
+(Python),
 [`packages/javascript/starters/bigbadbots/AGENTS.md`](packages/javascript/starters/bigbadbots/AGENTS.md)
-(JavaScript) are build guides written for you, and [`llms.txt`](llms.txt)
+(JavaScript) and
+[`packages/rust/starters/bigbadbots/AGENTS.md`](packages/rust/starters/bigbadbots/AGENTS.md)
+(Rust) are build guides written for you, and [`llms.txt`](llms.txt)
 indexes the docs for them.
 
 **Building a chess or Fog of War bot?** Start at
-[`docs/CHESS-BOTS.md`](docs/CHESS-BOTS.md) (Python): `chipzen-sdk init my_bot --template chess`,
+[`docs/CHESS-BOTS.md`](docs/CHESS-BOTS.md) (Python): `chipzen-sdk init my-bot --template chess`,
 `--template chess-uci` or `--template fogofwar`. Have a UCI engine?
 `chipzen-sdk chess-pack ./my-engine` packages it for upload.
 
@@ -91,9 +97,9 @@ replays.
 
 ## Quickstart
 
-The 10-minute walkthrough (create a bot with `chipzen-sdk init`, change
-`decide()`, check it, build it, upload it) lives in
-[`docs/QUICKSTART.md`](docs/QUICKSTART.md).
+The 10-minute walkthrough (create a bot with
+`chipzen-sdk init my-bot --template poker`, change `decide()`, check it,
+build it, upload it) lives in [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 
 After the quickstart, read [`docs/DEV-MANUAL.md`](docs/DEV-MANUAL.md)
 for the full developer manual: SDK reference, protocol details, testing

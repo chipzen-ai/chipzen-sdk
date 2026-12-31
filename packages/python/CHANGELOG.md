@@ -8,8 +8,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] — not released yet
+
+Minor release. Before you upgrade: `run_external_bot` raises `ValueError` for a bot id that
+is not a UUID; a poker `decide()` that returns something other than an `Action` is folded;
+`validate` can fail a bot that passed before (three players, a crash in `decide()`, an engine
+that misses more than half of its moves); `validate --package-check` ends with exit code 1
+when it cannot run. Upgrade with `pip install -U chipzen-bot`.
+
 ### Fixed
 
+- **`validate` no longer counts files that do not get into the image** towards the 250 MB
+  limit: what `.dockerignore` leaves out, `.venv`, `.git`, and archives in the bot
+  folder itself, such as the finished `my-bot.tar.gz`. It does count one of these if a
+  `COPY` or `ADD` line names it or a `!` line in `.dockerignore` takes it back in.
+  Symbolic links are not followed.
+- **The `.dockerignore` of every starter, and of what `init` writes, lists
+  archives** (`*.tar`, `*.tar.gz`, `*.tgz`, `*.zip`), so a `COPY . .` no longer takes an
+  old upload in the bot folder itself into the image. If your bot needs an archive
+  there, add a line such as `!tables.zip`. In an older project, copy the lines from the starter.
+- **`validate --check-connectivity` plays messages with the fields a match has.** The
+  seat that acted was inside the `details` of `turn_result`; the server sends it on the
+  message itself. `match_start`, `round_start`, `turn_request`, `action_rejected` and
+  `match_end` also have the fields of the protocol documents now, and no others
+  (`total_hands`, and `rank` and `score` in the results, are gone). `pot` and `stacks` in
+  `turn_result` follow the actions, and `action_history` has the blinds. `validate` does not
+  notice a bot that reads the seat with `details.get("seat")`: that raises nothing.
+- **`validate --check-connectivity` warns when a hook such as `on_turn_result` raises an error.**
+  In a match the SDK logs the error and plays on. The same happened in `validate`, but
+  the results did not mention it. It also warns about an `async` hook, which never runs.
+- **A wrong bot id is named as the problem.** `run_external_bot` stops before it
+  connects when the bot id is not a UUID, such as the bot's name or a placeholder, and
+  says where to find the id. It tried about 6 times and then blamed something else. If the token was given in
+  its place, the message says so and does not show it. A lobby that refuses the bot id
+  in a `url` is not tried again either.
+- **`run_external_bot` no longer starts a match again that ended for this bot at the same
+  moment.** When the lobby repeated `matched` in the instant the bot lost its seat, the
+  bot connected again and could take the seat back from the connection that now holds it.
+- **Big Bad Bots: `validate` uses the platform's clock**: 250 ms per fight tick and one
+  3 s time bank for all its ticks. It warned above 100 ms, which the platform allows,
+  and gave every tick a full bank, so a bot that would run out of time passed.
+- **A bot that prints keeps its own answers when its output is closed**, for example
+  after `python bot.py 2>&1 | head`. Each `print` to it raised an error inside
+  `decide()`, so the SDK answered in the bot's place for the rest of the match. Such a
+  line is lost now, nothing else. Bots that use `logging` never had the problem.
+- **Big Bad Bots: a malformed answer is replaced by the protocol's default**, with the
+  usual line in the log: in a fight the block or step of the tick before, otherwise
+  `idle`. Examples are a bid of `12.0` and an extra parameter. The platform does not ask
+  again after such an answer, and in a fight it counts as `idle`. An answer that is
+  well-formed but not legal still goes out as it is.
+- **Big Bad Bots: the default sent after an `action_rejected` repeats the tick before**
+  the rejected one, not the rejected answer. The platform sends no `action_rejected` for
+  this game today.
+- **`run_external_bot` counts a match it has no bot for once.** The platform can send such a
+  match again in the same instant; it was refused twice and counted twice towards
+  `max_matches`, so the session could stop before the next match.
 - **`run-external` finds the files beside your bot.** A bot that imports a helper file
   or a package from its own folder stopped with "No module named ...", although
   `validate` and `python bot.py` ran it. It also works from another directory. An installed or
@@ -27,65 +80,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`validate --package-check` ends with exit code 1 when the check cannot run**
   (#372), for example without Docker, and says so. It ended with 0, which a script
   reads as passed. Without the option it is still a skip.
-
-### Changed
-
-- **`validate` also asks a poker bot a question at a table of three players** (#369),
-  in the folder checks and in the package check, which starts the bot a second time
-  for it. A bot that crashes with more than one opponent now fails.
-- **`init` and the guides say to use a virtual environment** (#368). `pip install`
-  fails without one on Debian and Ubuntu. `init` also says that PowerShell corrupts
-  the `docker save | gzip` archive.
-- **One line on stderr whenever the SDK answers in place of your bot**, in every
-  game: `chipzen-sdk: your bot's answer was replaced: <reason>. Sent <action>
-  instead.` It replaces the separate log messages of the step games. Each connection
-  writes 20 of them and 5 tracebacks, then only the 100th, the 1000th and so on. See
-  DEV-MANUAL section 4.3.
-- **`chess_timing` and `fogofwar_timing` warn only when the bank would run out in a
-  long game** (#373), 80 moves. They warned whenever an answer used some of the bank,
-  which every normal engine does. A bot that seems to spend too much is asked one more
-  time with little bank left; if it slows down there, the check passes.
-
-### Added
-
-- **`chipzen-sdk --version`** prints the installed version of the package.
-- **`init --template bigbadbots` starts a Big Bad Bots bot** (#328). It writes the
-  Rusher starter, ready for `validate`, with the log-cap wrapper as the image's
-  ENTRYPOINT. The links in that starter's README work in a new project.
-- **`Bot.on_challenge`: answer direct challenges over the lobby connection**
-  (#280). Return `True` to accept, `False` to decline or `None` to let the
-  challenge expire. `run_external_bot` also takes `on_challenge=`, and
-  `on_challenge_update=` for the outcome of challenges your bot sent. A bot
-  without a hook sends and receives exactly what it did before, and so does any
-  bot on a server that does not offer `inbound_challenges`. See DEV-MANUAL
-  section 2.7.
-- **`LobbyControl`: stay connected without being in the lobby** (#284).
-  `run_external_bot(..., lobby=LobbyControl())` gives your code `enter_lobby()`
-  and `leave_lobby()`, and `on_lobby_state=` is called with each state. A bot
-  that left the lobby is still seated for its fixtures and tournaments, and
-  spends no lobby time. Nothing changes for a bot that does not use it. See
-  DEV-MANUAL section 2.7.
-- **Big Bad Bots: check that a match was played from the seed the server
-  committed to** (#191). `BigBadBotsGameConfig` has `engine_version` and
-  `seed_commitment` (`None` from a server that does not send them), and
-  `chipzen.bigbadbots.verify_seed(commitment, seed, nonce)` checks the seed and
-  nonce revealed after the match.
-- **`chess-pack --clock-times`, and `UciBridgeBot.clock_times`**, for a chess engine
-  that reads only the clock (#370). The bridge then sends `go wtime ... btime ... winc
-  ... binc ...` in place of `go movetime`, which such an engine never answers.
-  `docs/CHESS-BOTS.md` section 5.2 says what an engine must support.
-
-### Changed
-
-- **`validate` and `chess-pack` fail a chess engine that gives no usable move on more
-  than half of the requests** (#370), and say what to change. It was a warning unless
-  the engine missed all of them.
-- **An engine that has not answered once after 3 moves is not asked again in that
-  match** (#370). One error in the log names `--clock-times`; before, each move waited
-  for the engine and logged a warning of its own.
-
-### Fixed
-
+- **`validate` looks at where the Dockerfile copies the bot's own modules**, so it also notices a
+  module copied to a folder the bot does not import from. It reads quoted names, simple
+  variables, renames and heredocs, and a `COPY` it cannot read no longer stops it.
+- **`run_bot` gives up when the server keeps refusing its seat.** The `error` frame of a
+  refusal counted as progress, so the retries started again from zero each time and the
+  bot tried forever.
 - **A `go_command()` that returns the clock form gets the time it promises the engine**
   (#370): the bridge stopped the search after the `movetime` it would have sent.
 - **An engine that hangs no longer costs the whole bank** on the move after it (#370).
@@ -108,6 +108,97 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`chess-pack` says when Git Bash changed the path in `--option`** (#364). It
   stops with the reason and the way around it. Before, the engine failed its check
   without a word about the path.
+- **The example `TightAggressiveBot` looks at its cards.** It folded every hand in the
+  small blind heads-up, also two aces, and bet after the flop without looking at the
+  board. It now raises its good hands and folds the weak ones to a price.
+- **The example `RandomBot` raises within the legal range with a short stack**, where
+  the all-in is the only raise.
+
+### Changed
+
+- **`image_files`, `image_packages` and `image_data` warn and never fail.** 0.10.0 failed a bot
+  when its Dockerfile seemed to leave out a file or a package, and refused some that work. The
+  warning names what may be missing and the likely fix; `validate . --package-check` starts the
+  image and decides.
+- **`validate` also asks a poker bot a question at a table of three players** (#369),
+  in the folder checks and in the package check, which starts the bot a second time
+  for it. A bot that crashes with more than one opponent now fails.
+- **`init` and the guides say to use a virtual environment** (#368). `pip install`
+  fails without one on Debian and Ubuntu. `init` also says that PowerShell corrupts
+  the `docker save | gzip` archive.
+- **One line on stderr whenever the SDK answers in place of your bot**, in every
+  game: `chipzen-sdk: your bot's answer was replaced: <reason>. Sent <action>
+  instead.` It replaces the separate log messages of the step games. Each connection
+  writes 20 of them and 5 tracebacks, then only the 100th, the 1000th and so on. See
+  DEV-MANUAL section 4.3.
+- **`chess_timing` and `fogofwar_timing` warn only when the bank would run out in a
+  long game** (#373), 80 moves. They warned whenever an answer used some of the bank,
+  which every normal engine does. A bot that seems to spend too much is asked one more
+  time with little bank left; if it slows down there, the check passes.
+- **`validate` and `chess-pack` fail a chess engine that gives no usable move on more
+  than half of the requests** (#370), and say what to change. It was a warning unless
+  the engine missed all of them.
+- **An engine that has not answered once after 3 moves is not asked again in that
+  match** (#370). One error in the log names `--clock-times`; before, each move waited
+  for the engine and logged a warning of its own.
+
+### Added
+
+- **Prompts for every game in the AI guides.** `docs/BUILDING-WITH-AI-AGENTS.md` has one
+  for a remote poker bot and for a first chess, Fog of War and Big Bad Bots bot, and its
+  first poker prompt now also makes the upload file. `docs/PACKAGING-WITH-AI-AGENTS.md`
+  has one that packages a UCI chess engine.
+- **`init --template poker`** writes the poker starter, the one `init` writes without
+  `--template`. The name was `python`, which still works. Help and error messages show
+  `poker`.
+- **`state.time_left_ms()` for chess and Fog of War**: how much of this move's time (the
+  free window and your bank) is left right now, as in Big Bad Bots. The bot's
+  `send_margin_ms` is part of it, so a search has to stop above that. CHESS-BOTS.md
+  section 3 has an example.
+- **`run_external_bot` tells the lobby which games the bot plays**
+  (`supported_games` in the lobby client `hello`), so the platform can refuse a
+  match your client cannot play before it starts. A `ChessBot`, `FogOfWarBot` or
+  `BigBadBotsBot`, a `{game_type: bot}` mapping and `chipzen run-external` do this
+  by themselves. A factory function is called once before connecting, to see which
+  game its bots play; the first match gets that bot. A poker bot sends the same
+  frames as before.
+- **`chipzen-sdk --version`** prints the installed version of the package.
+- **`init --template bigbadbots` starts a Big Bad Bots bot** (#328). It writes the
+  Rusher starter, ready for `validate`, with the log-cap wrapper as the image's
+  ENTRYPOINT. The links in that starter's README work in a new project.
+- **`Bot.on_challenge`: answer direct challenges over the lobby connection**
+  (#280). Return `True` to accept, `False` to decline or `None` to let the
+  challenge expire. `run_external_bot` also takes `on_challenge=`, and
+  `on_challenge_update=` for the outcome of challenges your bot sent. A bot
+  without a hook sends and receives exactly what it did before, and so does any
+  bot on a server that does not offer `inbound_challenges`. See DEV-MANUAL
+  section 2.7. For a game with its own clock, such as chess,
+  `challenge.decision_timeout_ms` is `None` and `rule_set_id`, `window_ms`,
+  `bank_ms` and `ply_cap` describe the clock.
+- **`LobbyControl`: stay connected without being in the lobby** (#284).
+  `run_external_bot(..., lobby=LobbyControl())` gives your code `enter_lobby()`
+  and `leave_lobby()`, and `on_lobby_state=` is called with each state. A bot
+  that left the lobby is still seated for its fixtures and tournaments, and
+  spends no lobby time. Nothing changes for a bot that does not use it. See
+  DEV-MANUAL section 2.7.
+- **Big Bad Bots: check that a match was played from the seed the server
+  committed to** (#191). `BigBadBotsGameConfig` has `engine_version` and
+  `seed_commitment` (`None` from a server that does not send them), and
+  `chipzen.bigbadbots.verify_seed(commitment, seed, nonce)` checks the seed and
+  nonce revealed after the match.
+- **Big Bad Bots: the clock, and the time you have left** (#150).
+  `state.clock.window_ms` is the response window of a fight tick and
+  `state.clock.my_bank_ms` what is left of your time bank, from the platform's
+  response clock (`BigBadBotsGameConfig.response_clock`). `state.time_left_ms()`
+  says how much of `timeout_ms` is left now. The docs told you to work out the bank
+  from `rules.deadline.deadline_ms`, which is 100 ms in rule sets 1.0 to 1.2 while
+  the platform's window is 250 ms. DEV-MANUAL section 10.3 has an example that
+  searches until the time is up. `dataclasses.asdict(state)` now includes `clock` and
+  the arrival time (`_arrived_at`); `state.to_state()` does not.
+- **`chess-pack --clock-times`, and `UciBridgeBot.clock_times`**, for a chess engine
+  that reads only the clock (#370). The bridge then sends `go wtime ... btime ... winc
+  ... binc ...` in place of `go movetime`, which such an engine never answers.
+  `docs/CHESS-BOTS.md` section 5.2 says what an engine must support.
 
 ## [0.10.0] — 2026-12-24
 
@@ -997,6 +1088,8 @@ debugging at the wire level:
 Apache-2.0 (changed from MIT in earlier internal builds — aligns with
 the chipzen-sdk repo's root LICENSE).
 
+[0.11.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.11.0
+[0.10.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.10.0
 [0.9.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.9.0
 [0.8.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.8.1
 [0.8.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.8.0

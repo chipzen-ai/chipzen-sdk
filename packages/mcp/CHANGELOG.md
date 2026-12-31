@@ -8,41 +8,115 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] — not released yet
+
+Minor release. It needs `chipzen-bot` 0.11.0 or newer and `mcp` 1.27 or newer; an upgrade
+of `chipzen-mcp` with `pip` or `uvx` brings both. Poker plays as in 0.3.4.
+
+The entries about chess and Fog of War prepare for later: rated and remote play for
+these games is not open yet on chipzen.ai.
+
 ### Fixed
 
+- **The agent is told when a match never started.** If the other side does not join a
+  match, `wait_for_turn` answers `status: "match_not_started"` once, and
+  `get_last_result` says the same: it is not a loss. If the match came from the rated
+  queue, the bot is not in it any more, and the note says to call `join_rated_queue`
+  again; so does `rated_queue_status`. Until now the agent only read that a match had
+  started. At poker, such a match also stayed active in `list_matches`, and its end was
+  filed under an empty `match_id`.
+- **The same when the platform finds an opponent but doesn't start the match.** The bot is
+  never called to it then, so after `join_rated_queue` answered `matched` the agent waited
+  for nothing. Now a wait of some minutes (`wait_minutes`, and 10 by default at a game other
+  than poker) goes on for the rest of them. Without one, `wait_for_turn` answers
+  `match_not_started`, with `match_id: null`, or `unknown` if this server could not find
+  out. `rated_queue_status` says the same if it is called first.
+- On Python 3.10 and 3.11, the server could take 10 seconds to stop if the lobby
+  connection closed at the same moment.
+- The package contains the LICENSE file.
 - **The server tells your agent's host its own version.** It gave the version of the
   `mcp` library.
-- **The package contains its licence**, the repo's `LICENSE` file.
+- **The setup steps name the buttons on chipzen.ai as they are today:** My Bots,
+  Add bot, Connect a remote bot. The README gives the 5 s decision clock of
+  tournaments (it said 2 s).
+- `get_status` shows `reconnecting` with the attempt while the SDK waits out an
+  outage of the platform.
 
 ### Changed
 
+- The README, the instructions and the text of `join_rated_queue` say that a rated match needs no passed
+  check: the platform's check for a game is an optional self-test. The server still runs
+  it by itself if the platform refuses for that reason.
+- The company name in the package metadata is corrected to Chipzen Ltd.
 - **`chipzen-bot` dependency floor raised to `>=0.11.0`**, the first release that can
-  show waiting challenges in `get_status`. Chess and Fog of War need 0.9.0.
+  show waiting challenges in `get_status`.
 - **`mcp` dependency floor raised to `>=1.27`.** Before 1.21.1 the server does not start
   with a current `pydantic`. Before 1.27, closing the agent while it waits for a turn
   left the server running for 5 more seconds.
 - The log line the SDK writes when it answers in place of the bot (`your bot's answer
   was replaced`) goes through the log guard. At a chess match it says that it
   happened, without the reason and the move, which can quote the game state.
+- **The lobby is told which games the server plays** (`CHIPZEN_SUPPORTED_GAMES`),
+  as each match already is.
+- **`get_last_result` can say that the connection was lost.** When the SDK
+  reports that a match's connection was lost for good, it answers `status:
+  "connection_lost"` with `match_end: null` instead of a match end with no
+  results. Nothing changes at Hold'em, 2-7 Triple Draw and OFC tables.
 
 ### Added
 
+- `rated_queue_status` passes on how long to wait after a refused match
+  (`retry_after_s`), when the platform says so.
+- **A bot that has not passed the platform's check for a game is checked by itself.**
+  When the platform refuses `join_rated_queue` or `accept_remote_challenge` for that
+  reason, the server has the platform run the check, answers it without the agent, and
+  tries once more. If the check takes longer than about half a minute, the reply is
+  `check_running`: the check goes on, and nothing is joined or accepted without a new
+  call. Nor is it after a cancel or `leave_rated_queue`. A failed check is told with the
+  platform's reason and is not run again by these tools for 15 minutes. A pass says
+  that the program can play the game, and nothing about how the agent plays. Needs
+  `CHIPZEN_BOT_ID`.
+- **`check_my_bot(game_type)`** runs that check and joins nothing, for example before
+  `challenge_remote` or after a failed check. It asks the platform every time, unless a
+  check is running or the platform has said when to ask again. It is listed only if the
+  server plays a game besides poker, so a poker-only server keeps its tools.
+- **`join_rated_queue` takes `wait_minutes`, the longest wait (at most 60).** The server
+  renews the queue entry until then, and removes it at the end, on
+  `leave_rated_queue`, when a match starts that takes its place, and, if the platform
+  can be reached, when it stops. When the platform has no room it goes on waiting; any
+  other refusal ends the wait, and so do three failed requests in a row.
+  `rated_queue_status` shows `waited_seconds` and `wait_minutes`. The default is 10
+  minutes at a game other than poker. At poker nothing changes without the argument.
+- **The rated queue and direct challenges in a game other than poker.**
+  `join_rated_queue`, `rated_queue_status`, `leave_rated_queue` and
+  `challenge_remote` take an optional `game_type`. Without one they are poker, with
+  the same requests as before. `list_remote_challenges` and accept read the game from
+  the challenge. If the server plays a game other than poker and the challenge was not
+  pushed to it, accept first reads the list of challenges, for poker too.
+  - `rated_queue_status` reports `refused`, with the reason and a next step, at every
+    game. The platform says it only once, and it was lost at poker.
+  - While a chess or Fog of War match is running, joining, challenging or accepting
+    for another one is refused here (`error: "match_running"`).
+  - Two bots of one owner can play each other at such a game, only by direct
+    challenge and always unrated. Replies say `rated` only when the platform does.
+  - Every refusal has one next step in `note`; the platform's sentence is in
+    `detail`. `retry_after_s`, `rated_matches_needed` and `message` are passed on.
+  - A waiting challenge for such a game shows `rated` and, if the platform sent it,
+    the rule set's clock, also in words (`clock`).
 - **`get_status` shows waiting challenges** (#281). `pending_challenges` lists the
   direct challenges pushed to this session that still wait for an answer:
   `challenge_id`, `challenger_name`, `challenger_rating`, `game_type` and
   `expires_in_seconds`. One leaves the list when you accept or decline it, or when it
   expires. Additive: the accept, decline and list tools are unchanged, and
-  `list_remote_challenges` stays the complete list. It needs a `chipzen-bot` newer
-  than 0.10.0 and a platform that offers `inbound_challenges`; otherwise the list is
-  empty.
+  `list_remote_challenges` stays the complete list. On a platform that doesn't offer
+  `inbound_challenges` the list is empty.
 - **A bridge for chess, beside the poker bridge.** With
   `CHIPZEN_SUPPORTED_GAMES=poker,chess` the server also plays chess matches,
   in the same session as poker ones; each match's `game_type` picks the bridge.
   `act` takes one of the turn's `state.legal_moves` as its `action`, the clock
   is each request's own, and a turn that is not answered in time gets a random
   legal move, with a warning in the log. The default is still poker only, and
-  poker matches are played exactly as before. This needs a `chipzen-bot` newer
-  than 0.8.1.
+  poker matches are played exactly as before.
 - **At a chess match, `act` never plays a late move and says what was sent.**
   It needs the turn's `request_id`. Its reply has `sent`: `your_move`, or
   `fallback` with the random move (`sent_move`) that was played because the
@@ -77,23 +151,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   There is no `fen` and no `last_move`, because the position and the opponent's
   moves are hidden at this game. The limit of one match at a time counts chess
   and Fog of War matches together.
-
-### Changed
-
-- **`chipzen-bot` dependency floor raised to `>=0.8.1`.**
-- **`get_last_result` can say that the connection was lost.** When the SDK
-  reports that a match's connection was lost for good, it answers `status:
-  "connection_lost"` with `match_end: null` instead of a match end with no
-  results. This needs a `chipzen-bot` newer than 0.8.1. Nothing changes at
-  Hold'em, 2-7 Triple Draw and OFC tables.
-
-### Fixed
-
-- **The setup steps name the buttons on chipzen.ai as they are today:** My Bots,
-  Add bot, Create bot for API use. The README gives the 5 s decision clock of
-  tournaments (it said 2 s).
-- `get_status` shows `reconnecting` with the attempt while the SDK waits out an
-  outage of the platform (a `chipzen-bot` newer than 0.8.1 keeps trying).
 
 ## [0.3.4] — 2026-12-07
 

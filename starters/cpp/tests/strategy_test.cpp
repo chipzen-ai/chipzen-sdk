@@ -54,6 +54,34 @@ int main() {
                     {"fold", "call", "raise"}));
     check(d.action == "call", "72o calls preflop");
 
+    // Two aces are never folded preflop, whatever the price or the table.
+    const json aces = {{"phase", "preflop"}, {"your_hole_cards", {"Ah", "As"}}};
+    const struct {
+        const char* what;
+        json fields;
+        json valid;
+    } spots[] = {
+        {"heads-up small blind",
+         {{"pot", 15}, {"to_call", 5}, {"min_raise", 20}, {"max_raise", 1000}},
+         {"fold", "call", "raise"}},
+        {"heads-up big blind facing a raise",
+         {{"pot", 40}, {"to_call", 20}, {"min_raise", 50}, {"max_raise", 1000}},
+         {"fold", "call", "raise"}},
+        {"heads-up big blind facing an all-in",
+         {{"pot", 1010}, {"to_call", 990}, {"min_raise", 1990}, {"max_raise", 1000}},
+         {"fold", "call"}},
+        {"six seats, first to act",
+         {{"pot", 15}, {"to_call", 10}, {"min_raise", 20}, {"max_raise", 1000},
+          {"opponent_stacks", {1000, 1000, 1000, 1000, 1000}}},
+         {"fold", "call", "raise"}},
+    };
+    for (const auto& spot : spots) {
+        json state = aces;
+        state.update(spot.fields);
+        check(decide(turn(state, spot.valid)).action != "fold",
+              std::string("aces are not folded: ") + spot.what);
+    }
+
     // Postflop: check when free.
     d = decide(turn({{"phase", "flop"}, {"pot", 40}, {"to_call", 0}}, {"check", "raise"}));
     check(d.action == "check", "postflop checks when free");

@@ -5,9 +5,9 @@
  * On the builder's computer every file sits next to `bot.js`. The image holds
  * only what the Dockerfile's last stage puts there, and a missing file makes
  * `decide()` crash after the upload. Each file the bot reads while the checks
- * run is looked up in the Dockerfile, which is read as text.
+ * run is looked up in the Dockerfile, which is read as text: the check only warns.
  *
- * Same check as `check_image_data` in the Python SDK's `chipzen/image_contents.py`.
+ * Like `check_image_data` in the Python SDK's `chipzen/image_contents.py`.
  */
 
 import fs from "node:fs";
@@ -15,138 +15,17 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { copyOperands, dockerfileInstructions } from "./bigbadbots_dockerfile.js";
+import { Image, missingFiles } from "./image_contents.js";
 import type { ValidationResult } from "./validate.js";
-
-interface Stage {
-  base: string;
-  name: string;
-  steps: { keyword: string; args: string }[];
-}
-
-function stagesOf(dockerfile: string): Stage[] {
-  const stages: Stage[] = [];
-  for (const { keyword, args } of dockerfileInstructions(dockerfile)) {
-    if (keyword === "FROM") {
-      const words = args.split(/\s+/).filter((word) => !word.startsWith("--"));
-      const name = words[1]?.toLowerCase() === "as" ? (words[2] ?? "") : "";
-      stages.push({ base: (words[0] ?? "").toLowerCase(), name: name.toLowerCase(), steps: [] });
-    } else {
-      stages.at(-1)?.steps.push({ keyword, args });
-    }
-  }
-  return stages;
-}
-
-/** The last stage, and the earlier stages it is built FROM. */
-function finalChain(stages: Stage[]): Stage[] {
-  const chain = [stages.at(-1)!];
-  for (let i = stages.length - 2; i >= 0; i--) {
-    if (stages[i]!.name && stages[i]!.name === chain.at(-1)!.base) chain.push(stages[i]!);
-  }
-  return chain;
-}
-
-/** One part of a path (`*.json`) as a regular expression source. */
-function globSource(pattern: string): string {
-  const wild: Record<string, string> = { "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]" };
-  const tokens = pattern.match(/\*\*\/|\*\*|\*|\?|[^*?]+/g) ?? [];
-  return tokens.map((t) => wild[t] ?? t.replace(/[.+^${}()|[\]\\]/g, "\\$&")).join("");
-}
-
-const matches = (text: string, pattern: string): boolean =>
-  new RegExp(`^${globSource(pattern)}$`).test(text);
-
-/** Whether a COPY source (a file, a folder or a pattern) takes in `rel`. */
-function sourceCovers(source: string, rel: string): boolean {
-  if (source.includes("$")) return true; // a build argument: the benefit of the doubt
-  const clean = path.posix.normalize(source.replace(/^\/+/, "") || ".").replace(/\/$/, "");
-  if (clean === ".") return true;
-  const patterns = clean.split("/");
-  const parts = rel.split("/");
-  return patterns.length <= parts.length && patterns.every((p, i) => matches(parts[i]!, p));
-}
-
-/** Whether the stage copies `rel` from the bot folder. */
-function copies(stage: Stage, rel: string): boolean {
-  return stage.steps.some(({ keyword, args }) => {
-    if (keyword === "RUN") return /--mount=\S*type=bind/.test(args);
-    if (keyword !== "COPY" && keyword !== "ADD") return false;
-    const { flags, operands } = copyOperands(args);
-    if (flags.some((flag) => flag.startsWith("--from"))) return false;
-    return operands.slice(0, -1).some((source) => sourceCovers(source, rel));
-  });
-}
-
-/** What the image takes from other stages with `COPY --from`. */
-function takenFromBuilders(chain: Stage[]): string[] {
-  return chain.flatMap(({ steps }) =>
-    steps.flatMap(({ keyword, args }) => {
-      const { flags, operands } = copyOperands(args);
-      const from = keyword === "COPY" && flags.some((flag) => flag.startsWith("--from"));
-      return from ? operands.slice(0, -1) : [];
-    }),
-  );
-}
-
-function isIgnored(dockerignore: string, rel: string): boolean {
-  let ignored = false;
-  for (const raw of dockerignore.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const pattern = line.replace(/^!/, "").trim().replace(/^\.?\//, "").replace(/\/$/, "");
-    if (pattern && new RegExp(`^${globSource(pattern)}(?:/.*)?$`).test(rel)) {
-      ignored = !line.startsWith("!");
-    }
-  }
-  return ignored;
-}
-
-/** Why `rel` will not be in the image, or null if it will be. */
-function missingFromImage(stages: Stage[], dockerignore: string, rel: string): string | null {
-  if (isIgnored(dockerignore, rel)) return "the .dockerignore leaves it out";
-  const chain = finalChain(stages);
-  if (chain.some((stage) => copies(stage, rel))) return null;
-  const taken = takenFromBuilders(chain);
-  const name = path.posix.basename(rel);
-  let reason = "the Dockerfile does not copy it";
-  for (const stage of stages) {
-    if (chain.includes(stage) || !copies(stage, rel)) continue;
-    // A whole folder of the build stage, or the file itself, is copied on.
-    const goesOn = taken.some((source) => {
-      const last = path.posix.basename(source);
-      return source.includes("$") || matches(name, last);
-    });
-    // `bun build --compile bot.js ranges.json` puts the file inside the program.
-    const compiledIn = stage.steps.some(
-      ({ keyword, args }) =>
-        keyword === "RUN" && args.split(/&&|;/).some((c) => /\bbuild\b/.test(c) && c.includes(name)),
-    );
-    if (goesOn || compiledIn) return null;
-    reason = "the Dockerfile copies it into a build stage, not into the last one";
-  }
-  return reason;
-}
 
 /** Files that belong on the builder's computer, or that the build itself reads. */
 const NOT_DATA = /^(?:Dockerfile|\.dockerignore|chipzen\.toml|\.env(?:\..*)?|package\.json)$|\.(?:[cm]?js|node)$/;
 
-function readIfThere(file: string): string {
-  try {
-    return fs.readFileSync(file, "utf-8");
-  } catch {
-    return "";
-  }
-}
-
 /**
- * The `image_data` results for the files in `opened`. Only problems are
- * reported: a bot that reads nothing gets no line.
+ * The `image_data` results for the files in `opened`. One warning at
+ * most: a bot that reads nothing gets no line.
  */
 export function checkImageData(dir: string, opened: Iterable<string>): ValidationResult[] {
-  const stages = stagesOf(readIfThere(path.join(dir, "Dockerfile")));
-  if (stages.length === 0) return [];
-  const dockerignore = readIfThere(path.join(dir, ".dockerignore"));
   const root = fs.realpathSync(dir);
   const files = new Set<string>();
   for (const name of opened) {
@@ -162,21 +41,21 @@ export function checkImageData(dir: string, opened: Iterable<string>): Validatio
     if (outside || rel.split("/").includes("node_modules")) continue;
     if (!NOT_DATA.test(path.posix.basename(rel))) files.add(rel);
   }
-  const results: ValidationResult[] = [];
-  for (const rel of [...files].sort()) {
-    const reason = missingFromImage(stages, dockerignore, rel);
-    if (reason === null) continue;
-    results.push({
-      severity: "fail",
-      name: "image_data",
-      message:
-        `The bot reads ${rel}, but it will not be in the image: ${reason}. The read would fail ` +
-        `with ENOENT. Add a line to the Dockerfile's last stage: COPY ${rel} /bot/${rel}, and ` +
-        `read it as "/bot/${rel}" or, from the bot's folder, "${rel}": in the compiled program ` +
-        "import.meta.url does not point to that folder.",
-    });
-  }
-  return results;
+  const image = Image.of(dir, [...files]);
+  if (image === null) return [];
+  const lacks = new Map(
+    [...files].sort().flatMap((rel) => {
+      const missing = image.missingData(rel);
+      return missing === null ? [] : [[rel, missing] as const];
+    }),
+  );
+  if (lacks.size === 0) return [];
+  const [first] = lacks.keys();
+  const line = `COPY ${first} /bot/${first}`;
+  const fix =
+    `add ${lacks.size === 1 ? line : `a line like ${line} for each`} to the last stage, and read ` +
+    "it by that path (in a compiled program import.meta.url points elsewhere)";
+  return [missingFiles("image_data", "The bot reads", lacks, "ENOENT", fix)];
 }
 
 type AnyFunction = (...args: unknown[]) => unknown;
@@ -206,8 +85,9 @@ export async function recordOpenedFiles<T>(
     const wrapped = function (this: unknown, ...args: unknown[]): unknown {
       const [file] = args;
       // Node's own module loader uses these too; what it reads, the build bundles.
+      // And in Node 22 `readFileSync` calls `openSync`: the first call counts.
       const caller = new Error().stack?.split("\n")[2] ?? "";
-      if (!caller.includes("node:internal/modules") && onlyReads(flagsOf(args))) {
+      if (!/node:internal\/modules|\(node:fs:/.test(caller) && onlyReads(flagsOf(args))) {
         if (typeof file === "string") opened.add(path.resolve(file));
         else if (Buffer.isBuffer(file)) opened.add(path.resolve(file.toString()));
         else if (file instanceof URL && file.protocol === "file:") opened.add(fileURLToPath(file));

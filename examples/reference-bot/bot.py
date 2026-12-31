@@ -1,7 +1,7 @@
 """Reference Chipzen bot — non-trivial demonstration.
 
 Intentionally simple but **competent** — the goal is to show, in
-~150 lines, that the protocol carries real strategy state cleanly:
+about 330 lines, that the protocol carries real strategy state cleanly:
 
   * Per-match state via ``on_match_start`` (seat assignment).
   * Per-hand state via ``on_round_start`` (reset trackers each hand).
@@ -110,6 +110,8 @@ def _made_hand_class(hole_cards: list[Card], board: list[Card]) -> int:
         1 — one pair.
         2 — two pair.
         3 — three of a kind or better.
+
+    It only counts matching ranks: straights and flushes are not seen.
     """
     ranks: list[str] = [c.rank for c in (*hole_cards, *board)]
     counts = sorted(Counter(ranks).values(), reverse=True)
@@ -186,7 +188,8 @@ class ReferenceBot(Bot):
 
     def on_turn_result(self, message: dict) -> None:
         details = message.get("details", {}) or {}
-        if details.get("seat") == self._my_seat:
+        # Who acted is on the message itself, not in its details.
+        if message.get("seat", details.get("seat")) == self._my_seat:
             return
         if details.get("action") in ("raise", "all_in"):
             self._opponent_raises_this_hand += 1
@@ -207,7 +210,7 @@ class ReferenceBot(Bot):
         opp_aggression = max(self._opponent_raises_this_hand, history_raises)
 
         if state.phase == "preflop":
-            chosen = self._decide_preflop(state, valid)
+            chosen = self._decide_preflop(state, valid, opp_aggression)
         else:
             chosen = self._decide_postflop(state, valid, opp_aggression)
 
@@ -221,10 +224,12 @@ class ReferenceBot(Bot):
         )
         return chosen
 
-    def _decide_preflop(self, state: GameState, valid: list[str]) -> Action:
+    def _decide_preflop(
+        self, state: GameState, valid: list[str], opp_aggression: int
+    ) -> Action:
         bucket = _preflop_bucket(state.hole_cards)
 
-        # Premium: open-raise to ~3x BB if we can, otherwise call.
+        # Premium: raise to 3x the minimum if we can, otherwise call.
         if bucket == "premium":
             target = _bounded_raise(
                 state.min_raise * 3 if state.min_raise else 0, state
@@ -237,7 +242,7 @@ class ReferenceBot(Bot):
 
         # Strong: raise unopened pots, otherwise call cheap.
         if bucket == "strong":
-            if state.to_call == 0 and "raise" in valid:
+            if opp_aggression == 0 and "raise" in valid:
                 target = _bounded_raise(
                     state.min_raise * 2 if state.min_raise else 0, state
                 )

@@ -62,6 +62,7 @@ whole contract stays isolated in this module:
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import re
@@ -115,6 +116,9 @@ _ENV_API_ORIGINS: dict[str, str] = {
 }
 
 _REQUEST_TIMEOUT_S = 15.0
+
+#: What a request raises when no whole answer came. ``URLError`` is an ``OSError``.
+NETWORK_ERRORS = (OSError, http.client.HTTPException)
 
 
 @dataclass(frozen=True)
@@ -360,8 +364,7 @@ def _map_response(result: HttpResult, bot_name: str | None) -> dict[str, Any]:
             "endpoint_not_available",
             result,
             "This Chipzen environment does not expose agent-initiated "
-            "house-bot challenges yet (server side of "
-            "chipzen-ai/Chipzen#3750; staging gets it first). Fallback: "
+            "house-bot challenges. Fallback: "
             "keep this session connected and start an UNRANKED challenge "
             "against a house bot from the dashboard (/challenges) -- the "
             "match will be dispatched here automatically.",
@@ -456,7 +459,7 @@ def request_house_bot_challenge(
     url, headers, body = _build_request(config, bot_name, game_type)
     try:
         result = transport(url, headers, body)
-    except (OSError, urllib.error.URLError) as exc:
+    except NETWORK_ERRORS as exc:
         reason = str(getattr(exc, "reason", None) or exc) or exc.__class__.__name__
         return {
             "status": "error",

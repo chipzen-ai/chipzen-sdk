@@ -217,7 +217,9 @@ async def test_an_explicit_declaration_wins_over_the_mapping():
 async def test_a_game_without_a_bot_is_refused_and_the_session_goes_on(caplog):
     """No socket is opened for it, one line says why, and the next match plays."""
     chess, poker = ChessMatch("m1", 0), ScriptedMatch("m2", "poker", _full_match_script()[1:])
-    script = [chess.matched(), chess.matched(resume=True), 0.1, chess.matched(), poker.matched()]
+    # The repeats come in the same instant as the first: each match is refused once.
+    repeats = [chess.matched(resume=True) for _ in range(20)]
+    script = [chess.matched(), *repeats, 0.1, chess.matched(), poker.matched()]
     async with FakeRemotePlatform([chess, poker], [script]) as platform:
         results = await _run(platform, {"poker": _PokerBot}, max_matches=2)
 

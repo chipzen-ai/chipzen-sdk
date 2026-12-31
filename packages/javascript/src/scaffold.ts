@@ -5,8 +5,9 @@
  * `packages/javascript/starters/javascript/`: `bot.js` with its `main()` and
  * entry block, the IP-protected `Dockerfile`, `.dockerignore`, `package.json`,
  * `README.md` and `.gitignore`. The only change is the project name in
- * `package.json`. `--template bigbadbots` writes the Big Bad Bots Rusher starter
- * (`starters/bigbadbots/rusher/`) the same way.
+ * `package.json`. This is `--template poker`, the default. `--template bigbadbots`
+ * writes the Big Bad Bots Rusher starter (`starters/bigbadbots/rusher/`) the
+ * same way.
  *
  * The files are not duplicated in this module. The npm package ships the
  * starter folders (see `files` in package.json), and this module reads them at
@@ -24,7 +25,7 @@ import { fileURLToPath } from "node:url";
 export interface ScaffoldOptions {
   /** Where to create the new project. Defaults to cwd. */
   parentDir?: string;
-  /** Which starter to write: `"javascript"` (poker, the default) or `"bigbadbots"`. */
+  /** Which starter to write: `"poker"` (the default) or `"bigbadbots"`. */
   template?: string;
 }
 
@@ -58,7 +59,7 @@ export interface Template {
 
 export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template>([
   [
-    "javascript",
+    "poker",
     {
       source: "javascript",
       files: STARTER_FILES,
@@ -82,7 +83,7 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
 ]);
 
 /** The template `init` writes when none is named. */
-export const DEFAULT_TEMPLATE = "javascript";
+export const DEFAULT_TEMPLATE = "poker";
 
 /** The starters' `.gitignore`, which npm leaves out of every package. */
 export const STARTER_GITIGNORE = `node_modules/

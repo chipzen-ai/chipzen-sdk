@@ -417,7 +417,7 @@ describe("whose hook", () => {
         `import { Bot } from ${JSON.stringify(botModule)};\n` +
           `export class MyBot extends Bot { decide() {} ${body} }\n`,
       );
-      await runExternalCli([file, "--token", "t", "--bot-id", "b1"]);
+      await runExternalCli([file, "--token", "t", "--bot-id", "1b4e28ba-2fa1-11d2-883f-0016d3cca427"]);
       const hook = cli.options.onChallenge as ((c: InboundChallenge) => unknown) | null;
       expect(hook !== null).toBe(hasHook);
       if (hook) expect(hook(parseInboundChallenge(CHALLENGE))).toBe(true);
@@ -425,5 +425,91 @@ describe("whose hook", () => {
       cli.options = undefined;
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a game on a rule set with its own clock", () => {
+  const without = (frame: Frame, ...keys: string[]): Frame =>
+    Object.fromEntries(Object.entries(frame).filter(([key]) => !keys.includes(key))) as Frame;
+  const CHESS: Frame = {
+    ...without(CHALLENGE, "decision_timeout_ms"),
+    game_type: "chess",
+    rule_set_id: "chess-1.0",
+    window_ms: 1000,
+    bank_ms: 60000,
+    ply_cap: 300,
+  };
+  // Two bots of one owner: unrated.
+  const OWN_BOT: Frame = { ...CHESS, rated: false, challenger_rating: null };
+
+  it.each([
+    ["rated", CHESS, true, ACCEPT],
+    ["rated", CHESS, false, DECLINE],
+    ["own-bot", OWN_BOT, true, ACCEPT],
+    ["own-bot", OWN_BOT, false, DECLINE],
+  ])("a %s challenge reaches the hook (%#)", async (_name, frame, answer, sent) => {
+    const seen: InboundChallenge[] = [];
+    const settled: Condition = (lobby) =>
+      answers(lobby).length > 0 || lines.some((line) => line.includes("unreadable"));
+    const lobby = await play(new PlainBot(), [HELLO, frame, settled, EVICT], {
+      onChallenge: (challenge) => {
+        seen.push(challenge);
+        return answer;
+      },
+    });
+    expect(answers(lobby)).toEqual([sent]);
+    expect(seen).toEqual([
+      {
+        challengeId: "c1",
+        source: "direct",
+        challengerBotId: "b2",
+        challengerName: "SomeBot",
+        challengerRating: frame.challenger_rating,
+        gameType: "chess",
+        rated: frame.rated,
+        decisionTimeoutMs: null,
+        expiresInSeconds: 57,
+        autoAccepted: false,
+        ruleSetId: "chess-1.0",
+        windowMs: 1000,
+        bankMs: 60000,
+        plyCap: 300,
+      },
+    ]);
+  });
+
+  it("a limit the rule set does not have is absent", () => {
+    const challenge = parseInboundChallenge(without(CHESS, "bank_ms", "ply_cap"));
+    expect(challenge.windowMs).toBe(1000);
+    expect(challenge).not.toHaveProperty("bankMs");
+    expect(challenge).not.toHaveProperty("plyCap");
+  });
+
+  it("a poker challenge has no rule set", () => {
+    const challenge = parseInboundChallenge(CHALLENGE);
+    expect(challenge.decisionTimeoutMs).toBe(30000);
+    expect(challenge).not.toHaveProperty("ruleSetId");
+  });
+
+  it.each([{ rule_set_id: "" }, { rule_set_id: 1 }, { window_ms: "soon" }])(
+    "junk in %o does not cost a poker challenge",
+    (junk) => {
+      expect(parseInboundChallenge({ ...CHALLENGE, ...junk })).toEqual(
+        parseInboundChallenge(CHALLENGE),
+      );
+    },
+  );
+
+  it.each([
+    ["poker without a time per decision", without(CHALLENGE, "decision_timeout_ms")],
+    ["no time per decision and no rule set", without(CHESS, "rule_set_id")],
+    ["a null time per decision", { ...CHALLENGE, decision_timeout_ms: null }],
+    ["a time per decision that is no number", { ...CHALLENGE, decision_timeout_ms: "soon" }],
+    ["an empty rule set", { ...CHESS, rule_set_id: "" }],
+    ["a rule set that is no string", { ...CHESS, rule_set_id: 1 }],
+    ["a limit that is no number", { ...CHESS, window_ms: "soon" }],
+    ["no rated", without(CHESS, "rated")],
+  ])("%s is refused", (_name, frame) => {
+    expect(() => parseInboundChallenge(frame)).toThrow();
   });
 });

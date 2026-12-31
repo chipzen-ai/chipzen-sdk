@@ -117,6 +117,17 @@ describe("causes and reasons", () => {
     expect(close.final).toBe(final);
   });
 
+  it("a wrong bot id is final, and only with 4001", () => {
+    const close = new LobbyClose();
+    close.reason = "Invalid bot_id: use the bot's id";
+    close.code = 1011;
+    expect(close.final).toBe(false);
+    close.code = 4001;
+    expect(close.final).toBe(true);
+    expect(close.text()).toContain("does not hold a valid bot id");
+    expect(close.text()).not.toContain("token");
+  });
+
   it("reads the HTTP status of a refused handshake", async () => {
     const statuses: Array<[number, Cause]> = [
       [403, "blocked"],
@@ -125,6 +136,8 @@ describe("causes and reasons", () => {
     ];
     for (const [status, cause] of statuses) {
       const server = new WebSocketServer({
+        // Without it macOS can give a port that another program uses on 127.0.0.1.
+        host: "127.0.0.1",
         port: 0,
         verifyClient: (_info, done) => done(false, status),
       });
@@ -141,7 +154,7 @@ describe("causes and reasons", () => {
         (e: Error) => e,
       );
       server.close();
-      expect(causeOfError(err!)).toBe(cause);
+      expect(causeOfError(err!), err!.message).toBe(cause);
     }
   });
 });
@@ -156,6 +169,10 @@ type Script = Array<Record<string, unknown> | Close> | Error;
 const HELLO = { type: "hello", endpoint: "lobby" };
 const EVICT = { type: "evict" };
 const REFUSED: Close = { close: 4001, reason: "Invalid token" };
+const WRONG_BOT_ID: Close = {
+  close: 4001,
+  reason: "Invalid bot_id: use the bot's id, a UUID, not its name",
+};
 const UNAVAILABLE: Close = { close: 1013, reason: "Try again later" };
 
 describe("runExternalBot", () => {
@@ -242,6 +259,37 @@ describe("runExternalBot", () => {
     await expect(run(() => [REFUSED])).rejects.toThrow(/6 times in a row: is the token valid/);
     expect(connects).toHaveLength(6);
     expect(nowMs).toBeLessThan(16_000);
+  });
+
+  it("ends at the first refusal of a wrong bot id, and does not blame the token", async () => {
+    const err = await run(list([[WRONG_BOT_ID]])).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err?.message).toMatch(/valid bot id.*Copy the id/);
+    expect(err!.message + warnings.join("\n")).not.toContain("token");
+    expect(connects).toHaveLength(1);
+  });
+
+  it("ends at the first refusal over a real socket, closed right after the accept", async () => {
+    _setLobbyRecvTimeoutMs(2000);
+    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    let accepted = 0;
+    server.on("connection", (ws) => {
+      accepted += 1;
+      ws.close(4001, WRONG_BOT_ID.reason);
+    });
+    await new Promise((resolve) => server.once("listening", resolve));
+    const { port } = server.address() as { port: number };
+    await expect(
+      runExternalBot(new FoldBot(), {
+        url: `ws://127.0.0.1:${port}/ws/external/bot/MyBot`,
+        token: "cz_extbot_x",
+        config: null,
+      }),
+    ).rejects.toThrow(/does not hold a valid bot id/);
+    server.close();
+    expect(accepted).toBe(1);
   });
 
   it("does not blame the token for a 1013 from the start", async () => {

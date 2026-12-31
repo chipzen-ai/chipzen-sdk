@@ -68,6 +68,7 @@ the override valve already exists at the ``run_external_bot`` layer.
 from __future__ import annotations
 
 import os
+import uuid
 from dataclasses import dataclass
 from typing import Literal
 
@@ -101,6 +102,14 @@ _ENV_URL_TEMPLATES: dict[str, str] = {
 # explicitly passed. Kept as a constant so tests can monkeypatch the
 # string in one place if it ever needs to change.
 ENV_VAR_NAME = "CHIPZEN_ENV"
+
+#: What to do about a wrong bot id. Also said when the lobby refuses one.
+BOT_ID_HINT = (
+    "Copy the id from your bot's page: it looks like 1b4e28ba-2fa1-11d2-883f-0016d3cca427."
+)
+
+#: How much of a wrong bot id the error shows.
+_SHOWN_BOT_ID_CHARS = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +212,28 @@ def _url_for_env(env: EnvName, *, bot_id: str) -> str:
     return _ENV_URL_TEMPLATES[env].format(bot_id=bot_id)
 
 
+def _checked_bot_id(bot_id: str) -> str:
+    """``bot_id`` without surrounding whitespace, if the platform would read it.
+
+    The platform parses it with ``uuid.UUID`` too, so this accepts the same
+    spellings: upper case, without dashes, in braces, ``urn:uuid:...``.
+
+    Raises:
+        ValueError: If it is not a UUID. The message never holds a token.
+    """
+    if "cz_extbot_" in bot_id.lower():
+        raise ValueError(f"The token was given where the bot id belongs. {BOT_ID_HINT}")
+    bot_id = bot_id.strip()
+    try:
+        uuid.UUID(bot_id)
+    except ValueError:
+        shown = bot_id
+        if len(shown) > _SHOWN_BOT_ID_CHARS:
+            shown = shown[:_SHOWN_BOT_ID_CHARS] + "..."
+        raise ValueError(f"`{shown}` is not a bot id. {BOT_ID_HINT}") from None
+    return bot_id
+
+
 def connect_to_chipzen(
     bot_id: str,
     env: EnvName | None = None,
@@ -242,9 +273,9 @@ def connect_to_chipzen(
         A fully populated :class:`ConnectionConfig`.
 
     Raises:
-        ValueError: If ``bot_id`` is empty / missing, ``env`` is not a
-            recognized string, or ``$CHIPZEN_ENV`` is set to an
-            unrecognized value.
+        ValueError: If ``bot_id`` is empty / missing or, unless a config-file
+            URL is used instead, not a UUID; if ``env`` is not a recognized
+            string; or if ``$CHIPZEN_ENV`` is set to an unrecognized value.
         chipzen.config.ChipzenConfigError: Propagated from
             :func:`chipzen.config.load_chipzen_config` if a
             ``chipzen.toml`` is found on the search path but is
@@ -285,7 +316,7 @@ def connect_to_chipzen(
         raise ValueError(
             "connect_to_chipzen() requires a non-empty bot_id string. "
             "Pass the external-API bot UUID issued by the Chipzen "
-            "platform, e.g. connect_to_chipzen(bot_id='abc123', env='prod')."
+            "platform, e.g. connect_to_chipzen(bot_id='<your-bot-id>', env='prod')."
         )
 
     # Resolve the env name first. This happens BEFORE config-file URL
@@ -299,8 +330,6 @@ def connect_to_chipzen(
         env_var_value=os.environ.get(ENV_VAR_NAME),
     )
 
-    env_derived_url = _url_for_env(resolved_env, bot_id=bot_id)
-
     # Load the config file (if any) so the config-file URL can override
     # the env-derived one. We do the discovery exactly once and pass
     # the parsed object through on the return value so callers don't
@@ -313,7 +342,7 @@ def connect_to_chipzen(
         config=config,
     )
     if final_url is None:
-        final_url = env_derived_url
+        final_url = _url_for_env(resolved_env, bot_id=_checked_bot_id(bot_id))
         # Resolved from env mapping; surface the env name on the return
         # value so callers can log / report which env they're talking
         # to.

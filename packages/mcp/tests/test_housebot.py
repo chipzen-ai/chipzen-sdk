@@ -250,7 +250,7 @@ class TestChallengeErrors:
         result = self._result(404, {"error_code": "NOT_FOUND_001", "message": "Not Found"})
         assert result["error"] == "endpoint_not_available"
         assert "dashboard" in result["note"]
-        assert "3750" in result["note"]
+        assert "Chipzen#" not in result["note"]
 
     def test_409_bot_offline(self) -> None:
         result = self._result(

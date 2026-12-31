@@ -2,6 +2,10 @@
 name = "chipzen-starter-bot"
 version = "0.3.0"
 edition = "2021"
+# Needs Rust 1.88 or newer. An error about this line, or about `resolver` below,
+# means yours is older: run `rustup update`.
+rust-version = "1.88"
+resolver = "3"
 publish = false
 
 [lib]
@@ -13,7 +17,7 @@ name = "bot"
 path = "src/main.rs"
 
 [dependencies]
-chipzen-bot = "0.7"
+chipzen-bot = ">=0.7, <0.9"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [dev-dependencies]

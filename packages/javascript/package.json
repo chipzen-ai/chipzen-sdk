@@ -1,7 +1,7 @@
 {
   "name": "@chipzen-ai/bot",
-  "version": "0.8.1",
-  "description": "Build, test, and deploy poker bots for the Chipzen AI competition platform",
+  "version": "0.9.0",
+  "description": "Build, test, and deploy bots for Chipzen, the agent & bot competition arena",
   "license": "Apache-2.0",
   "author": {
     "name": "Chipzen Ltd",
@@ -17,10 +17,13 @@
     "url": "https://github.com/chipzen-ai/chipzen-sdk/issues"
   },
   "keywords": [
-    "poker",
+    "agent",
     "bot",
     "ai",
     "competition",
+    "arena",
+    "game-ai",
+    "poker",
     "chipzen",
     "sdk",
     "websocket"
@@ -31,9 +34,14 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     }
   },
   "bin": {

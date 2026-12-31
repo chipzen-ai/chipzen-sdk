@@ -1,6 +1,7 @@
 /* A tiny UCI program for scripts/check_chess_pack.py. Not a chess engine: it
  * looks the position up in a table of recorded answers, the file that the UCI
- * option Table names ("<position command>\t<move>" per line). */
+ * option Table names ("<position command>\t<move>" per line). Compiled with
+ * -DTABLE='"<file>"' it needs no option. */
 #include <stdio.h>
 #include <string.h>
 
@@ -8,7 +9,11 @@
 int from_a_library(void);
 #endif
 
-static char line[16384], row[16384], position[16384], table[4096];
+static char line[16384], row[16384], position[16384];
+#ifndef TABLE
+#define TABLE ""
+#endif
+static char table[4096] = TABLE;
 
 static const char *find(void) {
     static char move[16];

@@ -87,7 +87,7 @@ describe("a fresh scaffold, then the pieces removed", () => {
     const dir = await scaffoldBot("no_entry_block", { parentDir: workDir });
     const botJs = path.join(dir, "bot.js");
     const source = await fs.readFile(botJs, "utf-8");
-    const without = source.replace(/\nif \(import\.meta\.main[\s\S]*?\n\}\n/, "\n");
+    const without = source.replace(/\nif \(isProgram\)[\s\S]*?\n\}\n/, "\n");
     expect(without).not.toContain("await main()");
     await fs.writeFile(botJs, without, "utf-8");
 
@@ -103,7 +103,7 @@ describe("a fresh scaffold, then the pieces removed", () => {
     const source = await fs.readFile(botJs, "utf-8");
     const without = source
       .replace(/\nexport async function main\(\) \{[\s\S]*?\n\}\n/, "\n")
-      .replace(/\nif \(import\.meta\.main[\s\S]*?\n\}\n/, "\n");
+      .replace(/\nif \(isProgram\)[\s\S]*?\n\}\n/, "\n");
     expect(without).not.toMatch(/function main/);
     await fs.writeFile(botJs, without, "utf-8");
 
@@ -165,6 +165,14 @@ describe("entry_main", () => {
     expect(result.severity).toBe("pass");
   });
 
+  it.each(["import.meta.main", "import.meta.main || isProgram", "isProgram"])(
+    "passes a call behind if (%s)",
+    async (condition) => {
+      const source = `${BOT_CLASS}${MAIN}\nif (${condition}) {\n  await main();\n}\n`;
+      expect(one(await check(source, null), "entry_main").severity).toBe("pass");
+    },
+  );
+
   it("passes a top-level runBot() with no main()", async () => {
     const source = `${BOT_CLASS}\nawait runBot(process.env.CHIPZEN_WS_URL, new MyBot());\n`;
     expect(one(await check(source, null), "entry_main").severity).toBe("pass");
@@ -178,4 +186,10 @@ describe("entry_main", () => {
     const source = `${BOT_CLASS}${MAIN}\n// await main();\n/* main(); */\n`;
     expect(one(await check(source, null), "entry_main").severity).toBe("fail");
   });
+});
+
+it("a /* in a string or a line comment does not hide the code after it", async () => {
+  const head = 'const FILES = "ranges/*.json"; // or data/*.json\n';
+  const source = `${head}${BOT_CLASS}${MAIN}\nawait main();\n/* the end */\n`;
+  expect(one(await check(source, null), "entry_main").severity).toBe("pass");
 });

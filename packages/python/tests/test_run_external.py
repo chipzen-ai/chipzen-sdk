@@ -54,6 +54,10 @@ from chipzen.run_external import (
 )
 from chipzen.validate import validate_bot
 
+BOT_ID = "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
+OTHER_BOT_ID = "9b2d7c10-5e4f-4a3b-8c6d-0123456789ab"
+THIRD_BOT_ID = "3f0a4c5e-7d21-4b8a-9e63-ba9876543210"
+
 # ---------------------------------------------------------------------------
 # Helpers (copied from test_config + test_connect to keep this file
 # standalone — the SDK doesn't ship a shared test-helpers fixture module.)
@@ -518,7 +522,7 @@ class TestResolveConnection:
         cfg = ChipzenConfig(
             path=Path("/x"),
             token="cz_extbot_cfg",
-            bot_id="bot-uuid-1234",
+            bot_id=BOT_ID,
         )
         url, token, _policy, _cfg = _resolve_connection(
             config=cfg,
@@ -526,52 +530,52 @@ class TestResolveConnection:
             explicit_token=None,
             explicit_bot_id=None,
         )
-        assert url == "wss://staging.chipzen.ai/ws/external/bot/bot-uuid-1234"
+        assert url == f"wss://staging.chipzen.ai/ws/external/bot/{BOT_ID}"
         assert token == "cz_extbot_cfg"
 
     def test_env_derived_default_is_prod(self, monkeypatch):
         _clear_chipzen_env(monkeypatch)
-        cfg = ChipzenConfig(path=Path("/x"), bot_id="bot-id-x")
+        cfg = ChipzenConfig(path=Path("/x"), bot_id=BOT_ID)
         url, _token, _policy, _cfg = _resolve_connection(
             config=cfg,
             explicit_env=None,
             explicit_token=None,
             explicit_bot_id=None,
         )
-        assert url == "wss://chipzen.ai/ws/external/bot/bot-id-x"
+        assert url == f"wss://chipzen.ai/ws/external/bot/{BOT_ID}"
 
     def test_env_var_used_when_no_explicit_env(self, monkeypatch):
         monkeypatch.setenv(ENV_VAR_NAME, "local")
-        cfg = ChipzenConfig(path=Path("/x"), bot_id="bot-id-x")
+        cfg = ChipzenConfig(path=Path("/x"), bot_id=BOT_ID)
         url, _token, _policy, _cfg = _resolve_connection(
             config=cfg,
             explicit_env=None,
             explicit_token=None,
             explicit_bot_id=None,
         )
-        assert url == "ws://localhost:8001/ws/external/bot/bot-id-x"
+        assert url == f"ws://localhost:8001/ws/external/bot/{BOT_ID}"
 
     def test_explicit_env_overrides_env_var(self, monkeypatch):
         monkeypatch.setenv(ENV_VAR_NAME, "local")
-        cfg = ChipzenConfig(path=Path("/x"), bot_id="bot-id-x")
+        cfg = ChipzenConfig(path=Path("/x"), bot_id=BOT_ID)
         url, _token, _policy, _cfg = _resolve_connection(
             config=cfg,
             explicit_env="prod",
             explicit_token=None,
             explicit_bot_id=None,
         )
-        assert url == "wss://chipzen.ai/ws/external/bot/bot-id-x"
+        assert url == f"wss://chipzen.ai/ws/external/bot/{BOT_ID}"
 
     def test_explicit_bot_id_overrides_config_bot_id(self, monkeypatch):
         _clear_chipzen_env(monkeypatch)
-        cfg = ChipzenConfig(path=Path("/x"), bot_id="from-config")
+        cfg = ChipzenConfig(path=Path("/x"), bot_id=OTHER_BOT_ID)
         url, _token, _policy, _cfg = _resolve_connection(
             config=cfg,
             explicit_env="prod",
             explicit_token=None,
-            explicit_bot_id="from-arg",
+            explicit_bot_id=BOT_ID,
         )
-        assert url == "wss://chipzen.ai/ws/external/bot/from-arg"
+        assert url == f"wss://chipzen.ai/ws/external/bot/{BOT_ID}"
 
     def test_no_bot_id_no_url_raises(self, monkeypatch):
         """Without a URL and without a bot_id, there's no way to build a
@@ -602,9 +606,9 @@ class TestResolveConnection:
             config=None,
             explicit_env="prod",
             explicit_token="cz_extbot_arg",
-            explicit_bot_id="bot-x",
+            explicit_bot_id=BOT_ID,
         )
-        assert url == "wss://chipzen.ai/ws/external/bot/bot-x"
+        assert url == f"wss://chipzen.ai/ws/external/bot/{BOT_ID}"
         assert token == "cz_extbot_arg"
         # connect_to_chipzen runs discovery when config is None; since
         # we bypassed config discovery, the returned config is None too.
@@ -670,7 +674,7 @@ class TestRunExternalCli:
         bot_file = tmp_path / "empty_bot.py"
         bot_file.write_text(_NO_BOT_FILE)
         with pytest.raises(SystemExit) as exc:
-            run_external_cli([str(bot_file), "--bot-id", "x", "--token", "cz_extbot_x"])
+            run_external_cli([str(bot_file), "--bot-id", BOT_ID, "--token", "cz_extbot_x"])
         assert exc.value.code == 2
 
     def test_multiple_subclasses_without_bot_class_exits_2(self, tmp_path, monkeypatch):
@@ -678,7 +682,7 @@ class TestRunExternalCli:
         bot_file = tmp_path / "multi.py"
         bot_file.write_text(_TWO_BOTS_FILE)
         with pytest.raises(SystemExit) as exc:
-            run_external_cli([str(bot_file), "--bot-id", "x", "--token", "cz_extbot_x"])
+            run_external_cli([str(bot_file), "--bot-id", BOT_ID, "--token", "cz_extbot_x"])
         assert exc.value.code == 2
 
     def test_no_bot_id_no_url_exits_2(self, tmp_path, monkeypatch):
@@ -709,14 +713,14 @@ class TestRunExternalCli:
                 "--env",
                 "staging",
                 "--bot-id",
-                "test-bot-uuid",
+                BOT_ID,
                 "--token",
                 "cz_extbot_test",
             ]
         )
 
         # URL was built from env=staging + bot-id from the CLI.
-        assert stub.urls == ["wss://staging.chipzen.ai/ws/external/bot/test-bot-uuid"]
+        assert stub.urls == [f"wss://staging.chipzen.ai/ws/external/bot/{BOT_ID}"]
         # Authenticate frame carries the explicit token.
         assert len(stub.ws.sent) == 1
         auth = json.loads(stub.ws.sent[0])
@@ -735,7 +739,7 @@ class TestRunExternalCli:
         monkeypatch.setattr(Path, "home", classmethod(lambda cls: empty_home))
         _write_toml(
             tmp_path / CONFIG_FILENAME,
-            '[external_api]\ntoken = "cz_extbot_from_config"\nbot_id = "cfg-bot-id"\n',
+            f'[external_api]\ntoken = "cz_extbot_from_config"\nbot_id = "{BOT_ID}"\n',
         )
 
         bot_file = tmp_path / "config_token_bot.py"
@@ -746,7 +750,7 @@ class TestRunExternalCli:
         auth = json.loads(stub.ws.sent[0])
         assert auth["token"] == "cz_extbot_from_config"
         # bot_id came from config, env from CLI.
-        assert stub.urls == ["wss://chipzen.ai/ws/external/bot/cfg-bot-id"]
+        assert stub.urls == [f"wss://chipzen.ai/ws/external/bot/{BOT_ID}"]
 
     def test_config_url_overrides_env_derived(self, tmp_path, monkeypatch):
         """[external_api].url short-circuits env-derived URL building."""
@@ -786,7 +790,7 @@ class TestRunExternalCli:
             [
                 str(bot_file),
                 "--bot-id",
-                "two-id",
+                BOT_ID,
                 "--token",
                 "cz_extbot_x",
                 "--bot-class",
@@ -805,7 +809,7 @@ class TestRunExternalCli:
         bot_file = tmp_path / "broken.py"
         bot_file.write_text(_BROKEN_BOT_FILE)
         with pytest.raises(SystemExit) as exc:
-            run_external_cli([str(bot_file), "--bot-id", "x", "--token", "cz_extbot_x"])
+            run_external_cli([str(bot_file), "--bot-id", BOT_ID, "--token", "cz_extbot_x"])
         assert exc.value.code == 2
 
     def test_bot_init_error_exits_2(self, tmp_path, monkeypatch):
@@ -824,7 +828,7 @@ class TestRunExternalCli:
             "        return Action.fold()\n"
         )
         with pytest.raises(SystemExit) as exc:
-            run_external_cli([str(bot_file), "--bot-id", "x", "--token", "cz_extbot_x"])
+            run_external_cli([str(bot_file), "--bot-id", BOT_ID, "--token", "cz_extbot_x"])
         assert exc.value.code == 2
 
     def test_malformed_config_exits_2(self, tmp_path, monkeypatch):
@@ -839,7 +843,7 @@ class TestRunExternalCli:
         bot_file.write_text(_SINGLE_BOT_FILE)
 
         with pytest.raises(SystemExit) as exc:
-            run_external_cli([str(bot_file), "--token", "x", "--bot-id", "y"])
+            run_external_cli([str(bot_file), "--token", "x", "--bot-id", BOT_ID])
         assert exc.value.code == 2
 
 
@@ -1016,7 +1020,7 @@ class TestOneBotPerMatch:
             [
                 str(bot_file),
                 "--bot-id",
-                "overlap-bot",
+                BOT_ID,
                 "--token",
                 "cz_extbot_x",
                 "--max-matches",
@@ -1118,7 +1122,7 @@ class TestMainCommandRouting:
                 "--env",
                 "prod",
                 "--bot-id",
-                "routed-id",
+                BOT_ID,
                 "--token",
                 "cz_extbot_routed",
             ]
@@ -1169,12 +1173,12 @@ class TestBigBadBotsBaseUrl:
         bot_file = tmp_path / "fighter.py"
         bot_file.write_text(_BIGBADBOTS_BOT_FILE)
 
-        args = [str(bot_file), "--bot-id", "bbb-bot", "--token", "cz_extbot_bbb"]
+        args = [str(bot_file), "--bot-id", BOT_ID, "--token", "cz_extbot_bbb"]
         if flag is not None:
             args += ["--env", flag]
         run_external_cli(args)
 
-        assert stub.urls == [f"wss://{expected_host}/ws/external/bot/bbb-bot"]
+        assert stub.urls == [f"wss://{expected_host}/ws/external/bot/{BOT_ID}"]
 
 
 # ---------------------------------------------------------------------------
@@ -1186,7 +1190,7 @@ class TestEnvironmentVariables:
     @pytest.fixture(autouse=True)
     def _variables(self, monkeypatch):
         _clear_chipzen_env(monkeypatch)
-        monkeypatch.setenv(BOT_ID_ENV_VAR, "env-bot")
+        monkeypatch.setenv(BOT_ID_ENV_VAR, BOT_ID)
         monkeypatch.setenv(TOKEN_ENV_VAR, "cz_extbot_env")
 
     @staticmethod
@@ -1198,22 +1202,22 @@ class TestEnvironmentVariables:
 
     def test_used_when_nothing_else_is_set(self, monkeypatch, tmp_path):
         _bypass_config_discovery(monkeypatch, tmp_path)
-        assert self._resolve() == ("env-bot", "cz_extbot_env")
+        assert self._resolve() == (BOT_ID, "cz_extbot_env")
 
     def test_the_file_wins(self):
-        config = ChipzenConfig(path=Path("/x"), token="cz_extbot_file", bot_id="file-bot")
-        assert self._resolve(config) == ("file-bot", "cz_extbot_file")
+        config = ChipzenConfig(path=Path("/x"), token="cz_extbot_file", bot_id=OTHER_BOT_ID)
+        assert self._resolve(config) == (OTHER_BOT_ID, "cz_extbot_file")
 
     def test_flags_win(self):
-        config = ChipzenConfig(path=Path("/x"), token="cz_extbot_file", bot_id="file-bot")
-        assert self._resolve(config, "cz_extbot_flag", "flag-bot") == (
-            "flag-bot",
+        config = ChipzenConfig(path=Path("/x"), token="cz_extbot_file", bot_id=OTHER_BOT_ID)
+        assert self._resolve(config, "cz_extbot_flag", THIRD_BOT_ID) == (
+            THIRD_BOT_ID,
             "cz_extbot_flag",
         )
 
     def test_each_fills_only_what_the_file_lacks(self):
-        assert self._resolve(ChipzenConfig(path=Path("/x"), bot_id="file-bot")) == (
-            "file-bot",
+        assert self._resolve(ChipzenConfig(path=Path("/x"), bot_id=OTHER_BOT_ID)) == (
+            OTHER_BOT_ID,
             "cz_extbot_env",
         )
         with_url = ChipzenConfig(path=Path("/x"), url="wss://x.example/ws/external/bot/url-bot")
@@ -1222,7 +1226,7 @@ class TestEnvironmentVariables:
     def test_empty_counts_as_not_set(self, monkeypatch, tmp_path):
         _bypass_config_discovery(monkeypatch, tmp_path)
         monkeypatch.setenv(TOKEN_ENV_VAR, "")
-        assert self._resolve() == ("env-bot", None)
+        assert self._resolve() == (BOT_ID, None)
         monkeypatch.setenv(BOT_ID_ENV_VAR, "")
         with pytest.raises(RuntimeError, match=BOT_ID_ENV_VAR):
             self._resolve()
@@ -1349,3 +1353,43 @@ def test_the_hints_know_the_sdk_lines_by_their_current_text():
     source = inspect.getsource(sys.modules[run_external_bot.__module__])
     for template in (_NextSteps.CONNECTED, _NextSteps.CONNECT_FAILED, _NextSteps.NOT_CONNECTED):
         assert f'"{template}"' in source
+
+
+def test_a_bot_id_the_lobby_refuses_is_not_tried_again(run_against):
+    connects = []
+
+    def lobby(ws):
+        connects.append(1)
+        ws.close(4001, "Invalid bot_id: use the bot's id, a UUID, not its name")
+
+    lines = run_against(lobby, exit_code=1)
+    assert len(connects) == 1
+    assert "does not hold a valid bot id" in lines[-1]
+    assert not any("token" in line for line in lines)
+
+
+@pytest.mark.parametrize("from_flag", [True, False], ids=["flag", "file"])
+@pytest.mark.parametrize(
+    ("bot_id", "message"),
+    [("MyBot", "`MyBot` is not a bot id."), (SECRET, "The token was given where")],
+)
+def test_a_wrong_bot_id_stops_the_command_before_it_connects(
+    tmp_path, monkeypatch, caplog, capsys, from_flag, bot_id, message
+):
+    _bypass_config_discovery(monkeypatch, tmp_path)
+    _clear_chipzen_env(monkeypatch)
+    stub = _install_connect_stub(monkeypatch)
+    bot_file = tmp_path / "bot.py"
+    bot_file.write_text(_SINGLE_BOT_FILE)
+    args = [str(bot_file), "--token", "cz_extbot_x"]
+    if from_flag:
+        args += ["--bot-id", bot_id]
+    else:
+        _write_toml(Path.cwd() / CONFIG_FILENAME, f'[external_api]\nbot_id = "{bot_id}"\n')
+    with pytest.raises(SystemExit) as exit_info:
+        run_external_cli(args)
+    assert exit_info.value.code == 2
+    assert stub.urls == []
+    assert message in caplog.text
+    printed = capsys.readouterr()
+    assert SECRET not in caplog.text + printed.out + printed.err

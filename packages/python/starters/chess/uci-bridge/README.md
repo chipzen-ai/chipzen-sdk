@@ -50,7 +50,7 @@ long game the bank is shared over the moves left before the 300-ply draw
 **An engine that reads only the clock** (`wtime` and `btime`) never answers
 `go movetime`. Set `clock_times = True` in `bot.py`, or give `chess-pack` the option
 `--clock-times`. The engine then gets `go wtime ... btime ... winc ... binc ...` and
-decides itself how long it thinks. This needs a `chipzen-bot` after 0.10.0. What an
+decides itself how long it thinks. This needs `chipzen-bot` 0.11.0 or newer. What an
 engine must support is in
 [`docs/CHESS-BOTS.md` section 5.2](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/CHESS-BOTS.md#52-what-the-engine-must-support).
 
@@ -89,8 +89,8 @@ two retries); a 3rd rejected answer is a miss, which loses on time.
 
 ```
 chipzen-sdk validate . --package-check   # tests the folder, then the image
-docker build --platform linux/amd64 -t my-uci-bot:v1 .
-docker save my-uci-bot:v1 | gzip > my-uci-bot.tar.gz
+docker build --platform linux/amd64 -t my-bot:v1 .
+docker save my-bot:v1 | gzip > my-bot.tar.gz
 ```
 
 `validate` runs `engine/engine`. Windows and macOS cannot run that Linux file, so

@@ -13,12 +13,13 @@
  * - `corrected`: well-shaped but not legal (a body that is not on the
  *   offer, a bid outside `0..me.credits`, a fitting entry that does not
  *   fit). The server applies the nearest legal answer and logs a violation;
- * - `malformed`: not the call's shape. The server rejects it and, unless a
- *   retry lands in time, applies the call's default.
+ * - `malformed`: not the call's shape. The server gives no second
+ *   try and plays the least in its place: `idle`, the cheapest body, a bid of 0, no parts.
  *
  * It also reports a handler that throws (or calls `process.exit()`), one
- * that mutates the state it is handed, and one that is slow for the
- * per-tick deadline.
+ * that mutates the state it is handed, and one that is slow for the clock:
+ * the platform's response window and time bank, spent over the fight ticks as
+ * in one match.
  *
  * The fixtures are the Python SDK's (`chipzen/fixtures/bigbadbots/`),
  * bundled byte for byte, so both SDKs are held to the same recorded frames
@@ -95,6 +96,9 @@ const MAX_FIT_ENTRIES = 8;
 const ENVELOPE = new Set(["type", "match_id", "request_id", "action", "params"]);
 const PARAM_KEY: Record<string, string> = { choose_body: "body", bid: "amount", fit: "fit" };
 
+/** The clock of a platform match (section 3.4). The rule set's own `deadline` does not set it. */
+const CLOCK = { deadline_ms: 250, time_bank_ms: 3000, bank_scope: "match" };
+
 /**
  * The `match_start.game_config` the checks open with: the protocol doc's
  * published, abridged example (section 4.1). A bot must answer legally with
@@ -117,10 +121,10 @@ export const BIGBADBOTS_VALIDATE_GAME_CONFIG: Readonly<Record<string, unknown>> 
       miss_counts_toward_forfeit: true,
     },
   },
+  response_clock: CLOCK,
 });
-const DEADLINE_MS = 100;
 
-/** What the server applies when a call gets no acceptable answer (section 3.5). */
+/** What the server applies when a call gets no answer (section 3.5). */
 const DEFAULT_OF_CALL: Record<BigBadBotsCall, string> = {
   choose_body: "the first body on the offer",
   bid: "a bid of 0",
@@ -468,7 +472,10 @@ export interface BigBadBotsCheckable {
 
 /** Options for {@link runBigBadBotsChecks}. */
 export interface RunBigBadBotsChecksOptions {
-  /** The pairs to run; default every bundled fixture. */
+  /**
+   * The pairs to run; default every bundled fixture. An `act` request gets the
+   * `timeout_ms` of the running clock, not its own.
+   */
   fixtures?: BigBadBotsFixture[];
 }
 
@@ -478,7 +485,7 @@ interface CallReport {
   malformed: string[];
   corrected: string[];
   slowestMs: number;
-  overDeadline: number;
+  overWindow: number;
   overTimeout: number;
 }
 
@@ -510,7 +517,9 @@ function errorText(err: unknown): string {
  * The bot first gets a `match_start` carrying
  * {@link BIGBADBOTS_VALIDATE_GAME_CONFIG}, then each request in match order,
  * through `bot.decide` (which a `BigBadBotsBot` routes to `chooseBody`,
- * `bid`, `fit` or `act`). Nothing a handler does escapes: a throw is
+ * `bid`, `fit` or `act`). The fight ticks run on one clock, as in a match: each
+ * has the response window plus what the ticks before left of the time bank.
+ * Nothing a handler does escapes: a throw is
  * reported, and a `process.exit()` call is caught and reported instead of
  * ending the process.
  *
@@ -558,16 +567,19 @@ export async function runBigBadBotsChecks(
           malformed: [],
           corrected: [],
           slowestMs: 0,
-          overDeadline: 0,
+          overWindow: 0,
           overTimeout: 0,
         } as CallReport,
       ]),
     ) as Record<BigBadBotsCall, CallReport>;
     const mutated: string[] = [];
+    const windowMs = CLOCK.deadline_ms;
+    let bankMs = CLOCK.time_bank_ms;
 
     for (const pair of pairs) {
-      const request = pair.request;
-      const call = bigBadBotsCallOf(request);
+      const call = bigBadBotsCallOf(pair.request);
+      const request =
+        call === "act" ? { ...pair.request, timeout_ms: windowMs + bankMs } : pair.request;
       const report = reports[call];
       let state: BigBadBotsTurnState;
       try {
@@ -600,8 +612,13 @@ export async function runBigBadBotsChecks(
       }
       const elapsedMs = performance.now() - start;
       report.slowestMs = Math.max(report.slowestMs, elapsedMs);
-      if (elapsedMs > timeoutMs) report.overTimeout += 1;
-      else if (call === "act" && elapsedMs > DEADLINE_MS) report.overDeadline += 1;
+      const late = Math.ceil(elapsedMs) > timeoutMs;
+      if (late) report.overTimeout += 1;
+      const overMs = Math.ceil(elapsedMs) - windowMs;
+      if (call === "act" && overMs > 0) {
+        report.overWindow += 1;
+        bankMs = late ? 0 : bankMs - overMs;
+      }
       if (threw) continue;
 
       if (snapshot(state) !== before) mutated.push(`${call}() at ${where}`);
@@ -630,8 +647,8 @@ export async function runBigBadBotsChecks(
           name,
           message:
             `${report.malformed.length} of ${report.asked} answers are malformed ` +
-            `(${examples(report.malformed)}). The server rejects them and applies ` +
-            `${DEFAULT_OF_CALL[call]}.`,
+            `(${examples(report.malformed)}). The SDK sends the protocol default ` +
+            `(${DEFAULT_OF_CALL[call]}) instead.`,
         });
       }
       if (report.corrected.length > 0) {
@@ -702,16 +719,21 @@ export async function runBigBadBotsChecks(
                 `${call}() ran past the request's timeout_ms ${reports[call].overTimeout} times ` +
                 `(slowest ${reports[call].slowestMs.toFixed(0)}ms)`,
             )
-            .join("; ") + ". A late answer is dropped and the call's default applies.",
+            .join("; ") +
+          ". A late answer is dropped and the call's default applies. " +
+          `A fight tick has ${windowMs}ms, plus what is left of a time bank of ` +
+          `${CLOCK.time_bank_ms}ms for the whole match; act() took longer than ` +
+          `${windowMs}ms on ${act.overWindow} of ${act.asked} ticks.`,
       });
-    } else if (act.overDeadline > 0) {
+    } else if (act.overWindow > 0) {
       results.push({
         severity: "warn",
         name: "bigbadbots_timing",
         message:
-          `act() took over the ${DEADLINE_MS}ms per-tick deadline ${act.overDeadline} times ` +
-          `(slowest ${act.slowestMs.toFixed(0)}ms). Each one spends your time bank, ` +
-          "which is per match and never refills between rounds.",
+          `act() took over the ${windowMs}ms response window ${act.overWindow} times in ` +
+          `${act.asked} ticks (slowest ${act.slowestMs.toFixed(0)}ms) and left ${bankMs} of the ` +
+          `${CLOCK.time_bank_ms}ms time bank. The bank is per match and never refills; ` +
+          "once it is gone, every slower tick is missed.",
       });
     } else {
       const slowest = Math.max(...BIGBADBOTS_CALLS.map((call) => reports[call].slowestMs));

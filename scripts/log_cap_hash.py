@@ -14,7 +14,8 @@ repo carries a byte-identical copy:
 
 * ``packages/common/log_cap.py``: the SDK's reference copy, pinned by
   ``packages/common/log_cap.py.sha256``;
-* one copy in each Big Bad Bots starter folder (:data:`STARTER_COPIES`), so a
+* one copy in each Big Bad Bots starter folder and in the Rust command line's
+  template of one (:data:`STARTER_COPIES`), so a
   builder who copies a starter folder out of this repo still has everything
   ``docker build .`` needs.
 
@@ -55,6 +56,9 @@ STARTER_COPIES = (
     "packages/python/starters/bigbadbots/zoner/log_cap.py",
     "packages/python/starters/bigbadbots/turtle/log_cap.py",
     "packages/javascript/starters/bigbadbots/rusher/log_cap.py",
+    "packages/rust/starters/bigbadbots/rusher/log_cap.py",
+    # What `chipzen-sdk init --template bigbadbots` writes.
+    "packages/rust/chipzen-sdk/src/templates/bigbadbots/log_cap.py",
 )
 
 #: The cross-repo anchor: the sha256 of ``src/chipzen/bots/log_cap.py`` in

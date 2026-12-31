@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,8 @@ LOG_LINES, LOG_WIDTH = 15, 200
 REPLACED = "chipzen-sdk: your bot's answer was replaced: "
 #: What the SDK up to 0.10.0 logs instead, for a crash only, before the traceback.
 OLD_CRASH = "Bot.decide() raised an exception"
+#: The same from the JavaScript and Rust SDKs, whose starters our CI plays with this check.
+OTHER_CRASH = re.compile(r"chipzen-sdk: bot decide\(\) threw |^thread '.*' (\(\d+\) )?panicked at ")
 
 
 @dataclass(frozen=True)
@@ -217,6 +220,8 @@ def _replaced_answer(output: str) -> str | None:
         _, found, reason = line.partition(REPLACED)
         if found:
             return f"the SDK had to answer in place of your bot: {reason.strip()}"
+        if OTHER_CRASH.search(line):
+            return f"the SDK had to answer in place of your bot: {line.strip()}"
     for number, line in enumerate(lines):
         if OLD_CRASH in line:
             # The traceback follows; its last line, the first one not indented, names the error.

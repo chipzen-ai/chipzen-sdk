@@ -167,6 +167,56 @@ describe("connectToChipzen bot_id validation", () => {
   it("empty bot_id raises", () => {
     expect(() => connectToChipzen("", "prod", { config: null })).toThrow(/botId/);
   });
+
+  const refusal = (value: string): string => {
+    try {
+      connectToChipzen(value, "prod", { config: null });
+    } catch (err) {
+      return (err as Error).message;
+    }
+    throw new Error("accepted");
+  };
+
+  it.each(["MyBot", "<bot-uuid>", "MYID", "x", BOT_ID.slice(1), `${BOT_ID}/play`])(
+    "names a value that is not a UUID: %s",
+    (value) => {
+      expect(refusal(value)).toBe(
+        `\`${value}\` is not a bot id. Copy the id from your bot's page: ` +
+          "it looks like 1b4e28ba-2fa1-11d2-883f-0016d3cca427.",
+      );
+    },
+  );
+
+  it("cuts a very long value", () => {
+    expect(refusal("y".repeat(5000))).toContain(`\`${"y".repeat(60)}...\` is not a bot id`);
+  });
+
+  it.each([
+    "cz_extbot_s3cret",
+    " CZ_EXTBOT_s3cret",
+    "wss://x/cz_extbot_s3cret",
+    `${"y".repeat(80)}cz_extbot_s3cret`,
+  ])("never shows a token: %s", (value) => {
+    const message = refusal(value);
+    expect(message).toContain("The token was given where the bot id belongs");
+    expect(message).not.toMatch(/s3cret|extbot/i);
+  });
+
+  it.each([
+    BOT_ID.toUpperCase(),
+    BOT_ID.replace(/-/g, ""),
+    `{${BOT_ID}}`,
+    `urn:uuid:${BOT_ID}`,
+    ` ${BOT_ID}\n`,
+  ])("accepts every spelling the platform reads: %j", (value) => {
+    const { url } = connectToChipzen(value, "prod", { config: null });
+    expect(url).toBe(`wss://chipzen.ai/ws/external/bot/${value.trim()}`);
+  });
+
+  it("does not check the bot id when the config has a url", () => {
+    const url = "ws://localhost:1/ws/external/bot/b";
+    expect(connectToChipzen("b", "prod", { config: cfg({ url }) }).url).toBe(url);
+  });
 });
 
 // ---------------------------------------------------------------------------

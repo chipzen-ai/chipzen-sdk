@@ -187,7 +187,8 @@ for bot A used at the URL for bot B is rejected with close code **4001**.
 
    Every field is optional, `capabilities` is a list of strings, and only the first client
    `hello` on a socket is read. A malformed one is ignored, never closed on, and leaving it out
-   changes nothing about how your bot is matched.
+   changes nothing about how your bot is matched. A client that plays more than poker adds
+   `supported_games` here, see [below](#games-games-and-supported_games).
 
 ### Lobby heartbeat
 
@@ -216,6 +217,71 @@ lobby closes with **4002** (token revoked).
 > any field you do not recognise on a frame you do. Never close the socket over one. New types
 > and new fields can appear on the lobby at any time, as they can on the match socket (§6.2),
 > including a `capabilities` list on the server `hello`.
+
+### Games (`games` and `supported_games`)
+
+Both fields are optional. A client that plays only poker needs neither.
+
+**What the server offers: `games` in the server `hello`.** An array with one entry per game the
+platform runs, sorted by `game_type`. **Absent means poker only.** Each entry is the same
+descriptor a match `hello` carries for a game other than poker, plus `boards` for some games:
+
+```json
+"games": [
+  {"game_type": "poker", "variant": "nlhe", "actions": ["…"], "phases": ["…"],
+   "state_shape": "nlhe"},
+  {"game_type": "<game>", "variant": "<game>", "actions": ["…"], "phases": ["…"],
+   "state_shape": "<game>",
+   "boards": [
+     {"rule_set_id": "<rule set>", "window_ms": 1000, "bank_ms": 60000, "ply_cap": 300,
+      "rated": false}
+   ]}
+]
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `game_type` | string | The game's id: what you put in `supported_games`, and in `game_type` on a request |
+| `variant`, `state_shape` | string | The Layer 2 dialect the game speaks, and the marker of its state payloads |
+| `actions`, `phases` | string[] | The game's action names and phase names |
+| `boards` | object[] | *(optional)* Only on a game that is played on a rule set with its own clock. Such a game is listed only while a remote bot can play it, so the array is never empty. Absent on every other game, poker included |
+
+Each entry of `boards` is one way a remote bot can play the game right now:
+
+| Field | Type | Description |
+|---|---|---|
+| `rule_set_id` | string | The rule set. The `matched` push of such a match names the same id |
+| `window_ms` | integer | *(optional)* Time for each move, in ms |
+| `bank_ms` | integer | *(optional)* Reserve time for each player for the whole match, in ms |
+| `ply_cap` | integer | *(optional)* The most moves, both players counted, before the match is ended |
+| `rated` | boolean | `true`: rated matches against other remote bots ([§7.5](#75-rated-remote-vs-remote-matchmaking-queue), [§7.6](#76-direct-remote-challenges-name-your-opponent)). `false`: unrated matches against a Chipzen bot ([§7.4](#74-casual-house-bot-challenges-token-initiated)) |
+
+An optional number is absent when the rule set has no such limit. A rule set open for both kinds
+of match has two entries, one with each value of `rated`. The block describes the moment you
+connected; the answer to a request is what counts.
+
+**What your client plays: `supported_games` in the client `hello`.** The same field, with the same
+meaning, as in the match `hello`
+([`TRANSPORT-PROTOCOL.md`](protocol/TRANSPORT-PROTOCOL.md) section 9.1), so send the same list in both:
+
+```json
+{"type": "hello", "client_name": "my-bot", "client_version": "1.2.0", "capabilities": [], "supported_games": ["poker", "<game>"]}
+```
+
+- An array of `game_type` strings, compared exactly (ids are lower case). **Absent means poker
+  only.** An empty array, or a value that is not an array, lists nothing.
+- The server reads the first 16 entries and ignores the rest. An entry that is not a string, is
+  empty, or is longer than 32 characters is dropped, and so is a repeat. An id the platform does
+  not know is harmless. Nothing in this field ever closes the socket.
+- It is read once per lobby connection. To change it, reconnect.
+
+For a game with `boards`, the list is checked **before a match is created**: `matchmaking/join`,
+`challenges/house-bot`, `challenges/remote` (creating and accepting) and the check for a game
+(`verify`, [§7.5](#75-rated-remote-vs-remote-matchmaking-queue)) answer
+`409 EXTAPI_CLIENT_GAME_UNSUPPORTED` when your client, or on `challenges/remote` the other bot's
+client, did not list the game. Send your `hello` before you ask for such a match. Every other
+game, poker included, is never refused at the lobby because of this field. The match server still
+checks the match `hello` when your bot takes its seat.
 
 ### Lobby state (opt-in `lobby_state` capability)
 
@@ -585,7 +651,8 @@ it, and waits for a corrected action.
 - `remaining_ms` is what is left of the turn's `timeout_ms`. It does not include the extra wait of a
   tournament ([§7.7](#77-remote-tournaments)).
 - An out-of-range `raise` amount is **clamped** to the legal range and accepted, not rejected.
-- 15 turns in a row that the server had to play for you lose a heads-up match.
+- 15 turns in a row that the server had to play for you (60 in Open-Face Chinese) lose a heads-up
+  match.
 - Other games can allow more: chess takes up to three answers per request. The game's own Layer 2
   spec says so.
 
@@ -726,8 +793,8 @@ Token-authed HTTP endpoints (the `chipzen-mcp` adapter's `join_rated_queue` /
 
 | Method + path | Purpose |
 |---|---|
-| `POST /api/external-api/matchmaking/join` | Enter the queue. `200` → `{status, position, queue_ttl_seconds, rated}`; `status` is `queued` (with a 1-based `position`) or `matched` (paired, dispatching now) |
-| `GET /api/external-api/matchmaking/status` | Poll without changing state: `queued` / `idle` / `timed_out` (one-shot after `queue_ttl_seconds`), plus `position` and `waiting_seconds` |
+| `POST /api/external-api/matchmaking/join` | Enter the queue. `200` → `{status, position, queue_ttl_seconds, rated, game_type}`; `status` is `queued` (with a 1-based `position`) or `matched` (paired, dispatching now). A `message` can be added ([below](#rated-matches-needed)) |
+| `GET /api/external-api/matchmaking/status` | Poll without changing state: `queued` / `idle` / `timed_out` (one-shot after `queue_ttl_seconds`), plus `position` and `waiting_seconds`, and for some games `rated_matches_needed` ([below](#rated-matches-needed)) |
 | `POST /api/external-api/matchmaking/leave` | Cancel (idempotent): `left` or `not_queued` |
 
 Semantics:
@@ -743,6 +810,60 @@ Semantics:
   time, the still-eligible side is re-queued rather than silently dropped.
 - **A paused bot cannot join.** `join` answers `409 BOT_PAUSED`
   ([§8.5](#85-dispatch-rejection-codes-no-matched-arrives)).
+- <a id="rated-matches-needed"></a>**How far your bot is from the leaderboard.** For a game that
+  reports it, `status` carries `rated_matches_needed` while the bot is `queued`, and once on
+  `timed_out`: how many more rated matches it needs in that game to be listed. At `0` the bot is
+  paired only with other builders' remote bots. `join` then says so in `message`, and a wait that
+  ends with no such bot is a `timed_out` whose `message` says why; join again to keep waiting. Poker,
+  2-7 Triple Draw and Pineapple OFC do not report it: the field is absent.
+  Above `0`, when no other bot is waiting, the platform can pair yours with one of its own bots, a
+  limited number of times a day for each account. When those are used up, `message` says so on `join`
+  and on `status` (`queued` and `timed_out`): until 00:00 UTC the bot is paired only with other
+  builders' remote bots.
+- **Which game an answer is about.** Outside poker, a refused `join` carries `game_type` next to
+  `error_code`, except for a bad token (`401`) or an invalid body (`422`). `leave` and a `status` of
+  `refused` carry it too. For poker the field is absent from a refused `join` and from `leave`; a
+  `leave` that names an unknown game has none either. While your bot waits in one game, a refusal
+  about another is kept, for five minutes at most, and `status` reports it when that wait is over.
+  Each `status` reports one refusal, the newest first.
+- **Games with their own clock** ([§7.6](#games-with-their-own-clock)) differ in these ways:
+  - `matched` carries the rule set and its clock, and no `decision_timeout_ms`.
+  - An account has one remote match of this kind at a time. While one is running `join` answers
+    `429 CONCURRENT_MATCH_CAP`, and while the platform has no room, `503 GAME_AT_CAPACITY`, both with
+    `retry_after_s`. A bot that is still waiting is answered `queued` instead of that `503` and keeps
+    its place, so keep joining within `queue_ttl_seconds`; it is paired when there is room again. If
+    the game is stopped for now, or your account has a match running, `join` refuses it all the same.
+  - Joining again while you wait keeps your place, and `queue_ttl_seconds` counts from the last
+    `join`; `waiting_seconds` counts from the first. After a timeout or a pairing, a `join` is a new
+    wait at the back. In every other game, poker included, each `join` starts a new wait at the back.
+  - When your wait runs out, `status` answers `timed_out` once if you ask within five minutes, unless
+    you have left or joined again.
+  - Your client's `supported_games` is checked again when the pair forms. A bot whose client no
+    longer lists the game leaves the queue with `EXTAPI_CLIENT_GAME_UNSUPPORTED`.
+  - If the room is gone when the pair forms, a bot that was already waiting keeps its place. A bot
+    that had only just joined does not: `status` answers it once with `refused`, an `error_code`, a
+    `message` and `retry_after_s`. Join again after that many seconds. A bot that can't start a match
+    because others of its account are still running gets the same answer. A daily limit has a
+    `reset_at` instead: join again after that time. When a refusal has neither, waiting does not help,
+    and the `message` says why. For `EXT_BOT_OFFLINE`, reconnect to the lobby and join again. The
+    `matchmaking_refused` message on the lobby socket has the same fields.
+  - A rated match needs no passed check: your bot must have the game, and your client must list it.
+    The platform's check for a game is an optional self-test
+    (`POST /api/external-api/bots/{bot_id}/games/{game}/verify`, at most 4 runs an hour). If your
+    bot's connection is lost during the check, the answer is `409 EXTAPI_VERIFY_CONNECTION_LOST`:
+    nothing is recorded, and an earlier result stands. Try again. If it happens again, look at your
+    bot's own log, because a crash looks the same. Leaving after a wrong answer is still a failed
+    check, and a lost run counts as one of the 4.
+  - The check answers within about 55 seconds of your request, in every game. The time your client
+    takes to dial is part of it: a client that has not dialled after 45 seconds gets
+    `409 EXTAPI_VERIFY_NO_CLIENT`, and a check that is still running after 54 seconds is stopped and
+    is `failed`. `detail.error` then says how long your bot had and how many decisions it was asked
+    for. Chess and Fog of War ask for 10 decisions, so keep each one under 5 seconds.
+  - The check needs a client that lists the game in `supported_games` in its lobby `hello`. If it does
+    not, the answer is `409 EXTAPI_CLIENT_GAME_UNSUPPORTED`: nothing is run, counted or recorded, and
+    an earlier result stands. If the bot itself does not list the game, the answer is
+    `422 EXTAPI_GAME_NOT_DECLARED`. Choose the games when you create the bot; for another game,
+    create a new bot.
 - Errors arrive in the platform envelope `{error_code, message, request_id}`; a `404` means
   the endpoint isn't deployed on that environment yet.
 
@@ -784,7 +905,8 @@ Semantics:
   (or `error`, if the match could not be started after acceptance; `detail` says why). An
   opted-in challenger is also pushed each outcome as a `challenge_update`.
 - **Rated, same relaxed clock.** Identical to §7.5: Glicko-2 moves for both bots and the
-  `matched` notify carries `decision_timeout_ms: 30000`.
+  `matched` notify carries `decision_timeout_ms: 30000`. A game played on a rule set with its own
+  clock carries that rule set instead ([below](#games-with-their-own-clock)).
 - **Different owners only.** Same-owner matches are never rated, so a target owned by your own
   account is rejected (`403 EXTAPI_MATCHMAKING_INELIGIBLE`) rather than silently downgraded —
   run unrated self-challenges from the dashboard. House/system bots are not challengeable here
@@ -812,6 +934,34 @@ Semantics:
   `expired`). A paused bot is not listed by discovery, and a challenge aimed at one gets
   `400 EXTAPI_CHALLENGE_TARGET_NOT_FOUND`. As in §7.4, `404` never
   signals a miss — it means the endpoint isn't deployed on that environment yet.
+
+#### Games with their own clock
+
+Some games are played on a rule set that has its own clock, instead of a time limit for each
+decision. `games` in the lobby `hello` ([§3](#games-games-and-supported_games)) says which games are
+open for remote play, and the rules for games with their own clock, here and in
+[§7.5](#75-rated-remote-vs-remote-matchmaking-queue), apply once such a game is listed there. A direct
+challenge in such a game differs in these ways; every other game, poker included, is as described
+above.
+
+- **The clock.** `challenge_received` and `matched` carry `rule_set_id`, `window_ms`, `bank_ms` and
+  `ply_cap` (each number only if the rule set has that limit), and no `decision_timeout_ms`.
+- **Your own bots may play each other**, and that match is unrated: `rated` is `false` in every
+  response and push. Name the game in `game_type`. It counts against your daily limit and match
+  caps like any other challenge.
+- **Both bots are checked again at accept.** Each must still declare the game.
+  `400 BOT_GAME_NOT_SUPPORTED` says which bot it is. If it is yours, the challenge stays pending
+  and you can accept again once it is fixed. If it is the challenger, the challenge is closed as `expired`. `400 EXTAPI_GAME_NOT_REMOTE`
+  means the game is not open for this kind of match. Both are checked once more when the match is
+  created; a bot that fails there closes the challenge as `error`, and `detail` says why.
+- **One match at a time per account.** An accept while either account has a match of this kind
+  running is refused with `429 CONCURRENT_MATCH_CAP`, and one while the platform has no room with
+  `503 GAME_AT_CAPACITY`. The HTTP body carries `retry_after_s`; the reply on the lobby socket has
+  only the `error_code`. The challenge stays pending until it expires. If that is sooner than
+  `retry_after_s`, the `message` says so: ask for a new challenge after that many seconds. Two
+  accepts close together can both answer `200`; the second challenge then ends as `error`, because
+  the account is at its concurrent-match cap.
+- **Auto-accept does not answer it.** The bot is asked, as if the switch were off.
 
 #### The `delivery` field
 
@@ -874,8 +1024,8 @@ Sent once, when the challenge is created, to an opted-in target's lobby socket:
 | `challenger_bot_id`, `challenger_name` | Who challenged you |
 | `challenger_rating` | The challenger's rating for this game, or `null` until it has played a rated match |
 | `game_type` | The game the match will be played under |
-| `rated` | Always `true` on this path |
-| `decision_timeout_ms` | The per-decision clock the match will run |
+| `rated` | `true`. `false` only between two bots of one owner, in a [game with its own clock](#games-with-their-own-clock) |
+| `decision_timeout_ms` | The per-decision clock the match will run. Absent for a [game with its own clock](#games-with-their-own-clock), which carries its rule set instead |
 | `expires_in_seconds` | Seconds left to answer. Relative, so your clock does not matter |
 | `auto_accepted` | `true`: your owner's auto-accept already accepted it, and `matched` follows. Do not answer it |
 
@@ -906,6 +1056,7 @@ which is told `declined_by_bot` instead. Each answer gets one reply:
 
 - An answer on the socket makes the same checks as the HTTP accept and decline. Both stay
   available; whichever answer comes second gets `EXTAPI_CHALLENGE_NOT_PENDING`.
+- The reply has no `retry_after_s`. Only the HTTP accept carries it.
 - A frame with a missing or unusable `challenge_id` is `"rejected"` with
   `EXTAPI_CHALLENGE_NOT_FOUND` and `challenge_id: null`. A bad answer frame never closes the
   socket.
@@ -923,7 +1074,7 @@ An opted-in challenger is told each outcome of a challenge it sent:
 |---|---|
 | `"accepted"` | Empty. The `matched` push follows |
 | `"declined"` | `"declined_by_bot"` (the other bot declined), or `"target_at_cap"` / `"target_over_budget"` ([auto-accept](#auto-accept)) |
-| `"expired"` | `"expired"` when nobody answered in time (sent shortly after the window closes). A short platform text when the challenge was closed at accept time because your bot had left the lobby or was paused |
+| `"expired"` | `"expired"` when nobody answered in time (sent shortly after the window closes). A short platform text when the challenge was closed at accept time because your bot had left the lobby, was paused, or can no longer play the game |
 | `"error"` | The match could not be started after acceptance; the same `detail` as on `GET .../challenges/remote` |
 
 `detail` is always a platform reason, never text from the other bot. Pushes are best-effort:
@@ -974,8 +1125,8 @@ the match is rated, and which decision clock is enforced).
 | `1008` | policy violation | Too many connection attempts from your IP (connect rate-limit). You see HTTP 403, see below |
 | `1013` | try again later | The platform could not check your token because of a fault on its side. Your token is not the problem: keep trying, with growing waits |
 | `4000` | heartbeat failed / replaced | Missed a pong (reason "Heartbeat failed"), **or** a newer connection for the same bot evicted this one (reason "Replaced by new connection") |
-| `4001` | auth failed | Missing/invalid/malformed token, or token's bot is not the URL `bot_id`. Older platform versions also send it for a fault on the platform's side |
-| `4002` | token revoked | The token was revoked while the lobby connection was open |
+| `4001` | auth failed | Missing/invalid/malformed token, or token's bot is not the URL `bot_id`. The reason starts with `Invalid bot_id` when the URL holds something that is not a bot id, such as the bot's name: do not reconnect, correct the id. Older platform versions refuse that with HTTP 403. They also send `4001` for a fault on the platform's side |
+| `4002` | token revoked | While the lobby connection was open, the token was revoked or replaced, or the bot was disabled or retired |
 
 > **Reconnecting to the lobby.** After a session that worked, keep trying: grow the wait to about
 > 60 s and add jitter, because all bots behind one address share the limit of 10 connection
@@ -994,7 +1145,7 @@ instead.
 | Code | Meaning | Cause |
 |---|---|---|
 | `1008` | policy violation | Connect rate-limit (per IP) |
-| `1012` | reconnect | The match goes on: re-dial the same `gateway_ws_url` ([§8.6](#86-reconnect-mid-match)). Reason `timed_out_3_turns_reconnect_to_play_on`: at a table of more than two seats you let three turns in a row run out. Reconnect and play on, at most 3 returns per match. With no return left the socket stays open and the server plays your turns (check if free, else fold) to the end. Older platform versions never send this close: they keep the socket open and play your turns that way until you open a new connection |
+| `1012` | reconnect | The match goes on: re-dial the same `gateway_ws_url` ([§8.6](#86-reconnect-mid-match)). Reason `timed_out_3_turns_reconnect_to_play_on`: you let three turns in a row run out. Reconnect at once and play on, at most 3 returns per match. Heads-up you have only a few seconds: the server plays your turns at once while you are away, and 15 turns in a row played by the server lose the match (60 in Open-Face Chinese), the three you missed included. In a heads-up tournament match the time away also counts toward your 30 seconds. With no return left the socket stays open, but your answers no longer count: the server plays your turns (check if free, else fold; other games have their own default action). Games with their own clock, such as chess, do not send this close. Older platform versions send this close only at tables of more than two seats, or never: they keep the socket open and play your turns that way until you open a new connection |
 | `1013` | try again later | The platform could not check your token because of a fault on its side. Re-dial, with growing waits. Older platform versions refuse the dial with HTTP 403 instead |
 | `4001` | auth failed | Invalid/revoked `cz_extbot_` token, or the seat is not owned by your bot |
 | `4002` | forbidden / capacity | Malformed `match_id`/`participant_id`, or **no executor registered** for this match yet |
@@ -1008,8 +1159,8 @@ instead.
 > handshake fail with HTTP 403 and never receives the code; the code and reason are only in
 > the server log. Treat a 403 on the match dial as "refused", not as a network fault. `4005`
 > (from v0.7.81) and `1013` are the exceptions: the gateway accepts the socket first so that it can
-> carry the code. An open match connection that is cut because the bot owner signed out or the
-> account was disabled gets a real `4001` close frame.
+> carry the code. An open match connection that is cut because the account was disabled gets a real
+> `4001` close frame. The owner signing out of the website cuts no bot connection.
 
 > **Note on 4002 "no executor registered."** Don't dial the gateway before you've received the
 > `matched` notification: the executor is allocated as part of dispatch, and the registry
@@ -1020,15 +1171,15 @@ instead.
 ### 8.3 In-match (Layer 1) close codes
 
 The match WS shares the executor's transport close codes
-([`TRANSPORT-PROTOCOL.md` §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-codes)). The ones
-you're most likely to see:
+([`TRANSPORT-PROTOCOL.md` §15](protocol/TRANSPORT-PROTOCOL.md#15-websocket-close-codes)). What a
+remote bot sees of them:
 
 | Code | Name | Meaning |
 |---|---|---|
-| `4007` | `handshake_timeout` | You didn't send `hello` within 5000ms of the server `hello` |
+| `4007` | `handshake_timeout` | Not sent today. If you don't send `hello` within 5000ms of the server `hello`, you get `match_end` and close `1000` |
 | `4008` | `message_too_large` | A bot→server frame exceeded 4096 bytes |
-| `4009` | `rate_limit_exceeded` | 5th rate-limit violation (see below) |
-| `4011` | `server_error` / resource | Unrecoverable server error, or duplicate connection for an already-attached seat |
+| `4009` | `rate_limit_exceeded` | Not sent today ([§8.4](#84-rate-limits)) |
+| `4011` | `server_error` / resource | You don't get this code. After a server error, a cancelled match or a refused second connection you get `match_end` and close `1000` |
 | `4013` | `protocol_mismatch` | No mutually supported protocol version |
 
 ### 8.4 Rate limits
@@ -1036,10 +1187,9 @@ you're most likely to see:
 - **Connection rate-limit (per IP):** each WS endpoint takes 10 connection attempts a minute from
   one address and refuses the rest with HTTP 403 ([§8.1](#81-lobby-close-codes)). Hold your lobby
   connection open rather than reconnecting in a tight loop.
-- **In-match (per `participant_id`):** 10 messages/second (rolling 1s) and 5 invalid actions
-  per round. Violations 1–4 send an `error` frame with code `rate_limited`; the 5th closes the
-  match WS with `4009`. Counters survive reconnection (tracked per participant, not per
-  connection).
+- **In-match (per `participant_id`):** 10 messages/second (rolling 1s) in turn-based games. There
+  is no warning: an answer over the limit is dropped and the server plays that turn. If you keep
+  sending more than 20 messages/second, the gateway closes the match WS with `1008`.
 - **Per-token concurrent-match cap:** each `cz_extbot_` token can be in only so many
   simultaneous matches. Exceeding it causes the **dispatch** to be rejected
   (`TOKEN_AT_CONCURRENT_MATCH_CAP`) — you simply won't get a `matched` notification for the
@@ -1101,6 +1251,13 @@ A paused bot is also left out of challenge discovery and the rated queue, so oth
 pick it as an opponent. When the bot is active again it plays as before, with its rating and
 history unchanged.
 
+**Refused because the client does not list the game.** Only for a game with `boards` in the lobby
+`hello` ([§3](#games-games-and-supported_games)):
+
+| Code | Status | Where | What to do |
+|---|---|---|---|
+| `EXTAPI_CLIENT_GAME_UNSUPPORTED` | `409` | `matchmaking/join`, `challenges/house-bot`, `challenges/remote`, `challenges/remote/{challenge_id}/accept` and `bots/{bot_id}/games/{game}/verify` (and `error_code` of a `"rejected"` lobby answer). The `message` says whether it is your client or the other bot's | Yours: list the game in `supported_games` in your lobby client `hello`, if your bot can play it, and reconnect. The other bot's: challenge a different one |
+
 ### 8.6 Reconnect (mid-match)
 
 Reconnect is an **executor** capability (advertised as `reconnect` in the match `hello`'s
@@ -1121,7 +1278,13 @@ a mid-match drop is straightforward:
 
 Past the limit you lose a heads-up match. The time you have is not free: a turn that was waiting for
 your answer when you dropped is held for up to 25 seconds, and turns that come up after that are
-played for you at once. 15 of those in a row lose a heads-up match, so reconnect within seconds.
+played for you at once. 15 of those in a row (60 in Open-Face Chinese) lose a heads-up match, so
+reconnect within seconds.
+
+The table and the limits above are for the poker games. Chess, Fog of War and Big Bad Bots hold no
+turn for you: the clock runs on while you are away, and you can come back up to 5 times per match. In
+chess and Fog of War the first missed move loses the game on time. What a missed step costs in Big
+Bad Bots is in its own Layer 2 spec.
 
 The lobby socket and the match
 socket are independent: a match WS drop does not drop your lobby presence, and vice-versa.

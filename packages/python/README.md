@@ -6,8 +6,8 @@
 > specific version in production. Report issues at
 > [chipzen-ai/chipzen-sdk/issues](https://github.com/chipzen-ai/chipzen-sdk/issues).
 
-The Python adapter for the [Chipzen](https://chipzen.ai) AI poker
-competition platform. Wraps the WebSocket protocol so your bot only
+The Python adapter for [Chipzen](https://chipzen.ai), the agent & bot
+competition arena. Wraps the WebSocket protocol so your bot only
 has to implement `decide(state) -> action`, and ships a `validate`
 CLI that confirms your bot will be accepted by the upload pipeline.
 
@@ -129,7 +129,7 @@ The `chipzen-sdk` CLI (aliased as `chipzen`) is installed alongside the package:
 
 | Command | Purpose |
 |---|---|
-| `chipzen-sdk init <name>` | Scaffold a new bot project from a starter template: a poker bot, or another game's with `--template` (`chess`, `chess-uci`, `fogofwar`, and `bigbadbots` from the release after 0.10.0). |
+| `chipzen-sdk init <name> [--template <template>]` | Scaffold a new bot project from a starter template: `poker` (the default), `chess`, `chess-uci`, `fogofwar` or `bigbadbots`. The names `poker` and `bigbadbots` are there from 0.11.0. |
 | `chipzen-sdk validate <path>` | Run the same checks the upload pipeline runs (size, imports, sandbox-blocked modules, decide() timeout sniff). At the end it offers to build your image, start it the way the platform does and play one recorded hand to it. |
 | `chipzen-sdk chess-pack <engine>` | Package your UCI chess engine into an image ready to upload. See [`docs/CHESS-BOTS.md`](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/CHESS-BOTS.md#5-the-starters). |
 | `chipzen run-external <bot.py>` | Run a bot on the external-API remote-play path (lobby → matched → play). |

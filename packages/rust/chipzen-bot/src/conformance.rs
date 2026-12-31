@@ -9,8 +9,9 @@
 //! bot on protocol grounds. It does NOT mean the bot is good.
 
 use crate::bot::Bot;
-use crate::client::{_run_session, MessageReader, MessageWriter, SessionContext};
+use crate::client::{run_session_with, MessageReader, MessageWriter, SessionContext};
 use crate::error::Error;
+use crate::replaced::ReplacedAnswers;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -95,6 +96,31 @@ impl MessageWriter for CapturingWriter {
 const FLOP: &[&str] = &["2s", "7d", "Tc"];
 const TURN: &[&str] = &["2s", "7d", "Tc", "Kh"];
 
+/// The heads-up hand the scenarios play: seat, action, amount and phase.
+const HAND: &[(u8, &str, u64, &str)] = &[
+    (0, "post_small_blind", 5, "preflop"),
+    (1, "post_big_blind", 10, "preflop"),
+    (0, "call", 5, "preflop"),
+    (1, "check", 0, "preflop"),
+    (1, "check", 0, "flop"),
+    (0, "check", 0, "flop"),
+    (1, "raise", 10, "turn"),
+    (0, "call", 10, "turn"),
+];
+
+fn action_history(actions: &[(u8, &str, u64, &str)]) -> Value {
+    let entry = |&(seat, action, amount, phase): &(u8, &str, u64, &str)| {
+        json!({
+            "seat": seat,
+            "action": action,
+            "amount": amount,
+            "phase": phase,
+            "is_timeout": false,
+        })
+    };
+    actions.iter().map(entry).collect()
+}
+
 fn server_hello() -> Value {
     json!({
         "type": "hello",
@@ -103,7 +129,9 @@ fn server_hello() -> Value {
         "server_ts": "2026-04-13T14:30:05.123Z",
         "supported_versions": ["1.0"],
         "selected_version": "1.0",
+        "server_name": "chipzen",
         "game_type": "nlhe_6max",
+        "capabilities": [],
     })
 }
 
@@ -112,11 +140,21 @@ fn match_start() -> Value {
         "type": "match_start",
         "match_id": MATCH_ID,
         "seq": 2,
+        "server_ts": "2026-04-13T14:30:06.000Z",
+        "seats": [
+            { "seat": 0, "participant_id": "p0", "display_name": "You", "is_self": true },
+            { "seat": 1, "participant_id": "p1", "display_name": "Opp", "is_self": false },
+        ],
         "game_config": {
+            "variant": "nlhe",
+            "starting_stack": 1000,
             "small_blind": 5,
             "big_blind": 10,
-            "starting_stack": 1000,
+            "ante": 0,
+            "num_players": 2,
         },
+        "turn_timeout_ms": 5000,
+        "your_seat": 0,
     })
 }
 
@@ -125,9 +163,18 @@ fn round_start() -> Value {
         "type": "round_start",
         "match_id": MATCH_ID,
         "seq": 3,
+        "server_ts": "2026-04-13T14:30:07.000Z",
         "round_id": "r_1",
         "round_number": 1,
-        "state": { "hand_number": 1, "your_hole_cards": ["Ah", "Kd"] },
+        "state": {
+            "hand_number": 1,
+            "dealer_seat": 0,
+            "your_hole_cards": ["Ah", "Kd"],
+            "pot": 15,
+            "post_blind_stacks": [995, 990],
+            "stacks": [1000, 1000],
+            "deck_commitment": "",
+        },
     })
 }
 
@@ -135,24 +182,25 @@ fn round_start() -> Value {
 /// call; the flop is checked to you, and the opponent bets the turn. The same
 /// hand as the Python and JavaScript harnesses play.
 fn turn_request_n(seq: u64, request_id: &str, street: &str) -> Value {
-    let (valid_actions, board, pot, your_stack, opponent_stack, to_call, min_raise) = match street {
-        "flop" => (json!(["check", "raise"]), FLOP, 20, 990, 990, 0, 10),
-        "turn" => (json!(["fold", "call", "raise"]), TURN, 30, 990, 980, 10, 20),
-        _ => (
-            json!(["fold", "call", "raise"]),
-            &[][..],
-            15,
-            995,
-            990,
-            5,
-            20,
-        ),
+    let (board, pot, your_stack, opponent_stack, to_call, min_raise, played) = match street {
+        "flop" => (FLOP, 20, 990, 990, 0, 10, 5),
+        "turn" => (TURN, 30, 990, 980, 10, 20, 7),
+        _ => (&[][..], 15, 995, 990, 5, 20, 2),
+    };
+    let valid_actions = match to_call {
+        0 => json!(["check", "raise"]),
+        _ => json!(["fold", "call", "raise"]),
     };
     json!({
         "type": "turn_request",
         "match_id": MATCH_ID,
         "seq": seq,
+        "server_ts": "2026-04-13T14:30:07.500Z",
+        "seat": 0,
         "request_id": request_id,
+        "timeout_ms": 5000,
+        "turn_duration_ms": 5000,
+        "deadline_ts": 1776090612500_u64,
         "valid_actions": valid_actions,
         "state": {
             "hand_number": 1,
@@ -165,17 +213,25 @@ fn turn_request_n(seq: u64, request_id: &str, street: &str) -> Value {
             "to_call": to_call,
             "min_raise": min_raise,
             "max_raise": your_stack,
-            "action_history": [],
+            "action_history": action_history(&HAND[..played]),
         },
     })
 }
 
-fn turn_result_n(seq: u64) -> Value {
+fn turn_result(seq: u64, seat: u8, action: &str, amount: u64, pot: u64, stacks: &[i64]) -> Value {
     json!({
         "type": "turn_result",
         "match_id": MATCH_ID,
         "seq": seq,
-        "details": { "seat": 0, "action": "call", "amount": 5 },
+        "server_ts": "2026-04-13T14:30:08.000Z",
+        "seat": seat,
+        "details": {
+            "action": action,
+            "amount": amount,
+            "pot": pot,
+            "stacks": stacks,
+            "is_timeout": false,
+        },
     })
 }
 
@@ -184,25 +240,78 @@ fn phase_change(seq: u64, phase: &str, board: &[&str]) -> Value {
         "type": "phase_change",
         "match_id": MATCH_ID,
         "seq": seq,
+        "server_ts": "2026-04-13T14:30:09.000Z",
         "state": { "phase": phase, "board": board },
     })
 }
 
-fn round_result_n(seq: u64) -> Value {
+fn round_result(seq: u64, winner: u8, pot: u64, stacks: &[i64], played: Value) -> Value {
     json!({
         "type": "round_result",
         "match_id": MATCH_ID,
         "seq": seq,
-        "result": { "hand_number": 1, "winner_seats": [0], "pot": 40 },
+        "server_ts": "2026-04-13T14:30:12.000Z",
+        "round_id": "r_1",
+        "round_number": 1,
+        "result": {
+            "hand_number": 1,
+            "winner_seats": [winner],
+            "pot": pot,
+            "payouts": [{ "seat": winner, "amount": pot }],
+            "showdown": [],
+            "action_history": played,
+            "stacks": stacks,
+            "deck_commitment": "",
+            "deck_reveal": null,
+        },
     })
 }
 
-fn match_end_n(seq: u64) -> Value {
+fn heads_up_end(seq: u64, stacks: &[i64]) -> Value {
+    match_end(seq, &["You", "Opp"], 0, 1000, stacks)
+}
+
+/// `match_end` after one hand that left `stacks`, as `own_seat` receives it.
+fn match_end(
+    seq: u64,
+    names: &[&str],
+    own_seat: usize,
+    starting_stack: i64,
+    stacks: &[i64],
+) -> Value {
+    let mut order: Vec<usize> = (0..stacks.len()).collect();
+    order.sort_by_key(|&seat| std::cmp::Reverse(stacks[seat]));
+    let results: Vec<Value> = (stacks.iter().enumerate())
+        .map(|(seat, stack)| {
+            let mut result = json!({
+                "seat": seat,
+                "name": names[seat],
+                "net_chips": stack - starting_stack,
+                "hands_won": u8::from(seat == order[0]),
+                "final_stack": stack,
+            });
+            if seat == own_seat {
+                // A seat's own diagnostics: no other seat's entry has them.
+                result["bot_errors"] = json!([]);
+                result["decision_latency_samples_ms"] = json!([3.2]);
+            }
+            result
+        })
+        .collect();
+    let finishing_order: Vec<Value> = (order.iter().enumerate())
+        .map(|(i, &seat)| json!({ "place": i + 1, "seat": seat, "name": names[seat] }))
+        .collect();
     json!({
         "type": "match_end",
         "match_id": MATCH_ID,
         "seq": seq,
+        "server_ts": "2026-04-13T14:35:00.000Z",
         "reason": "complete",
+        "results": results,
+        "total_hands_played": 1,
+        "mode": "elimination",
+        "finishing_order": finishing_order,
+        "terminal_status": "completed",
     })
 }
 
@@ -215,11 +324,14 @@ fn action_rejected(seq: u64, request_id: &str) -> Value {
         "type": "action_rejected",
         "match_id": MATCH_ID,
         "seq": seq,
+        "server_ts": "2026-04-13T14:30:08.000Z",
         "request_id": request_id,
-        "reason": "invalid_action",
-        "message": "action not in valid_actions",
+        "reason": "Action 'check' is not valid. Valid actions: ['fold', 'call', 'raise']",
+        "message": "Action 'check' is not valid. Valid actions: ['fold', 'call', 'raise']",
+        "details": { "valid_actions": ["fold", "call", "raise"] },
+        "submitted_action": "check",
         "remaining_ms": 4000,
-        "valid_actions": ["check", "fold"],
+        "valid_actions": ["fold", "call", "raise"],
     })
 }
 
@@ -229,9 +341,9 @@ fn full_match_script() -> Vec<String> {
         match_start(),
         round_start(),
         turn_request_n(4, "req_1", "preflop"),
-        turn_result_n(5),
-        round_result_n(6),
-        match_end_n(7),
+        turn_result(5, 0, "call", 5, 20, &[990, 990]),
+        round_result(6, 0, 20, &[1010, 990], action_history(&HAND[..3])),
+        heads_up_end(7, &[1010, 990]),
     ]
     .into_iter()
     .map(|v| v.to_string())
@@ -248,19 +360,32 @@ fn multi_turn_script() -> Vec<String> {
         match_start(),
         round_start(),
         turn_request_n(4, "req_1", "preflop"),
-        turn_result_n(5),
-        phase_change(6, "flop", FLOP),
-        turn_request_n(7, "req_2", "flop"),
-        turn_result_n(8),
-        phase_change(9, "turn", TURN),
-        turn_request_n(10, "req_3", "turn"),
-        turn_result_n(11),
-        round_result_n(12),
-        match_end_n(13),
+        turn_result(5, 0, "call", 5, 20, &[990, 990]),
+        turn_result(6, 1, "check", 0, 20, &[990, 990]),
+        phase_change(7, "flop", FLOP),
+        turn_result(8, 1, "check", 0, 20, &[990, 990]),
+        turn_request_n(9, "req_2", "flop"),
+        turn_result(10, 0, "check", 0, 20, &[990, 990]),
+        phase_change(11, "turn", TURN),
+        turn_result(12, 1, "raise", 10, 30, &[990, 980]),
+        turn_request_n(13, "req_3", "turn"),
+        turn_result(14, 0, "call", 10, 40, &[980, 980]),
+        round_result(15, 0, 40, &[1020, 980], action_history(HAND)),
+        heads_up_end(16, &[1020, 980]),
     ]
     .into_iter()
     .map(|v| v.to_string())
     .collect()
+}
+
+/// What the server sends after the SDK's retry, a fold.
+fn folded(seq: u64) -> Value {
+    turn_result(seq, 0, "fold", 0, 15, &[995, 990])
+}
+
+fn fold_result(seq: u64) -> Value {
+    let played = [HAND[0], HAND[1], (0, "fold", 0, "preflop")];
+    round_result(seq, 1, 15, &[995, 1005], action_history(&played))
 }
 
 /// One turn_request followed by an action_rejected — exercises the
@@ -274,9 +399,9 @@ fn action_rejected_script() -> Vec<String> {
         round_start(),
         turn_request_n(4, "req_1", "preflop"),
         action_rejected(5, "req_1"),
-        turn_result_n(6),
-        round_result_n(7),
-        match_end_n(8),
+        folded(6),
+        fold_result(7),
+        heads_up_end(8, &[995, 1005]),
     ]
     .into_iter()
     .map(|v| v.to_string())
@@ -298,9 +423,9 @@ fn retry_storm_script() -> Vec<String> {
         action_rejected(5, "req_1"),
         action_rejected(6, "req_1"),
         action_rejected(7, "req_1"),
-        turn_result_n(8),
-        round_result_n(9),
-        match_end_n(10),
+        folded(8),
+        fold_result(9),
+        heads_up_end(10, &[995, 1005]),
     ]
     .into_iter()
     .map(|v| v.to_string())
@@ -308,8 +433,9 @@ fn retry_storm_script() -> Vec<String> {
 }
 
 /// A table of three players, where there are two opponents: the messages a real
-/// match server sent, up to the first question. The same question as in the Python
-/// and JavaScript `validate` and in the package check's recording.
+/// match server sent, up to the first question; then the bot wins the hand. The
+/// same question as in the Python and JavaScript `validate` and in the package
+/// check's recording.
 fn three_players_script() -> Vec<String> {
     [
         server_hello(),
@@ -404,6 +530,7 @@ fn three_players_script() -> Vec<String> {
             "request_id": "req_three_players",
             "timeout_ms": 5000,
             "turn_duration_ms": 5000,
+            "deadline_ts": 1798113605000_u64,
             "valid_actions": [
                 "fold",
                 "call",
@@ -451,7 +578,26 @@ fn three_players_script() -> Vec<String> {
                 ]
             }
         }),
-        match_end_n(6),
+        turn_result(5, 1, "call", 50, 300, &[9900, 9900, 9900]),
+        round_result(
+            6,
+            1,
+            300,
+            &[9900, 10200, 9900],
+            action_history(&[
+                (1, "post_small_blind", 50, "preflop"),
+                (2, "post_big_blind", 100, "preflop"),
+                (0, "call", 100, "preflop"),
+                (1, "call", 50, "preflop"),
+            ]),
+        ),
+        match_end(
+            7,
+            &["Opponent 1", "Your bot", "Opponent 2"],
+            1,
+            10000,
+            &[9900, 10200, 9900],
+        ),
     ]
     .into_iter()
     .map(|v| v.to_string())
@@ -558,7 +704,8 @@ fn extract_turn_actions(sent: &[String]) -> Vec<(String, Value)> {
 
 /// Outcome of `drive_session` — either the captured writer if the
 /// session completed cleanly, or a `Severity::Fail` diagnostic if the
-/// timeout fired or the inner future returned an error.
+/// timeout fired, the inner future returned an error, or the bot returned an
+/// action that was not on offer (in a match the SDK sends another one instead).
 enum DriveOutcome {
     Completed(Vec<String>),
     Failed { fail_message: String },
@@ -584,7 +731,16 @@ async fn drive_session_with<B: Bot>(
     };
     let mut writer = CapturingWriter::default();
 
-    let session_future = _run_session(&mut reader, &mut writer, bot, &context);
+    let mut replaced = ReplacedAnswers::new(None, None);
+    let mut game_refused = false;
+    let session_future = run_session_with(
+        &mut reader,
+        &mut writer,
+        bot,
+        &context,
+        &mut replaced,
+        &mut game_refused,
+    );
     let result = tokio::time::timeout(timeout, session_future).await;
 
     match result {
@@ -598,6 +754,11 @@ async fn drive_session_with<B: Bot>(
             fail_message: format!("session returned {e:?}"),
         },
         Ok(Ok(_match_end)) => {
+            if let Some(reason) = replaced.not_offered {
+                return DriveOutcome::Failed {
+                    fail_message: format!("got an action that is not on offer: {reason}"),
+                };
+            }
             let sent = writer
                 .sent
                 .lock()
@@ -914,6 +1075,9 @@ pub const SCENARIO_NAMES: &[&str] = &[
 /// verdicts. The bot instance is consumed (passed by value) — matches
 /// the production usage shape where `run_bot` also takes ownership.
 ///
+/// A bot that returns an action that is not in `valid_actions` fails the
+/// scenario. Raise amounts are not checked.
+///
 /// Note on hung bots: the timeout uses `tokio::time::timeout` which
 /// cancels at await points inside the session loop. A bot whose
 /// `decide()` synchronously busy-loops (or calls a long-blocking
@@ -922,10 +1086,14 @@ pub const SCENARIO_NAMES: &[&str] = &[
 /// hard watchdog for this; the Rust equivalent (running decide in
 /// `tokio::task::spawn_blocking`) is more invasive and deferred to a
 /// follow-up. Bots that block their task will hang the harness.
-pub async fn run_conformance_checks<B: Bot>(
+pub async fn run_conformance_checks<B>(
     mut bot: B,
     options: RunConformanceOptions,
-) -> Vec<ConformanceCheck> {
+) -> Vec<ConformanceCheck>
+where
+    // The compiler shows the next line when the type is no poker bot.
+    B: Bot, // poker only; Big Bad Bots has `run_bigbadbots_checks`
+{
     vec![
         run_full_match_scenario(&mut bot, options.timeout).await,
         run_multi_turn_scenario(&mut bot, options.timeout).await,
@@ -933,4 +1101,104 @@ pub async fn run_conformance_checks<B: Bot>(
         run_retry_storm_scenario(&mut bot, options.timeout).await,
         run_three_players_scenario(&mut bot, options.timeout).await,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// The first JSON example in `document` under the first heading that has
+    /// `heading` in it. `None` in the published crate, which has no documents.
+    fn example(document: &str, heading: &str) -> Option<Value> {
+        let crate_folder = env!("CARGO_MANIFEST_DIR");
+        if !std::path::Path::new(&format!("{crate_folder}/../starters/rust")).exists() {
+            return None; // not in the repo
+        }
+        let path = format!("{crate_folder}/../../../docs/protocol/{document}");
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let section = text
+            .split("\n### ")
+            .find(|section| section.lines().next().unwrap().contains(heading))
+            .unwrap_or_else(|| panic!("{document} has no heading with {heading}"));
+        let (_, fenced) = section.split_once("```json\n").unwrap();
+        Some(serde_json::from_str(fenced.split_once("\n```").unwrap().0).unwrap())
+    }
+
+    fn keys(value: &Value) -> BTreeSet<&str> {
+        value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// A bot that reads a field where only the checks have it passes and then
+    /// misplays in a match.
+    #[test]
+    fn the_canned_messages_have_the_fields_of_the_protocol_documents() {
+        let scripts = [
+            full_match_script(),
+            multi_turn_script(),
+            action_rejected_script(),
+            retry_storm_script(),
+            three_players_script(),
+        ];
+        for text in scripts.iter().flatten() {
+            let message: Value = serde_json::from_str(text).unwrap();
+            let kind = message["type"].as_str().unwrap();
+            let Some(documented) = example("TRANSPORT-PROTOCOL.md", &format!(" `{kind}`")) else {
+                return;
+            };
+            assert_eq!(keys(&message), keys(&documented), "{kind}");
+
+            let field = match kind {
+                "match_start" => "game_config",
+                "round_start" | "turn_request" | "phase_change" => "state",
+                "turn_result" => "details",
+                "round_result" => "result",
+                "match_end" => {
+                    // The document shows the frame of seat 1.
+                    for result in message["results"].as_array().unwrap() {
+                        let own = usize::from(result["name"].as_str().unwrap().starts_with("You"));
+                        assert_eq!(keys(result), keys(&documented["results"][own]));
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            let heading = format!("(`{kind}.{field}`)");
+            let documented = example("POKER-GAME-STATE-PROTOCOL.md", &heading).unwrap();
+            assert_eq!(keys(&message[field]), keys(&documented), "{heading}");
+        }
+    }
+
+    #[test]
+    fn who_acted_is_on_the_message_and_not_in_its_details() {
+        let scripts = [multi_turn_script(), three_players_script()];
+        for text in scripts.iter().flatten() {
+            let message: Value = serde_json::from_str(text).unwrap();
+            if message["type"] == "turn_result" {
+                assert!(message["seat"].is_u64());
+                assert!(message["details"].get("seat").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn the_seats_have_the_same_names_at_the_end_of_the_match() {
+        for script in [full_match_script(), three_players_script()] {
+            let first: Value = serde_json::from_str(&script[1]).unwrap();
+            let last: Value = serde_json::from_str(script.last().unwrap()).unwrap();
+            let names = |list: &Value, key: &str| -> Vec<Value> {
+                let list = list.as_array().unwrap();
+                list.iter().map(|seat| seat[key].clone()).collect()
+            };
+            assert_eq!(
+                names(&first["seats"], "display_name"),
+                names(&last["results"], "name")
+            );
+        }
+    }
 }

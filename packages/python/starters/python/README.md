@@ -2,9 +2,13 @@
 
 A minimal Chipzen poker bot project, ready to modify.
 
-Get a copy with `chipzen-sdk init my-bot` (after `pip install chipzen-bot`
+This starter only checks or folds. It shows that the connection works; it isn't
+meant to win.
+
+Get a copy with `chipzen-sdk init my-bot --template poker` (after `pip install chipzen-bot`
 in a [virtual environment](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/QUICKSTART.md#1-prerequisites)), or copy this folder out of the SDK repo. Both give you the same files:
-`init` writes exactly this starter.
+`init` writes exactly this starter. `--template poker` is in
+`chipzen-bot` from 0.11.0; with an older release, leave it out.
 
 The included Dockerfile ships your strategy as a **compiled `.so`
 module**, not as readable `.py` source. See
@@ -39,7 +43,9 @@ docker save my-bot:v1 | gzip > my-bot.tar.gz
 
 Added a `.py` file next to `bot.py`? The `Dockerfile` takes it along. Any other
 file (a table, a model, a subfolder) needs its own `COPY` line in the last stage
-of the `Dockerfile`: a file that is not copied is not in the image.
+of the `Dockerfile`: a file that is not copied is not in the image. `validate`
+warns when a file seems to be missing; that can be a false alarm, and
+`chipzen-sdk validate . --package-check` starts the image to find out.
 
 5. Upload `my-bot.tar.gz` through the Chipzen web UI. The platform runs a
    short automatic review (a scripted mini-match), and the bot becomes

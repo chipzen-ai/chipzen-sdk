@@ -15,8 +15,9 @@ The wrapper:
    ``chipzen.toml``.
 3. Dynamically imports the user's bot module from a filesystem path
    using :func:`importlib.util.spec_from_file_location`, with the bot's
-   folder first on ``sys.path``, as ``python bot.py`` has it. The dev
-   doesn't have to fight ``PYTHONPATH`` or build a package.
+   folder on ``sys.path``, last, so an installed or standard module with
+   the same name wins over a file there. The dev doesn't have to fight
+   ``PYTHONPATH`` or build a package.
 4. Discovers the :class:`chipzen.Bot` subclass defined in that file
    (single subclass auto-selected; multiple subclasses require
    ``--bot-class <name>``).
@@ -64,6 +65,7 @@ from typing import Iterable
 from urllib.parse import urlsplit
 
 from chipzen.bot import ChipzenBot
+from chipzen.client import own_games
 from chipzen.config import ChipzenConfig, ChipzenConfigError, load_chipzen_config
 from chipzen.connect import ENV_NAMES, ConnectionConfig, connect_to_chipzen
 from chipzen.external import run_external_bot
@@ -368,7 +370,7 @@ def _build_parser(prog: str = "chipzen run-external") -> argparse.ArgumentParser
             "\n"
             "  # Override token + bot_id on the command line.\n"
             "  chipzen run-external my_bot.py --token cz_extbot_xyz --bot-id "
-            "abc123\n"
+            "<your-bot-id>\n"
             "\n"
             "  # Disambiguate when the file defines multiple Bot subclasses.\n"
             "  chipzen run-external my_bot.py --bot-class TightAggressive\n"
@@ -635,8 +637,9 @@ def run_external_cli(args: list[str] | None = None) -> None:
                 config=config,
                 safe_mode=parsed.safe_mode,
                 max_matches=parsed.max_matches,
-                # A factory hides the bot's own hook, so hand it over.
+                # A factory hides the bot's own hook and its game, so hand them over.
                 on_challenge=own_challenge_hook(bot_instance),
+                supported_games=own_games(bot_instance),
             )
         )
     except KeyboardInterrupt:

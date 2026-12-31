@@ -105,18 +105,18 @@ Server messages have no fixed size limit. Bot-to-server messages must not exceed
 
 | Endpoint | Purpose |
 |----------|---------|
-| `wss://<host>/ws/match/{match_id}/{participant_id}` | Competitive match entry |
-| `wss://<host>/ws/match/{match_id}/bot` | Internal bot entry (authenticated) |
-| `wss://<host>/ws/reconnect/{match_id}/{participant_id}` | Reconnection to an active match |
+| `wss://<host>/ws/external/match/{match_id}/{participant_id}` | Remote bot: match entry, and reconnection to the same match. The `matched` message gives this address as `gateway_ws_url` (see `docs/EXTERNAL-API-BOT-PROTOCOL.md`) |
+| The address in `CHIPZEN_WS_URL` | Uploaded bot: match entry. Use it unchanged, including its scheme, also to reconnect where the match allows it (section 11). It already holds the credential |
 
-Authentication credentials are **not** sent as URL query parameters. Instead, the bot must send an `authenticate` message as its first message after WebSocket upgrade (see section 9.4).
+No match uses the addresses `/ws/match/...` and `/ws/reconnect/...` of earlier versions of this document any more.
+
+On every address, the bot must send an `authenticate` message as its first message after WebSocket upgrade (see section 9.4).
 
 ### 4.2 Development Only (ws://)
 
 | Endpoint | Purpose |
 |----------|---------|
-| `ws://localhost:<port>/ws/match/{match_id}/{participant_id}` | Local development |
-| `ws://localhost:<port>/ws/match/{match_id}/bot` | Local bot testing |
+| `ws://localhost:<port>/ws/match/{match_id}/{participant_id}` | Local test servers, such as the one in the SDK's connectivity check |
 
 Unencrypted `ws://` connections are permitted only on `localhost` in development environments. Production deployments must reject `ws://` connections.
 
@@ -129,15 +129,14 @@ Unencrypted `ws://` connections are permitted only on `localhost` in development
 
 ### 4.4 Authentication Flow
 
-Authentication credentials are sent as the **first message** after WebSocket upgrade, not in the URL. The bot sends an `authenticate` message (see section 9.4) containing either a `ticket` (competitive endpoint) or `token` (bot endpoint). The server validates the credential before sending `hello`. If validation fails, the server closes the connection with code 4001 (`auth_failed`).
+The credential is checked when the connection is opened. If it is wrong, the server refuses the connection with HTTP 403, and the bot gets no close code.
+
+After the upgrade, the bot sends an `authenticate` message (see section 9.4) as its **first message**. The server checks the form of this message before it sends `hello`. If the message is late, is not valid JSON, is not `authenticate` or has an unknown field, the server closes the connection with code 4001 (`auth_failed`). A remote bot gets `match_end` and close 1000 instead.
 
 ### 4.5 Bot Endpoint Authentication
 
-The `/bot` endpoint requires authentication via either:
-- An `authenticate` message containing a valid bot API `token`, or
-- Network-level isolation (e.g., VPC-internal only) when running in a sidecar configuration.
-
-Unauthenticated access to the `/bot` endpoint is not permitted in any environment.
+- **Remote bot:** sends its API token in the `Sec-WebSocket-Protocol` header when it connects, never in the URL.
+- **Uploaded bot:** the address in `CHIPZEN_WS_URL` already holds a credential for this one match. The bot adds nothing.
 
 ---
 
@@ -148,8 +147,8 @@ Bot                                Server
  |                                    |
  |-------- WS Connect --------------->|
  |                                    |
- |------------ authenticate --------->|  (1) Bot sends ticket or token
- |                                    |      Server validates credential
+ |------------ authenticate --------->|  (1) Bot sends authenticate
+ |                                    |      Server checks the message
  |<----------- hello -----------------|  (2) Server hello
  |------------ hello ---------------->|  (3) Bot hello
  |                                    |
@@ -171,11 +170,11 @@ Bot                                Server
 
 ### 5.1 Handshake Sequence
 
-1. Bot opens a WebSocket connection to the appropriate endpoint.
-2. Bot sends an `authenticate` message containing a `ticket` or `token` within 5000ms of connection.
-3. Server validates the credential. If invalid, the server closes the connection with code 4001 (`auth_failed`).
+1. Bot opens a WebSocket connection to its match address (section 4.1). A wrong credential is refused here (section 4.4).
+2. Bot sends an `authenticate` message within 5000ms of connection.
+3. Server checks the message. If it is late or not valid, the server closes the connection with code 4001 (`auth_failed`).
 4. Server sends a `hello` message containing its `supported_versions` and `selected_version` (see section 16.3).
-5. Bot must respond with a `hello` message within 5000ms.
+5. Bot must respond with a `hello` message within 5000ms. If it is late or not valid, the server closes the connection with code 4013. A remote bot gets `match_end` and close 1000 instead.
 6. If no mutually supported protocol version exists, server closes with code 4013.
 7. No game messages are sent until the handshake is complete. The next frame is `match_start`; no session token is issued.
 
@@ -586,10 +585,10 @@ General error notification.
 {
   "type": "error",
   "match_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "seq": 12,
+  "seq": 1,
   "server_ts": "2026-04-13T14:30:10.000Z",
-  "code": "match_cancelled",
-  "message": "Opponent failed to connect within the allowed time."
+  "code": "message_too_large",
+  "message": "inbound frame exceeded 4096 bytes (got 5210)"
 }
 ```
 
@@ -601,7 +600,7 @@ General error notification.
 
 The match executor sends `error` just before it closes a connection: a second connection to a live seat (`code` `duplicate_participant`, then close 4011), a reconnect to a seat that can no longer be taken back (`code` `grace_expired`, `budget_exhausted` or `seat_terminal:gone`, then close 4010), a reconnect after the match is over (`code` `seat_terminal:completed`, then close 4005), a client that did not declare the seat's game (`code` `EXTAPI_CLIENT_GAME_UNSUPPORTED`, then close 4002), and an oversize inbound frame (`code` `message_too_large`, then close 4008). These frames are built on a fresh counter and carry `seq: 1`.
 
-The close codes in this paragraph are what an uploaded bot sees. A remote bot gets the same `error` frame, but the External-API gateway then sends `match_end` and closes with 1000 instead of 4002, 4005, 4008, 4010 or 4011. Older platform versions close every refused reconnect with 4011.
+The close codes in this paragraph are what an uploaded bot sees. A remote bot gets the same `error` frame, but the External-API gateway then sends `match_end` and closes with 1000 instead of 4002, 4005, 4010 or 4011. Close 4008 reaches a remote bot too. Older platform versions close every refused reconnect with 4011.
 
 ### 8.11 `action_rejected`
 
@@ -798,7 +797,7 @@ Response to a server `ping`. The match executor does not send `ping` to bots (se
 
 ### 9.4 `authenticate`
 
-First message sent by the bot after WebSocket upgrade. Must be sent within 5000ms of connection. The server validates the credential before proceeding with the handshake.
+First message sent by the bot after WebSocket upgrade. Must be sent within 5000ms of connection. The server checks the form of this message, not the value of `ticket` or `token`: the credential was already checked when the connection was opened (section 4.4).
 
 ```json
 {
@@ -808,7 +807,7 @@ First message sent by the bot after WebSocket upgrade. Must be sent within 5000m
 }
 ```
 
-Or for bot endpoints:
+Or with a `token`:
 
 ```json
 {
@@ -845,11 +844,11 @@ Or for bot endpoints:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `ticket` | string | conditional | One-time-use connection ticket, obtained from the matchmaking API. Required for competitive endpoints. |
-| `token` | string | conditional | Long-lived authentication token for internal bot endpoints. Required for bot endpoints. |
+| `ticket` | string | conditional | Accepted, but no bot needs a ticket today. |
+| `token` | string | conditional | A remote bot sends its API token. An uploaded bot has no token to send and can send an empty string. |
 | `supported_versions` | string[] | no | Protocol versions the bot supports (major.minor format), so the server can select one before it sends its `hello` (section 16.3). A bot that omits it gets the server's preferred version, as before. It does not replace `supported_versions` in the bot's `hello`, which stays required. |
 
-Exactly one of `ticket` or `token` must be provided. If neither or both are present, the server closes with code 4001.
+Send one of `ticket` or `token`. An unknown field closes the connection with code 4001.
 
 ---
 
@@ -900,13 +899,13 @@ Reconnecting is only possible when the server `hello` listed `reconnect` in `cap
 ### 11.2 Reconnection Rules
 
 - Rate limiting counters are tracked per `participant_id`, not per connection. Counters survive reconnection.
-- The reconnection grace period starts when the server detects the disconnect. If the grace period expires, the participant forfeits.
+- The reconnection grace period starts when the server detects the disconnect. If the grace period expires, the participant can no longer come back (section 11.3).
 - Sequence numbers continue from the last value on the previous connection.
-- During the grace period, if it is the disconnected participant's turn, the turn timeout is paused only on the **first** reconnection per match. Subsequent reconnections do not pause the timer.
+- Reconnecting does not pause the turn clock. A turn that was waiting when the connection dropped can be held for a short time and is then sent again after the reconnect, with the same `request_id`. Do not count on extra time: the clock may start again or may have kept running, so answer at once. In turn-based games, turns that come up while the participant is away get the auto-action at once.
 
 ### 11.3 Reconnection Budget
 
-Each participant has a per-match reconnection budget of **3 reconnections**. After the budget is exhausted, further disconnections result in immediate forfeit.
+In the poker games each participant has a per-match budget of **3 reconnections**. In chess, Fog of War and Big Bad Bots a remote bot has 5, and an uploaded bot cannot reconnect. After the budget is exhausted, a dropped participant cannot come back. The match goes on without it and the auto-action policy plays its turns. In a two-player match, the game's own rule for missed turns decides it. At a larger table the seat plays on that way until its chips are gone.
 
 ---
 
@@ -927,17 +926,15 @@ A `turn_action` received when the participant is not in `awaiting_action` state 
 
 ### 12.3 Malformed Messages
 
-If a bot message fails JSON parsing or schema validation, the server sends an `error` message with code `malformed_message`. Repeated malformed messages may trigger rate limiting.
-
-> **Match executor behaviour:** a reply to a `turn_request` that is not valid JSON is not answered with an `error` frame. The server applies the auto-action and reports it in `turn_result` with `details.is_timeout: true`.
+No `error` message is sent for a malformed message. A reply to a `turn_request` that is not valid JSON is not answered: the server applies the auto-action and reports it in `turn_result` with `details.is_timeout: true`. An `authenticate` or `hello` that is not valid closes the connection (section 5.1). In games where every seat answers each step together, the Layer 2 spec says what a malformed answer means.
 
 ### 12.4 Disconnection
 
 1. Server detects WebSocket close or transport failure.
 2. Reconnection grace period begins.
-3. If the disconnected participant's turn is active, the turn timeout is paused.
-4. If the grace period expires without reconnection, the participant forfeits all remaining rounds.
-5. Other participants are notified of the forfeit and the match continues or ends accordingly.
+3. If the disconnected participant's turn is active, it is held for a short time where the match allows it, then auto-acted (section 11.2).
+4. If the grace period expires without reconnection, the participant can no longer come back, and the auto-action policy plays its turns (section 11.3).
+5. The match goes on, or ends by the game's own rule for missed turns.
 
 ---
 
@@ -954,10 +951,9 @@ Rate limiting is tracked per `participant_id` (not per connection) and survives 
 
 ### 13.2 Enforcement
 
-1. **Violations 1-4:** Server sends an `error` message with code `rate_limited` and a human-readable warning.
-2. **Violation 5:** Server closes the connection with close code 4009 (`rate_limit_exceeded`).
-
-> **Match executor behaviour:** during a match the executor sends no `rate_limited` error. A turn reply that arrives over the per-second limit is dropped and the auto-action is applied instead.
+- **Messages per second:** the server sends no warning and does not close the connection with 4009. In turn-based games, a turn reply that arrives over the limit is dropped and the auto-action is applied instead.
+- **Invalid actions per round:** not enforced today. Section 8.11 says how often a rejected action can be corrected.
+- **Remote bots:** a bot that keeps sending more than 20 messages per second is closed with code 1008.
 
 ---
 
@@ -969,9 +965,8 @@ All production connections must use `wss://` (WebSocket over TLS). The server mu
 
 ### 14.2 Authentication
 
-- **Competitive endpoint:** Authenticated via a one-time-use `ticket` sent in the `authenticate` message (first message after WebSocket upgrade). Tickets expire after a single use or after a short TTL (configurable, default 60s).
-- **Bot endpoint:** Authenticated via a `token` sent in the `authenticate` message, or network-level isolation. Tokens must have minimum 32 bytes of cryptographically random entropy.
-- Credentials are never sent as URL query parameters to avoid logging in server access logs, proxy logs, and browser history.
+- **Remote bot:** authenticated by its API token in the `Sec-WebSocket-Protocol` header (section 4.5). Never put this token in the URL, where access logs, proxy logs and browser history can keep it.
+- **Uploaded bot:** authenticated by the credential in the address it gets from the platform. It is valid for one seat in one match. Do not log this address.
 
 ### 14.3 Session Tokens
 
@@ -994,19 +989,19 @@ Each participant receives only the game state they are entitled to see. The serv
 | 1000 | Normal Closure | Clean shutdown (match complete or client departing) |
 | 1001 | Going Away | Server shutting down |
 | 1003 | Unsupported Data | The bot sent a binary frame (section 2); reason `binary frames are not supported` |
-| 4001 | `auth_failed` | Authentication failed (invalid ticket or token) |
-| 4002 | `match_not_found` | The specified match does not exist |
-| 4003 | `match_full` | All seats in the match are occupied |
-| 4004 | `match_started` | Match already in progress, reconnect required |
+| 4001 | `auth_failed` | The `authenticate` message was late or not valid (section 4.4), or the open match connection of a remote bot was cut because the token was revoked or replaced, or the bot was disabled or retired. A wrong credential gets HTTP 403 and no close code |
+| 4002 | `match_not_found` | The client did not declare the game of the seat (section 9.1). Sent to uploaded bots; a remote bot gets `match_end` and close 1000 instead (section 8.10). A wrong match address gets HTTP 403 and no close code |
+| 4003 | `match_full` | Not sent to a bot in a match today |
+| 4004 | `match_started` | Not sent to a bot in a match today. To reconnect, use the same match address again (section 11.1) |
 | 4005 | `match_ended` | Match has already concluded. Final: do not reconnect. An uploaded bot gets it on a reconnect after the end; a remote bot gets it from the External-API gateway when it dials a match that is over |
-| 4006 | `participant_not_found` | Participant ID not recognized for this match |
-| 4007 | `handshake_timeout` | Bot did not send `hello` within the required time |
+| 4006 | `participant_not_found` | Not sent to a bot in a match today. A wrong participant ID gets HTTP 403 and no close code |
+| 4007 | `handshake_timeout` | Not sent to a bot in a match today. A late `hello` gets 4013 |
 | 4008 | `message_too_large` | Bot message exceeded the 4096-byte limit |
-| 4009 | `rate_limit_exceeded` | Rate limit violated (5th violation) |
+| 4009 | `rate_limit_exceeded` | Not sent to a bot in a match today (section 13.2) |
 | 4010 | `reconnect_expired` | The seat can no longer be taken back: the reconnection grace period has elapsed or the reconnections are used up. Final: do not reconnect. Sent to uploaded bots; a remote bot gets `match_end` and close 1000 instead (section 8.10) |
 | 4011 | `server_error` | Unrecoverable server-side error, or a second connection to a seat that is still connected. Sent to uploaded bots; a remote bot gets `match_end` and close 1000 instead (section 8.10) |
-| 4012 | `responsible_gaming` | Connection closed due to a responsible gaming intervention |
-| 4013 | `protocol_mismatch` | Incompatible protocol versions |
+| 4012 | `responsible_gaming` | Not sent today |
+| 4013 | `protocol_mismatch` | Incompatible protocol versions. An uploaded bot also gets it when its `hello` was late or not valid; a remote bot gets `match_end` and close 1000 in that case |
 
 ---
 
@@ -1020,7 +1015,7 @@ Bots **MUST** silently ignore any server message with an unrecognized `type`. Th
 
 Bots **MUST** silently ignore any unrecognized fields in server messages. All server message schemas specify `additionalProperties: true`. This allows the server to add fields without breaking existing clients.
 
-Bot messages use `additionalProperties: false`. The server rejects bot messages containing unknown fields, returning an `error` with code `unknown_field`.
+Bot messages use `additionalProperties: false`. An unknown field in `authenticate` or `hello` closes the connection (section 5.1). An unknown field in `turn_action` is ignored. No `error` message is sent for either.
 
 ### 16.3 Version Negotiation
 

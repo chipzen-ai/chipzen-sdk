@@ -10,7 +10,7 @@ holds `pairs`, and each pair is:
 |---|---|
 | `request` | A `turn_request` exactly as the server sends it. |
 | `answer` | A `turn_action` for that request, as the Python client sends it: JSON text, which may not be valid JSON (`NaN`). |
-| `expect` | What the server does with the answer: `ok` (applied), `corrected` (well-shaped but not legal: the nearest legal answer is applied and a violation logged) or `malformed` (rejected; the call's default applies). See protocol section 3.7. |
+| `expect` | What the server does with the answer: `ok` (applied), `corrected` (well-shaped but not legal: the nearest legal answer is applied and a violation logged) or `malformed` (no second try; `idle`, the cheapest body, a bid of 0 or no parts is played). See protocol section 3.7. |
 | `source` | The recorded match the pair comes from. |
 
 They are wire messages only. The requests come from replaying recorded matches

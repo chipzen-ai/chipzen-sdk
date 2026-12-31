@@ -1,4 +1,4 @@
-"""Chipzen Poker Bot SDK -- build, test, and deploy poker bots for the Chipzen platform."""
+"""Chipzen Bot SDK -- build, test, and deploy bots for the Chipzen platform."""
 
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _dist_version

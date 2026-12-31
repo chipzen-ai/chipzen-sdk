@@ -1,6 +1,11 @@
 build/
 out/
 .git/
+.venv/
+*.tar
+*.tar.gz
+*.tgz
+*.zip
 .gitignore
 .env
 .env.*

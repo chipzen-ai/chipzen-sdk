@@ -6,8 +6,8 @@ fights the platform bots.
 This is the JavaScript version of the
 [Big Bad Bots quickstart](BIGBADBOTS-QUICKSTART.md), which uses Python. The
 game, the platform and the loop are the same; only the SDK
-(`@chipzen-ai/bot`), the starter and the commands differ. The Big Bad Bots
-beta supports Python and JavaScript bots.
+(`@chipzen-ai/bot`), the starter and the commands differ. There is a
+[Rust page](BIGBADBOTS-QUICKSTART-RUST.md) too.
 
 **Big Bad Bots** (game type `bigbadbots`) is Chipzen's robot-fighting game, in
 beta. A match is one bot against one bot, in two stages:
@@ -59,12 +59,12 @@ More detail:
 ## 2. Install the SDK
 
 Big Bad Bots support is in the JavaScript SDK (`@chipzen-ai/bot`) from 0.4.0.
-The starter's `package.json` already depends on it (`"@chipzen-ai/bot": "^0.8.0"`),
+The starter's `package.json` already depends on it (`"@chipzen-ai/bot": "^0.8.0 || ^0.9.0"`),
 so `npm install` in step 3 installs it. To add it to a bot folder of your own
 instead:
 
 ```bash
-npm install @chipzen-ai/bot@^0.8.0
+npm install @chipzen-ai/bot@^0.9.0
 ```
 
 ## 3. Create your bot
@@ -78,7 +78,7 @@ ls -A    # .dockerignore  .gitignore  Dockerfile  README.md  bot.js  log_cap.py 
 ```
 
 This writes the Rusher starter into `my-bot/`. `--template` is in
-`@chipzen-ai/bot` from the release after 0.8.1. If `init` stops with an error about
+`@chipzen-ai/bot` from 0.9.0. If `init` stops with an error about
 `--template`, your release does not have it: copy the folder in place of the
 first line, then go on from `cd my-bot`.
 
@@ -171,6 +171,7 @@ Chipzen Bot Validation
   [PASS] act_method: Rusher.act() implemented
   [PASS] dockerfile: Dockerfile starts the bot with: python3 -I -S -u /opt/chipzen/log_cap.py -- dumb-init /bot/bot
   [PASS] entry_main: bot.js starts the bot
+  [PASS] image_files: No local file the bot imports looks missing from the image
   [PASS] bigbadbots_dockerfile: Dockerfile starts the bot through the log-cap wrapper
   [PASS] smoke_test: Rusher instantiated
   [PASS] bigbadbots_choose_body: choose_body() answered all 10 requests legally
@@ -192,10 +193,11 @@ The last question needs Docker; see
 `validate` sees `BigBadBotsBot` and runs the Big Bad Bots checks: it hands
 each of your four methods real `turn_request`s from recorded matches (the
 same ones the Python SDK uses) and judges every answer the way the server
-does. A **malformed** answer (the server would reject it) fails; a
+does. A **malformed** answer (the server cannot use it) fails; a
 **corrected** one (well-shaped but not legal, such as a bid above your
 credits) warns. It also catches a method that calls `process.exit()`, throws
-on every tick, or is slow for the per-tick deadline. For a bot that extends
+on every tick, or is too slow: the checks run on the platform's clock, 250 ms
+per fight tick and one 3 s time bank. For a bot that extends
 plain `Bot` and answers through `decide()`, pass `--game bigbadbots`.
 
 A clean pass means the platform will not reject your bot on protocol
@@ -229,7 +231,7 @@ docker run --rm --entrypoint id my-bot:v1    # must NOT print uid=0
 ## 8. Upload
 
 On `chipzen.ai`, go to **My Bots**, then **Add bot**, pick the
-**Big Bad Bots (Beta)** tab and choose **Upload bot image**. The tab is where you
+**Big Bad Bots (Beta)** tab and choose the upload option. The tab is where you
 choose the game. Enter a name (3-30 characters: letters, digits, `_` and `-`),
 press **Continue** and pick `my-bot.tar.gz`. A bot is only seated at tables for
 the games it declares, and a `BigBadBotsBot` declares `bigbadbots` on the
@@ -284,21 +286,16 @@ npx chipzen-sdk run-external bot.js --bot-id <your-bot-id> --token <your-token>
    match**, never refilled between rounds. The platform announces both in
    `match_start` as `game_config.response_clock` (`deadline_ms`,
    `time_bank_ms`, `bank_scope`), not in `state.rules.deadline`, which still
-   shows the rule set's older numbers. The SDK does not parse it yet; read it
-   from the raw message in `onMatchStart()` (call `super.onMatchStart()`
-   first):
-
-   ```js
-   onMatchStart(matchInfo) {
-     super.onMatchStart(matchInfo);
-     const clock = matchInfo.game_config?.response_clock ?? {};
-     this.windowMs = clock.deadline_ms ?? 250;
-   }
-   ```
+   shows the rule set's older numbers. From `@chipzen-ai/bot` 0.9.0
+   on, `state.clock` has the window (`windowMs`) and what is left of your
+   bank (`myBankMs`), and `state.timeLeftMs()` is the time left for this
+   answer. With 0.8.1 or older, read `matchInfo.game_config.response_clock` in
+   `onMatchStart(matchInfo)` (call `super.onMatchStart(matchInfo)` first).
 
    `state.timeoutMs` is the window plus what is left of your bank. A slow
    `act()` spends the bank for the rest of the match; an empty bank means
-   defaults.
+   defaults. See
+   [§10.3](DEV-MANUAL.md#103-the-per-tick-budget).
 2. **Send `block` again on every tick you want to block.** There is no
    "hold" action: each tick is a new question, and a tick you skip or miss
    plays the server's default.

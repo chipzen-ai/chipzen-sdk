@@ -54,7 +54,7 @@ keeps working when a new rule set changes the numbers.
 ## Get a copy
 
 Big Bad Bots support (`BigBadBotsBot`) is in `@chipzen-ai/bot` 0.4.0 and
-later, and `package.json` already depends on it (`^0.8.0`, which also has the log-cap check in `chipzen-sdk validate`). Create
+later, and `package.json` already depends on it (`^0.8.0 || ^0.9.0`, which also has the log-cap check in `chipzen-sdk validate`). Create
 the project, install and check it:
 
 ```bash
@@ -64,7 +64,7 @@ npm install
 npx chipzen-sdk validate .
 ```
 
-`--template` is in `@chipzen-ai/bot` from the release after 0.8.1. With 0.8.1 or
+`--template` is in `@chipzen-ai/bot` from 0.9.0. With 0.8.1 or
 older, copy this folder from the SDK repo in place of the first line:
 
 ```bash
@@ -124,13 +124,16 @@ wins over both.
 ## Package and upload
 
 ```bash
-# 1. Build the image (compiles bot.js and the SDK into one executable).
-docker build --platform linux/amd64 -t my-rusher:v1 .
+# 1. Check the folder: this finds most mistakes in seconds.
+npx chipzen-sdk validate .
 
-# 2. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
-docker save my-rusher:v1 | gzip > my-rusher.tar.gz
+# 2. Build the image (compiles bot.js and the SDK into one executable).
+docker build --platform linux/amd64 -t my-bot:v1 .
 
-# 3. Upload it through the developer UI, on chipzen.ai.
+# 3. Export the upload tarball (on Windows, use Git Bash or WSL, not PowerShell).
+docker save my-bot:v1 | gzip > my-bot.tar.gz
+
+# 4. Upload it through the developer UI, on chipzen.ai.
 ```
 
 Big Bad Bots bots run through the platform's log-cap wrapper (`log_cap.py` in
@@ -140,7 +143,7 @@ not change the ENTRYPOINT or `log_cap.py`; put your own bot command in `CMD`.
 
 An uploaded bot is started by the platform, which hands it its match URL
 (`CHIPZEN_WS_URL`), so the image itself needs no prod or staging setting.
-Before you build, run `npx chipzen-sdk validate .` in this folder: it hands
+Step 1, `npx chipzen-sdk validate .`, hands
 each method real requests from recorded matches and judges every answer the
 way the server does. The platform's review then runs its own checks on the
 upload.
@@ -153,8 +156,8 @@ inside the executable; the minimal Python that runs `log_cap.py` adds about
 To confirm the source is not in the image, and that it does not run as root:
 
 ```bash
-docker run --rm --entrypoint ls my-rusher:v1 -A /bot   # expect: bot (no .js files)
-docker run --rm --entrypoint id my-rusher:v1           # must NOT print uid=0
+docker run --rm --entrypoint ls my-bot:v1 -A /bot   # expect: bot (no .js files)
+docker run --rm --entrypoint id my-bot:v1           # must NOT print uid=0
 ```
 
 ## Ideas to improve it

@@ -5,3 +5,5 @@ packages/common/log_cap.py -text
 packages/common/log_cap.py.sha256 -text
 packages/python/starters/bigbadbots/*/log_cap.py -text
 packages/javascript/starters/bigbadbots/*/log_cap.py -text
+packages/rust/starters/bigbadbots/*/log_cap.py -text
+packages/rust/chipzen-sdk/src/templates/bigbadbots/log_cap.py -text

@@ -14,7 +14,14 @@
  * influences.
  */
 
-import { _runSession, type SessionWebSocket, type AsyncMessageReader } from "./client.js";
+import { inspect } from "node:util";
+
+import {
+  _runSession,
+  type AsyncMessageReader,
+  type HookWatch,
+  type SessionWebSocket,
+} from "./client.js";
 import { type Bot } from "./bot.js";
 
 export type Severity = "pass" | "warn" | "fail";
@@ -47,9 +54,14 @@ export const OFC_ACTIONS: ReadonlySet<string> = new Set(["place"]);
 class _ScriptedReader implements AsyncMessageReader {
   private index = 0;
 
-  constructor(private readonly messages: string[]) {}
+  constructor(
+    private readonly messages: string[],
+    /** Awaited before each message is handed out. */
+    private readonly ready?: () => Promise<void>,
+  ) {}
 
   async next(): Promise<string | null> {
+    await this.ready?.();
     if (this.index >= this.messages.length) return null;
     return this.messages[this.index++] ?? null;
   }
@@ -90,6 +102,7 @@ function serverHello(
     server_ts: "2026-04-13T14:30:05.123Z",
     supported_versions: ["1.0"],
     selected_version: "1.0",
+    server_name: "chipzen",
     game_type: gameType,
     capabilities: [],
     ...(game ? { game } : {}),
@@ -112,9 +125,10 @@ function matchStart(): Record<string, unknown> {
       small_blind: 5,
       big_blind: 10,
       ante: 0,
-      total_hands: 0,
+      num_players: 2,
     },
     turn_timeout_ms: 5000,
+    your_seat: 0,
   };
 }
 
@@ -130,7 +144,9 @@ function roundStart(): Record<string, unknown> {
       hand_number: 1,
       dealer_seat: 0,
       your_hole_cards: ["Ah", "Kd"],
-      stacks: [995, 990],
+      pot: 15,
+      post_blind_stacks: [995, 990],
+      stacks: [1000, 1000],
       deck_commitment: "",
     },
   };
@@ -140,6 +156,21 @@ function roundStart(): Record<string, unknown> {
 export function _turnRequest(): Record<string, unknown> {
   return turnRequest();
 }
+
+/** The heads-up hand of `STREETS`. */
+const HAND = (
+  [
+    [0, "post_small_blind", 5, "preflop"],
+    [1, "post_big_blind", 10, "preflop"],
+    [0, "call", 5, "preflop"],
+    [1, "check", 0, "preflop"],
+    [1, "check", 0, "flop"],
+    [0, "check", 0, "flop"],
+    [1, "raise", 10, "turn"],
+    [0, "call", 10, "turn"],
+    [1, "check", 0, "river"],
+  ] as const
+).map(([seat, action, amount, phase]) => ({ seat, action, amount, phase, is_timeout: false }));
 
 /**
  * The decisions `validate` asks for: what changes in `turn_request` from one to
@@ -160,6 +191,7 @@ export const STREETS = {
       to_call: 5,
       min_raise: 20,
       max_raise: 995,
+      action_history: HAND.slice(0, 2),
     },
   },
   flop: {
@@ -172,6 +204,7 @@ export const STREETS = {
       to_call: 0,
       min_raise: 10,
       max_raise: 990,
+      action_history: HAND.slice(0, 5),
     },
   },
   turn: {
@@ -184,6 +217,7 @@ export const STREETS = {
       to_call: 10,
       min_raise: 20,
       max_raise: 990,
+      action_history: HAND.slice(0, 7),
     },
   },
   river: {
@@ -196,6 +230,7 @@ export const STREETS = {
       to_call: 0,
       min_raise: 10,
       max_raise: 980,
+      action_history: HAND.slice(0, 9),
     },
   },
   "three players": {
@@ -236,61 +271,93 @@ function turnRequest(street: Street = "preflop"): Record<string, unknown> {
     seat: "seat" in asked ? asked.seat : 0,
     request_id: "req_1",
     timeout_ms: 5000,
+    turn_duration_ms: 5000,
+    deadline_ts: 1776090612500,
     valid_actions: [...asked.validActions],
     state: {
       hand_number: 1,
       phase: street,
       your_hole_cards: ["Ah", "Kd"],
-      action_history: [],
       ...structuredClone(asked.state),
     },
   };
 }
 
-function turnResult(): Record<string, unknown> {
+function turnResult(
+  seq = 5,
+  {
+    seat = 0,
+    action = "call",
+    amount = 5,
+    pot = 20,
+    stacks = [990, 990],
+  } = {},
+): Record<string, unknown> {
   return {
     type: "turn_result",
     match_id: MATCH_ID,
-    seq: 5,
+    seq,
     server_ts: "2026-04-13T14:30:08.000Z",
-    is_timeout: false,
-    details: { seat: 0, action: "call", amount: 5 },
+    seat,
+    details: { action, amount, pot, stacks, is_timeout: false },
   };
 }
 
-function roundResult(): Record<string, unknown> {
+function roundResult(
+  seq = 6,
+  { winner = 0, pot = 20, stacks = [1010, 990], actionHistory = HAND.slice(0, 3) as unknown[] } = {},
+): Record<string, unknown> {
   return {
     type: "round_result",
     match_id: MATCH_ID,
-    seq: 6,
+    seq,
     server_ts: "2026-04-13T14:30:12.000Z",
     round_id: "r_1",
     round_number: 1,
     result: {
       hand_number: 1,
-      winner_seats: [0],
-      pot: 40,
-      payouts: [{ seat: 0, amount: 40 }],
+      winner_seats: [winner],
+      pot,
+      payouts: [{ seat: winner, amount: pot }],
       showdown: [],
-      action_history: [],
-      stacks: [1020, 980],
+      action_history: actionHistory,
+      stacks,
       deck_commitment: "",
       deck_reveal: null,
     },
   };
 }
 
-function matchEnd(seq = 7): Record<string, unknown> {
+/** `match_end` after one hand that left `stacks`, as `ownSeat` receives it. */
+function matchEnd(
+  seq = 7,
+  { stacks = [1010, 990], startingStack = 1000, ownSeat = 0 } = {},
+): Record<string, unknown> {
+  const winner = stacks.indexOf(Math.max(...stacks));
+  const name = (seat: number): string => (seat === ownSeat ? "You" : "Opp");
   return {
     type: "match_end",
     match_id: MATCH_ID,
     seq,
     server_ts: "2026-04-13T14:35:00.000Z",
     reason: "complete",
-    results: [
-      { seat: 0, participant_id: "p0", rank: 1, score: 1020 },
-      { seat: 1, participant_id: "p1", rank: 2, score: 980 },
-    ],
+    results: stacks.map((stack, seat) => ({
+      seat,
+      name: name(seat),
+      net_chips: stack - startingStack,
+      hands_won: seat === winner ? 1 : 0,
+      final_stack: stack,
+      // A seat's own diagnostics: no other seat's entry has them.
+      ...(seat === ownSeat ? { bot_errors: [], decision_latency_samples_ms: [3.2] } : {}),
+    })),
+    total_hands_played: 1,
+    mode: "elimination",
+    finishing_order: [winner, 1 - winner].map((seat, i) => ({
+      place: i + 1,
+      seat,
+      name: name(seat),
+    })),
+    terminal_status: "completed",
   };
 }
 
@@ -302,10 +369,6 @@ function turnRequestN(
   return { ...turnRequest(street), seq, request_id: requestId };
 }
 
-function turnResultN(seq: number): Record<string, unknown> {
-  return { ...turnResult(), seq };
-}
-
 function phaseChange(seq: number, phase: string, board: string[]): Record<string, unknown> {
   return {
     type: "phase_change",
@@ -314,10 +377,6 @@ function phaseChange(seq: number, phase: string, board: string[]): Record<string
     server_ts: "2026-04-13T14:30:09.000Z",
     state: { phase, board },
   };
-}
-
-function roundResultN(seq: number): Record<string, unknown> {
-  return { ...roundResult(), seq };
 }
 
 /**
@@ -337,10 +396,12 @@ function actionRejected(
     seq,
     server_ts: "2026-04-13T14:30:08.000Z",
     request_id: requestId,
-    reason: "invalid_action",
-    message: "action not in valid_actions",
+    reason: "Action 'check' is not valid. Valid actions: ['fold', 'call', 'raise']",
+    message: "Action 'check' is not valid. Valid actions: ['fold', 'call', 'raise']",
+    details: { valid_actions: ["fold", "call", "raise"] },
+    submitted_action: "check",
     remaining_ms: remainingMs,
-    valid_actions: ["check", "fold"],
+    valid_actions: ["fold", "call", "raise"],
   };
 }
 
@@ -410,6 +471,7 @@ export function _draw27MatchStart(seq = 2): Record<string, unknown> {
       num_players: 2,
     },
     turn_timeout_ms: 5000,
+    your_seat: 0,
   };
 }
 
@@ -476,6 +538,8 @@ export function _draw27TurnRequest(
     seat: 0,
     request_id: requestId,
     timeout_ms: 5000,
+    turn_duration_ms: 5000,
+    deadline_ts: 1776090612500,
     valid_actions: drawPhase ? ["draw"] : ["fold", "call", "raise"],
     state: {
       hand_number: 1,
@@ -507,8 +571,8 @@ export function _draw27TurnResult(seq = 5): Record<string, unknown> {
     match_id: MATCH_ID,
     seq,
     server_ts: "2026-04-13T14:30:08.000Z",
-    is_timeout: false,
-    details: { seat: 0, action: "draw", amount: 2 },
+    seat: 0,
+    details: { action: "draw", amount: 2, pot: 400, stacks: [9800, 9800], is_timeout: false },
   };
 }
 
@@ -568,7 +632,7 @@ export function _draw27Script(
     _draw27TurnResult(),
     _draw27TurnRequest(6, "req_2", { drawPhase: false }),
     _draw27RoundResult(7),
-    matchEnd(8),
+    matchEnd(8, { stacks: [10400, 9600], startingStack: 10000 }),
   ];
 }
 
@@ -642,6 +706,7 @@ export function _ofcMatchStart(seq = 2): Record<string, unknown> {
       num_players: 2,
     },
     turn_timeout_ms: 5000,
+    your_seat: 1,
   };
 }
 
@@ -700,6 +765,8 @@ export function _ofcTurnRequest(seq = 4, requestId = "req_1"): Record<string, un
     seat: 1,
     request_id: requestId,
     timeout_ms: 5000,
+    turn_duration_ms: 5000,
+    deadline_ts: 1776090612500,
     valid_actions: ["place"],
     state: {
       hand_number: 1,
@@ -749,8 +816,8 @@ export function _ofcTurnResult(seq = 5): Record<string, unknown> {
     match_id: MATCH_ID,
     seq,
     server_ts: "2026-04-13T14:30:08.000Z",
-    is_timeout: false,
-    details: { seat: 1, action: "place", amount: 14 },
+    seat: 1,
+    details: { action: "place", amount: 14, pot: 0, stacks: [10000, 10000], is_timeout: false },
   };
 }
 
@@ -836,7 +903,7 @@ export function _ofcScript(
     _ofcTurnRequest(),
     _ofcTurnResult(),
     _ofcRoundResult(),
-    matchEnd(7),
+    matchEnd(7, { stacks: [9700, 10300], startingStack: 10000, ownSeat: 1 }),
   ];
 }
 
@@ -864,16 +931,34 @@ function multiTurnScript(): string[] {
     matchStart(),
     roundStart(),
     turnRequestN(4, "req_1"),
-    turnResultN(5),
-    phaseChange(6, "flop", STREETS.flop.state.board),
-    turnRequestN(7, "req_2", "flop"),
-    turnResultN(8),
-    phaseChange(9, "turn", STREETS.turn.state.board),
-    turnRequestN(10, "req_3", "turn"),
-    turnResultN(11),
-    roundResultN(12),
-    matchEnd(13),
+    turnResult(5),
+    turnResult(6, { seat: 1, action: "check", amount: 0 }),
+    phaseChange(7, "flop", STREETS.flop.state.board),
+    turnResult(8, { seat: 1, action: "check", amount: 0 }),
+    turnRequestN(9, "req_2", "flop"),
+    turnResult(10, { action: "check", amount: 0 }),
+    phaseChange(11, "turn", STREETS.turn.state.board),
+    turnResult(12, { seat: 1, action: "raise", amount: 10, pot: 30, stacks: [990, 980] }),
+    turnRequestN(13, "req_3", "turn"),
+    turnResult(14, { amount: 10, pot: 40, stacks: [980, 980] }),
+    roundResult(15, { pot: 40, stacks: [1020, 980], actionHistory: HAND.slice(0, 8) }),
+    matchEnd(16, { stacks: [1020, 980] }),
   ].map((m) => JSON.stringify(m));
+}
+
+/** The rest of the hand after the SDK's retry, a fold. */
+function folded(seq: number): Array<Record<string, unknown>> {
+  const fold = { seat: 0, action: "fold", amount: 0, phase: "preflop", is_timeout: false };
+  return [
+    turnResult(seq, { action: "fold", amount: 0, pot: 15, stacks: [995, 990] }),
+    roundResult(seq + 1, {
+      winner: 1,
+      pot: 15,
+      stacks: [995, 1005],
+      actionHistory: [...HAND.slice(0, 2), fold],
+    }),
+    matchEnd(seq + 2, { stacks: [995, 1005] }),
+  ];
 }
 
 /**
@@ -889,9 +974,7 @@ function actionRejectedScript(): string[] {
     roundStart(),
     turnRequestN(4, "req_1"),
     actionRejected(5, "req_1"),
-    turnResultN(6),
-    roundResultN(7),
-    matchEnd(8),
+    ...folded(6),
   ].map((m) => JSON.stringify(m));
 }
 
@@ -912,15 +995,137 @@ function retryStormScript(): string[] {
     actionRejected(5, "req_1"),
     actionRejected(6, "req_1"),
     actionRejected(7, "req_1"),
-    turnResultN(8),
-    roundResultN(9),
-    matchEnd(10),
+    ...folded(8),
   ].map((m) => JSON.stringify(m));
 }
+
+/** Internal, for tests: the poker scripts `validate` plays, by name, as JSON text. */
+export const _pokerScripts: Readonly<Record<string, () => string[]>> = {
+  fullMatch: fullMatchScript,
+  multiTurn: multiTurnScript,
+  actionRejected: actionRejectedScript,
+  retryStorm: retryStormScript,
+};
 
 // ---------------------------------------------------------------------------
 // Scenario evaluation
 // ---------------------------------------------------------------------------
+
+/** How many different errors of one hook the results show. */
+const MAX_ERRORS_PER_HOOK = 3;
+/** How long one scenario waits in all for the promises its hooks returned. */
+const HOOK_WAIT_MS = 1000;
+/** The pause after a match, for work a hook started and did not return. */
+const AFTER_MATCH_MS = 50;
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * What went wrong in the bot's hooks (`onTurnResult` and so on) in the scenarios.
+ * An error a hook throws is a warning: in a match the SDK logs it and plays on. A
+ * rejected promise that nothing handles is a failure: it can stop the bot's process.
+ */
+class HookErrors implements HookWatch {
+  private readonly seen = new Map<string, Map<string, ConformanceCheck>>(); // by hook, by error
+  private readonly hookOf = new WeakMap<object, string>(); // which hook returned a promise
+  private pending: Array<Promise<unknown>> = [];
+  private waitLeftMs = 0;
+
+  /** Collect unhandled rejections until {@link stop}. Other listeners stay as they are. */
+  start(): void {
+    process.on("unhandledRejection", this.onUnhandled);
+  }
+
+  stop(): void {
+    process.off("unhandledRejection", this.onUnhandled);
+  }
+
+  startScenario(): void {
+    this.waitLeftMs = HOOK_WAIT_MS;
+  }
+
+  returned(hookName: string, value: unknown): void {
+    if (!(value instanceof Promise)) return;
+    this.hookOf.set(value, hookName);
+    this.pending.push(value);
+  }
+
+  threw(hookName: string, error: unknown): void {
+    const text = describeError(error);
+    this.add(
+      hookName,
+      text,
+      "warn",
+      `${hookName}() threw ${text}. In a match the SDK logs the error and plays on, without ` +
+        `what the hook should have done`,
+    );
+  }
+
+  /**
+   * Let the hooks finish, as the time between two messages does in a match. It only
+   * looks at their promises: a handler on them would hide an unhandled rejection.
+   */
+  readonly settle = async (): Promise<void> => {
+    await new Promise((resolve) => setImmediate(resolve));
+    const start = performance.now();
+    const isPending = (p: Promise<unknown>): boolean =>
+      inspect(p, { depth: 0 }).includes("{ <pending>");
+    while ((this.pending = this.pending.filter(isPending)).length > 0) {
+      if (performance.now() - start >= this.waitLeftMs) {
+        this.pending = []; // it had its time
+        break;
+      }
+      await sleep(1);
+    }
+    this.waitLeftMs -= performance.now() - start;
+  };
+
+  /** Let a match's last hooks finish before the next match starts. */
+  async endScenario(): Promise<void> {
+    await this.settle();
+    await sleep(AFTER_MATCH_MS);
+  }
+
+  /** One result for each different error of each hook, up to {@link MAX_ERRORS_PER_HOOK}. */
+  results(): ConformanceCheck[] {
+    return [...this.seen.values()].flatMap((errors) => [...errors.values()]);
+  }
+
+  private readonly onUnhandled = (error: unknown, promise: Promise<unknown>): void => {
+    // Only a promise a hook returned is known to be that hook's.
+    const hookName = this.hookOf.get(promise);
+    const text = describeError(error);
+    this.add(
+      hookName,
+      text,
+      "fail",
+      `a promise${hookName ? ` from ${hookName}()` : ""} was rejected and nothing handled it: ` +
+        `${text}. In a match an unhandled rejection can stop the bot's process`,
+    );
+  };
+
+  private add(
+    hookName: string | undefined,
+    text: string,
+    severity: Severity,
+    message: string,
+  ): void {
+    const key = `${severity} ${hookName ?? ""}`;
+    const errors = this.seen.get(key) ?? new Map<string, ConformanceCheck>();
+    this.seen.set(key, errors);
+    if (errors.has(text) || errors.size >= MAX_ERRORS_PER_HOOK) return;
+    const advice =
+      hookName === "onTurnResult" ? ". Who acted is message.seat, not in the details" : "";
+    errors.set(text, { severity, name: "hooks", message: message + advice });
+  }
+}
+
+/** A thrown value, which can be anything, on one line. */
+function describeError(error: unknown): string {
+  const { name, message } = (error ?? {}) as { name?: unknown; message?: unknown };
+  const said = message === undefined ? error : [name, message].filter(Boolean).join(": ");
+  return String(said).replace(/\s+/g, " ").replace(/\.+$/, "");
+}
 
 interface ClassifyResult {
   ok: boolean;
@@ -1018,9 +1223,11 @@ async function driveSession(
   bot: Bot,
   script: string[],
   timeoutMs: number,
+  hookErrors?: HookErrors,
 ): Promise<DriveResult> {
-  const reader = new _ScriptedReader(script);
+  const reader = new _ScriptedReader(script, hookErrors?.settle);
   const socket = new _CapturingSocket();
+  hookErrors?.startScenario();
   try {
     await withTimeout(
       _runSession(
@@ -1032,14 +1239,17 @@ async function driveSession(
           ticket: null,
           clientName: "chipzen-sdk-conformance",
           clientVersion: "0.0.0",
+          hookWatch: hookErrors,
         },
         reader,
       ),
-      timeoutMs,
+      timeoutMs + (hookErrors ? HOOK_WAIT_MS : 0),
     );
     return { socket, error: null };
   } catch (err) {
     return { socket, error: err as Error };
+  } finally {
+    await hookErrors?.endScenario();
   }
 }
 
@@ -1078,9 +1288,10 @@ async function withTimeout<T>(p: Promise<T>, timeoutMs: number): Promise<T> {
 async function runFullMatchScenario(
   bot: Bot,
   timeoutMs: number,
+  hookErrors?: HookErrors,
 ): Promise<ConformanceCheck> {
   const name = "connectivity_full_match";
-  const { socket, error } = await driveSession(bot, fullMatchScript(), timeoutMs);
+  const { socket, error } = await driveSession(bot, fullMatchScript(), timeoutMs, hookErrors);
 
   if (error) {
     if (error.message.startsWith("timed out")) {
@@ -1140,9 +1351,10 @@ async function runFullMatchScenario(
 async function runMultiTurnScenario(
   bot: Bot,
   timeoutMs: number,
+  hookErrors?: HookErrors,
 ): Promise<ConformanceCheck> {
   const name = "multi_turn_request_id_echo";
-  const { socket, error } = await driveSession(bot, multiTurnScript(), timeoutMs);
+  const { socket, error } = await driveSession(bot, multiTurnScript(), timeoutMs, hookErrors);
 
   if (error) {
     if (error.message.startsWith("timed out")) {
@@ -1202,9 +1414,10 @@ async function runMultiTurnScenario(
 async function runActionRejectedScenario(
   bot: Bot,
   timeoutMs: number,
+  hookErrors?: HookErrors,
 ): Promise<ConformanceCheck> {
   const name = "action_rejected_recovery";
-  const { socket, error } = await driveSession(bot, actionRejectedScript(), timeoutMs);
+  const { socket, error } = await driveSession(bot, actionRejectedScript(), timeoutMs, hookErrors);
 
   if (error) {
     if (error.message.startsWith("timed out")) {
@@ -1277,9 +1490,10 @@ async function runActionRejectedScenario(
 async function runRetryStormScenario(
   bot: Bot,
   timeoutMs: number,
+  hookErrors?: HookErrors,
 ): Promise<ConformanceCheck> {
   const name = "retry_storm_bounded";
-  const { socket, error } = await driveSession(bot, retryStormScript(), timeoutMs);
+  const { socket, error } = await driveSession(bot, retryStormScript(), timeoutMs, hookErrors);
 
   if (error) {
     if (error.message.startsWith("timed out")) {
@@ -1331,7 +1545,7 @@ export interface RunConformanceOptions {
   timeoutMs?: number;
 }
 
-type Scenario = (bot: Bot, timeoutMs: number) => Promise<ConformanceCheck>;
+type Scenario = (bot: Bot, timeoutMs: number, hookErrors?: HookErrors) => Promise<ConformanceCheck>;
 
 export const SCENARIOS: ReadonlyArray<{ name: string; fn: Scenario }> = [
   { name: "connectivity_full_match", fn: runFullMatchScenario },
@@ -1341,9 +1555,11 @@ export const SCENARIOS: ReadonlyArray<{ name: string; fn: Scenario }> = [
 ];
 
 /**
- * Run every conformance scenario against `bot` and return per-check
- * results. The same bot instance is reused across scenarios — matches
- * the user's production usage shape.
+ * Run every conformance scenario against `bot` and return per-check results,
+ * and one named `hooks` for each different error of the bot's hooks in them: a
+ * warning for one they throw, a failure for a rejected promise nothing handles.
+ * The same bot instance is reused across scenarios — matches the user's
+ * production usage shape.
  *
  * Note: the JavaScript harness does not currently include a hard
  * wall-clock watchdog. A bot whose `decide()` blocks the event loop
@@ -1357,9 +1573,15 @@ export async function runConformanceChecks(
   options: RunConformanceOptions = {},
 ): Promise<ConformanceCheck[]> {
   const timeoutMs = options.timeoutMs ?? 10_000;
+  const hookErrors = new HookErrors();
   const results: ConformanceCheck[] = [];
-  for (const { fn } of SCENARIOS) {
-    results.push(await fn(bot, timeoutMs));
+  hookErrors.start();
+  try {
+    for (const { fn } of SCENARIOS) {
+      results.push(await fn(bot, timeoutMs, hookErrors));
+    }
+  } finally {
+    hookErrors.stop();
   }
-  return results;
+  return [...results, ...hookErrors.results()];
 }

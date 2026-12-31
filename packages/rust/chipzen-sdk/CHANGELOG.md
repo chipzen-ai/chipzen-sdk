@@ -8,8 +8,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] — not released yet
+
+Released with `chipzen-bot` 0.8.0, which it requires. It needs Rust 1.88. `validate` can fail a
+bot that passed before, and `--package-check` ends with exit code 1 when it cannot run. In the
+library, `cli::Command::Init` has a new field. Install with
+`cargo install chipzen-sdk --version 0.8.0`.
+
+### Added
+
+- **`init --template poker`** writes the poker starter, the one `init` writes without
+  `--template`.
+- **`init --template bigbadbots`** writes the Big Bad Bots starter, Rusher (#155). Without
+  `--template`, `init` writes the poker starter as before. In the library,
+  `cli::Command::Init` has the new field `template` for it.
+- **`validate` checks a Big Bad Bots bot** (#155): that it has `fn act`, and that its
+  Dockerfile starts the bot through the platform's log-cap wrapper. The package check
+  plays it a recorded Big Bad Bots match.
+
 ### Fixed
 
+- **`validate --package-check` can run twice at the same moment.** Two checks that started
+  in the same microsecond in one process used the same container name.
+- **`validate` no longer counts files that do not get into the image** towards the 250 MB
+  limit: what `.dockerignore` leaves out, `.venv`, `.git`, `target`, and archives in the bot
+  folder itself, such as the finished `my-bot.tar.gz`. It does count one of these if a
+  `COPY` or `ADD` line names it or a `!` line in `.dockerignore` takes it back in.
+  So a folder that the Dockerfile copies, as in `COPY target/release/bot /bot`,
+  counts now; it never did before.
+  Symbolic links are not followed.
+- **The `.dockerignore` that `init` writes lists `.venv` and
+  archives** (`*.tar`, `*.tar.gz`, `*.tgz`, `*.zip`), so a `COPY . .` no longer takes an
+  old upload in the bot folder itself into the image. If your bot needs an archive
+  there, add a line such as `!tables.zip`. In an older project, copy the lines from the starter.
 - **The package check fails a bot whose `decide()` panics** (#367). The SDK answers
   in place of such a bot, and `validate` called it "ready to upload". The check now
   fails and gives the reason. An image with `chipzen-bot` 0.7.0 or older does not say
@@ -20,9 +51,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`validate --package-check` ends with exit code 1 when the check cannot run**
   (#372), for example without Docker, and says so. It ended with 0, which a script
   reads as passed. Without the option it is still a skip.
+- **The `src/main.rs` that `init` writes no longer uses `eprintln!`**, which panics when
+  stderr is closed and so could stop a remote bot before it played. In an older project,
+  write `let _ = writeln!(std::io::stderr(), "...");` instead, with `use std::io::Write;`.
+- The published crate contains the LICENSE file.
+- The `docker` commands that `init` prints work for a name with capitals, such as
+  `MyBot`, and a poker project's `.gitignore` leaves out the `.tar.gz` you upload.
+- **`init` refuses a name that cargo refuses**: one that starts with a digit or a
+  dash, and reserved names such as `fn` and `test`. With a digit
+  first it created a project that cargo rejects.
 
 ### Changed
 
+- **`chipzen-sdk init` pins `chipzen-bot = "0.8"`**, and so does the `validate` hint for a
+  missing dependency.
+- The company name in the package metadata is corrected to Chipzen Ltd.
+- **Needs Rust 1.88 or newer**, instead of 1.75: packages the SDK depends on need it, so
+  a fresh build with an older Rust already failed. Run `rustup update`.
+- **`init`'s Dockerfile builds on Debian 12, the release it runs on.** It named
+  `rust:1-slim`, which has moved to Debian 13. That works for the starter, but a bot that
+  uses a newer system function would build and then not start. In an older project, change
+  the first `FROM` to `rust:1-slim-bookworm`.
 - **The package check also asks a question at a table of three players** (#369). It
   starts the bot a second time for it. A bot that panics with more than one opponent
   now fails.
@@ -213,6 +262,7 @@ template.
 
 Apache-2.0.
 
+[0.8.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.8.0
 [0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.7.0
 [0.6.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.6.0
 [0.5.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.1

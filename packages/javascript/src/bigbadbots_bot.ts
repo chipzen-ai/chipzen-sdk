@@ -18,8 +18,10 @@
  */
 
 import {
+  _withContext,
   gameConfigFromMatchStart,
   isBigBadBotsState,
+  parseBigBadBotsGameConfig,
   ruleSetFromGameConfig,
   StateParseError,
   withRules,
@@ -28,6 +30,7 @@ import {
   type BigBadBotsTurnState,
   type BodyShopState,
   type FightActionKind,
+  type FightClock,
   type FightState,
   type FittingState,
   type RuleSet,
@@ -35,6 +38,7 @@ import {
 import { ruleSetWarnings } from "./bigbadbots_rules.js";
 import { Bot } from "./bot.js";
 import { Action, type GameState } from "./models.js";
+import { kindOf } from "./replaced.js";
 
 /** The fight actions the server repeats on a missed tick (section 3.5). Any other previous action defaults to `idle`. */
 export const REPEATED_ON_MISS: readonly FightActionKind[] = ["block", "move_in", "move_out"];
@@ -58,13 +62,14 @@ export const REPEATED_ON_MISS: readonly FightActionKind[] = ["block", "move_in",
  * sent them. Read the numbers from there and the bot runs unchanged when a
  * new rule set changes them.
  *
- * **Timing.** A fight tick's `state.timeoutMs` is the per-tick deadline plus
- * what is left of your time bank (section 3.4). The methods are synchronous
- * and JavaScript cannot interrupt them, so keep `act()` well inside
- * `state.rules.deadline.deadlineMs`. The SDK sends the protocol's default
+ * **Timing.** A fight tick's `state.timeoutMs` is the response window plus
+ * what is left of your time bank (section 3.4), which lasts the whole match;
+ * `state.clock` has the two apart, and `state.timeLeftMs()` says how much of
+ * `timeoutMs` is left now. The methods are synchronous and JavaScript cannot
+ * interrupt them, so keep `act()` well inside `state.clock.windowMs`. The SDK sends the protocol's default
  * for the call (see {@link fallbackAction}) and logs a warning when a method
- * throws (under `safeMode`), returns something that is not one of the
- * call's `validActions` (a Promise included), or when a request already
+ * throws (under `safeMode`), returns something that does not have the
+ * shape of an answer to the call (a Promise included), or when a request already
  * waited out its time behind a slow earlier answer. An answer that comes
  * back after its time is still sent; the server drops a late answer and
  * plays that same default (section 3.5).
@@ -104,7 +109,8 @@ export abstract class BigBadBotsBot extends Bot {
   /**
    * Route one `turn_request` to the method for its phase. You do not
    * normally override this; override the per-phase methods. It fills in
-   * `state.rules` from {@link rules} before routing.
+   * `state.rules` from {@link rules}, and on a fight tick `state.clock`,
+   * before routing.
    *
    * @throws TypeError if `state` is not a Big Bad Bots state (the bot was seated at a poker table).
    */
@@ -112,10 +118,12 @@ export abstract class BigBadBotsBot extends Bot {
     if (!isBigBadBotsState(state)) {
       throw new TypeError("BigBadBotsBot received a poker GameState; it only plays bigbadbots");
     }
-    const s = this.rules !== null && state.rules === null ? withRules(state, this.rules) : state;
+    let s = this.rules !== null && state.rules === null ? withRules(state, this.rules) : state;
+    // A state built by hand, or copied with `{ ...state }`, has no timeLeftMs.
+    if (typeof s.timeLeftMs !== "function") s = _withContext(s, {});
     switch (s.phase) {
       case "fight":
-        return this.act(s);
+        return this.act(withClock(s, this.gameConfig));
       case "auction":
         return this.bid(s);
       case "body_shop":
@@ -183,7 +191,7 @@ export abstract class BigBadBotsBot extends Bot {
    * Fight: this tick's action, built with `Action.act`.
    *
    * Called once per tick, several times a second, so keep it fast: stay
-   * inside `state.rules.deadline.deadlineMs` and the time bank is never
+   * inside `state.clock.windowMs` and the time bank is never
    * touched. `state.validActions` is always all ten fight actions; whether
    * one can be performed now (stamina, a busy fighter, a used special) is
    * decided when the tick resolves.
@@ -216,7 +224,7 @@ export abstract class BigBadBotsBot extends Bot {
   }
 
   private learnGameConfig(message: Record<string, unknown>): void {
-    this.gameConfig = gameConfigFromMatchStart(message);
+    this.gameConfig = readGameConfig(message);
     try {
       this.rules = ruleSetFromGameConfig(this.gameConfig);
     } catch (err) {
@@ -232,6 +240,45 @@ export abstract class BigBadBotsBot extends Bot {
       return;
     }
     for (const warning of ruleSetWarnings(this.rules)) console.warn(`chipzen-sdk: ${warning}`);
+  }
+}
+
+/**
+ * `state` with its `clock` filled in, when the window is known. Must never
+ * throw: a bot that does not call `super.onMatchStart` may keep anything in
+ * `gameConfig` and `rules`.
+ */
+function withClock(state: FightState, config: BigBadBotsGameConfig | null): FightState {
+  if ((state.clock ?? null) !== null) return state;
+  const rules = state.rules as { deadline?: Partial<RuleSet["deadline"]> | null } | null;
+  const windowMs: unknown = config?.responseClock?.deadlineMs ?? rules?.deadline?.deadlineMs;
+  if (typeof windowMs !== "number" || !Number.isFinite(windowMs)) {
+    // `undefined` in a state written by hand becomes `null`.
+    return state.clock === null ? state : _withContext(state, { clock: null });
+  }
+  const clock: FightClock = Object.freeze({
+    windowMs,
+    myBankMs: Math.max(state.timeoutMs - windowMs, 0),
+  });
+  return _withContext(state, { clock });
+}
+
+function readGameConfig(message: Record<string, unknown>): BigBadBotsGameConfig {
+  try {
+    return gameConfigFromMatchStart(message);
+  } catch (err) {
+    const raw = message?.game_config;
+    if (!(err instanceof StateParseError) || raw === null || typeof raw !== "object") throw err;
+    if (!("response_clock" in raw)) throw err;
+    // An unreadable clock must not cost the bot its rule set. If something
+    // else is wrong, this throws for that.
+    const { response_clock: _unreadable, ...rest } = raw as Record<string, unknown>;
+    const config = parseBigBadBotsGameConfig(rest);
+    console.warn(
+      `chipzen-sdk: game_config.response_clock could not be read (${err.message}); ` +
+        "state.clock uses the rule set's own deadline for this match",
+    );
+    return config;
   }
 }
 
@@ -292,10 +339,111 @@ export function fallbackAction(
 /**
  * Whether `action` is an {@link Action} naming one of `validActions`.
  *
- * Used to catch a handler that returned something the server would reject
- * outright (`undefined`, a Promise, a poker action, a gear-up action in the
+ * Used to catch a handler that returned something the server cannot use
+ * (`undefined`, a Promise, a poker action, a gear-up action in the
  * fight) before it is sent.
  */
 export function isAnswerShaped(action: unknown, validActions: readonly string[]): action is Action {
   return action instanceof Action && validActions.includes(action.action);
+}
+
+/** An answer as it goes on the wire. */
+export interface _WireAnswer {
+  readonly action: string;
+  readonly params: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * The longest id or slot key, and the most `fit` entries, that today's server
+ * takes. The table in section 4.4 is stricter. An answer between the two is sent
+ * as it is: the server reads it, and may use the rest of a fitting.
+ */
+const MAX_TEXT = 64;
+const MAX_FIT_ENTRIES = 64;
+/** A bot message is at most 4096 bytes; a longer one closes the connection. The rest is for the envelope. */
+const MAX_ANSWER_BYTES = 3900;
+
+/**
+ * `action` as it goes on the wire, if it has the shape of an answer.
+ *
+ * The rules are those of section 4.4. A legal answer is not required: the
+ * server corrects a body that is not on the offer or a bid that is too high.
+ * The result is a copy, so nothing the bot does later can change it. It has
+ * `action` and `params` only; the server reads no other field.
+ *
+ * @throws RangeError if the server would take the answer for malformed. The
+ * message continues "decide() returned".
+ */
+export function _checkedAnswer(action: unknown, validActions: readonly string[]): _WireAnswer {
+  if (!(action instanceof Action)) {
+    throw new RangeError(`${kindOf(action)}, not one of ${validActions.join(", ")}`);
+  }
+  let raw: unknown;
+  try {
+    raw = action.toWire();
+  } catch (err) {
+    throw new RangeError(`an action whose toWire() threw ${String(err)}`);
+  }
+  if (!isObject(raw)) throw new RangeError(`an action whose toWire() gave ${kindOf(raw)}`);
+  let text: string;
+  let wire: Record<string, unknown>;
+  try {
+    text = JSON.stringify({ action: raw.action, params: raw.params });
+    wire = JSON.parse(text) as Record<string, unknown>;
+  } catch (err) {
+    throw new RangeError(`an action that cannot be sent as JSON (${String(err)})`);
+  }
+  const { action: name, params = {} } = wire;
+  if (typeof name !== "string" || !validActions.includes(name)) {
+    throw new RangeError(
+      `${String(name).slice(0, MAX_TEXT)}, not one of ${validActions.join(", ")}`,
+    );
+  }
+  if (Buffer.byteLength(text, "utf-8") > MAX_ANSWER_BYTES) {
+    throw new RangeError(`${name} with more than ${MAX_ANSWER_BYTES} bytes`);
+  }
+  if (!isObject(params) || !paramsShaped(name, params)) {
+    throw new RangeError(`${name} with malformed params ${JSON.stringify(params).slice(0, 100)}`);
+  }
+  return { action: name, params };
+}
+
+/** Whether `params`, as read from JSON, are those of the answer `name`. */
+function paramsShaped(name: string, params: Record<string, unknown>): boolean {
+  const keys = Object.keys(params);
+  const only = (key: string): boolean => keys.length === 1 && keys[0] === key;
+  switch (name) {
+    case "choose_body":
+      return only("body") && isShortText(params.body);
+    case "bid": {
+      const { amount } = params;
+      // Whole and in the signed 64-bit range: JSON.stringify writes such a number in full.
+      return (
+        only("amount") && Number.isInteger(amount) && (amount as number) >= -(2 ** 63) && (amount as number) < 2 ** 63
+      );
+    }
+    case "fit": {
+      if (!only("fit") || !isObject(params.fit)) return false;
+      const entries = Object.entries(params.fit);
+      // The server drops an odd part alone, and fits the others.
+      return (
+        entries.length <= MAX_FIT_ENTRIES &&
+        entries.every(([slot, part]) => isShortText(slot) && (isShortText(part) || isPlain(part)))
+      );
+    }
+    default:
+      return keys.length === 0; // a fight action
+  }
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isPlain(value: unknown): boolean {
+  return value === null || typeof value === "number" || typeof value === "boolean";
+}
+
+function isShortText(value: unknown): boolean {
+  return typeof value === "string" && [...value].length <= MAX_TEXT;
 }

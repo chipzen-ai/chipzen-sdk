@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * Check a built JavaScript Big Bad Bots starter image plays every call with its
- * COMPILED bot.
+ * Check a built JavaScript or Rust Big Bad Bots starter image plays every call
+ * with its COMPILED bot.
  *
- * The JavaScript starters compile bot.js and the SDK into one executable
- * (`bun build --compile`), so unlike the Python image check there is no module
- * to import inside the image. Instead this script plays the image a short match
+ * Those starters compile the bot and the SDK into one executable (`bun build
+ * --compile`, `cargo build`), so unlike the Python image check there is no
+ * module to import inside the image. Instead this script plays the image a short match
  * over a real WebSocket, the way the platform does:
  *
- * - the image runs as a non-root user and holds no .js source in /bot;
+ * - the image runs as a non-root user and holds no .js or .rs source in /bot;
  * - the container starts from its ENTRYPOINT (the log-cap wrapper, running the
  *   bot as its CMD under the platform's per-match limits) with `CHIPZEN_WS_URL`
  *   and `CHIPZEN_TOKEN`, authenticates, and answers a Big Bad Bots `hello` with
@@ -62,7 +62,7 @@ function checkImage(image) {
   const user = docker(["image", "inspect", image, "--format", "{{.Config.User}}"]);
   if (user === "" || user === "0" || user === "root") fail(`the image runs as root (User=${JSON.stringify(user)})`);
   const files = docker(["run", "--rm", "--entrypoint", "ls", image, "-A", "/bot"]).split(/\s+/);
-  const leaked = files.filter((f) => /\.(c|m)?(j|t)s$/.test(f));
+  const leaked = files.filter((f) => /\.((c|m)?(j|t)s|rs)$/.test(f));
   if (leaked.length > 0) fail(`strategy source leaked into the runtime image: ${leaked.join(", ")}`);
   if (!files.includes("bot")) fail(`no compiled /bot/bot in the image (found: ${files.join(", ")})`);
   console.log(`image OK: runs as user ${user}; /bot holds ${files.join(", ")}`);
@@ -216,7 +216,7 @@ async function main([image, docPath]) {
   clearTimeout(timer);
   server.close();
   if (code !== 0) fail(`the bot exited with code ${code} after match_end`);
-  console.log("compiled JavaScript starter OK");
+  console.log("compiled starter OK");
 }
 
 await main(process.argv.slice(2));

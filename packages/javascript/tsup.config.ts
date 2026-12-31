@@ -1,3 +1,5 @@
+import { copyFileSync } from "node:fs";
+
 import { defineConfig } from "tsup";
 
 export default defineConfig([
@@ -30,5 +32,8 @@ export default defineConfig([
     // The CJS build has no import.meta.url; scaffold.ts uses it to find the
     // bundled starter folder (issue #239). tsup shims it from __filename.
     shims: true,
+    // npm packs only files inside this folder, and always the LICENSE there. The
+    // file is git-ignored; `prepack` runs this build, so every tarball has it.
+    onSuccess: async () => copyFileSync("../../LICENSE", "LICENSE"),
   },
 ]);

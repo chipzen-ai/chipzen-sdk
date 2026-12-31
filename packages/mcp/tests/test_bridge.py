@@ -697,6 +697,29 @@ class TestExternalSession:
         assert session.stop(timeout=5.0) is True
         assert session.stop(timeout=1.0) is True  # second stop is a no-op
 
+    def test_stop_ends_a_session_that_missed_the_first_cancel(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``asyncio.wait_for`` before Python 3.12 can drop a cancellation."""
+        monkeypatch.setattr("chipzen_mcp.bridge.CANCEL_AGAIN_S", 0.1)
+        started = threading.Event()
+        missed: list[bool] = []
+
+        async def misses_one() -> None:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                missed.append(True)
+            await asyncio.Event().wait()  # the session goes on, as after a reconnect
+
+        session = ExternalSession(CONFIG, TurnRegistry(), runner=misses_one)
+        session.start()
+        assert started.wait(timeout=5.0)
+        assert session.stop(timeout=3.0) is True
+        assert missed == [True]
+        assert session.error is None
+
     def test_stop_gives_stragglers_a_grace_then_cancels(self) -> None:
         started = threading.Event()
         finished = threading.Event()

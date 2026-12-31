@@ -410,3 +410,88 @@ async fn run_external_bot_declares_nothing_by_default() {
     let hello = external_client_hello(None).await;
     assert!(!hello.contains_key("supported_games"));
 }
+
+// ---------------------------------------------------------------------------
+// ... and to the lobby, on every connection
+// ---------------------------------------------------------------------------
+
+/// Two lobby connections: the first is lost, the second ends the session. Keeps
+/// the raw frames sent on both.
+#[derive(Default)]
+struct TwoLobbies {
+    connections: Mutex<usize>,
+    sent: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl LobbyTransport for TwoLobbies {
+    async fn connect_lobby(
+        &self,
+        _url: &str,
+        _user_agent: &str,
+    ) -> Result<(Box<dyn MessageReader>, Box<dyn MessageWriter>), Error> {
+        let mut connections = self.connections.lock().unwrap();
+        *connections += 1;
+        let mut frames = vec![json!({ "type": "hello", "endpoint": "lobby" })];
+        if *connections == 2 {
+            frames.push(json!({ "type": "evict" }));
+        }
+        let writer = RawCapturingWriter {
+            sent: Arc::clone(&self.sent),
+        };
+        Ok((
+            Box::new(ScriptedReader::new(frames, false)),
+            Box::new(writer),
+        ))
+    }
+
+    async fn connect_gateway(
+        &self,
+        _url: &str,
+        _token: &str,
+        _user_agent: &str,
+    ) -> Result<(Box<dyn MessageReader>, Box<dyn MessageWriter>), Error> {
+        unreachable!("no match in these tests")
+    }
+}
+
+/// The raw client `hello` of both lobby connections.
+async fn lobby_hellos(supported_games: Option<Vec<String>>) -> Vec<String> {
+    let transport = Arc::new(TwoLobbies::default());
+    let options = RunExternalOptions {
+        url: Some("wss://example.test/ws/external/bot/b1".to_string()),
+        token: Some("cz_extbot_x".to_string()),
+        client_name: Some("c".to_string()),
+        client_version: Some("1".to_string()),
+        config: Some(Default::default()),
+        retry_policy: Some(RetryPolicy {
+            max_reconnect_attempts: 3,
+            initial_backoff_ms: 1,
+            max_backoff_ms: 1,
+            ..Default::default()
+        }),
+        supported_games,
+        ..Default::default()
+    };
+    run_external_with_transport(|| NoopBot, options, Arc::clone(&transport))
+        .await
+        .unwrap();
+    let sent = transport.sent.lock().unwrap().clone();
+    sent.into_iter()
+        .filter(|s| parse(s)["type"] == "hello")
+        .collect()
+}
+
+#[tokio::test]
+async fn the_lobby_is_told_the_declared_games_in_the_callers_order() {
+    let expected = r#"{"capabilities":[],"client_name":"c","client_version":"1","supported_games":["poker","chess"],"type":"hello"}"#;
+    let sent = lobby_hellos(Some(games(&["poker", "chess"]))).await;
+    assert_eq!(sent, [expected, expected]);
+}
+
+#[tokio::test]
+async fn without_a_declaration_the_lobby_hello_keeps_its_bytes() {
+    let expected = r#"{"capabilities":[],"client_name":"c","client_version":"1","type":"hello"}"#;
+    assert_eq!(lobby_hellos(None).await, [expected, expected]);
+    assert_eq!(lobby_hellos(Some(vec![])).await, [expected, expected]);
+}

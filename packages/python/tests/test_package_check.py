@@ -42,8 +42,6 @@ _spec.loader.exec_module(server)
 @pytest.fixture
 def docker(monkeypatch, tmp_path):
     """The fake docker's settings; ``docker.commands()`` lists what was run."""
-    with socket.create_server(("127.0.0.1", 0)) as free:
-        monkeypatch.setenv("PKGCHECK_PORT", str(free.getsockname()[1]))
     log = tmp_path / "docker.log"
     monkeypatch.setenv("FAKE_DOCKER_LOG", str(log))
 
@@ -216,6 +214,21 @@ def test_a_crash_that_an_older_sdk_logged_fails(docker):
     outcome = _check(wanted=True)
     assert outcome.status == "fail"
     assert "decide() crashed: IndexError: list index out of range. It sent" in outcome.message
+
+
+@pytest.mark.parametrize(
+    "says",
+    [
+        "chipzen-sdk: bot decide() threw TypeError: x is not a function",
+        "thread 'main' panicked at src/main.rs:12:9:",
+        "thread 'tokio-runtime-worker' (7) panicked at src/main.rs:12:9:",
+    ],
+)
+def test_a_crash_that_an_older_sdk_of_another_language_logged_fails(docker, says):
+    docker.set(FAKE_SAYS=says)
+    outcome = _check(wanted=True)
+    assert outcome.status == "fail"
+    assert f"the SDK had to answer in place of your bot: {says}" in outcome.message
 
 
 def test_a_crash_only_with_three_players_fails(docker, tmp_path):

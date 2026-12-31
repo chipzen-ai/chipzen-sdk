@@ -70,7 +70,7 @@ the former cleanly.
 
 ```
 Stage 1 (builder):
-  - rust:1-slim
+  - rust:1-slim-bookworm
   - apt-get install pkg-config libssl-dev   # for tokio-tungstenite native-tls
   - COPY Cargo.toml src/
   - cargo build --release --bin bot
@@ -93,12 +93,13 @@ metadata.
 
 ## Build-time / runtime ABI compatibility
 
-The builder uses `rust:1-slim` (debian-bookworm-based) and the runtime
-uses `debian:12-slim` (also bookworm). Same glibc, same libssl3 ABI,
-binary loads cleanly.
+The builder uses `rust:1-slim-bookworm` and the runtime uses
+`debian:12-slim` (also bookworm). Same glibc, same libssl3 ABI, binary
+loads cleanly. Name the Debian release in both: plain `rust:1-slim` moves
+to each new Debian, and a binary built there may not start on Debian 12.
 
 If you switch the runtime to alpine (musl), the release binary will
-fail because rust:1-slim links against glibc. Either build with
+fail because the builder links against glibc. Either build with
 `rust:1-alpine` in stage 1 (musl-target) or stick with debian-slim in
 stage 2.
 

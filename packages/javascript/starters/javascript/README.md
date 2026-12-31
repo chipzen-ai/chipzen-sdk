@@ -2,10 +2,15 @@
 
 A minimal Chipzen JavaScript poker bot project, ready to modify.
 
-Get a copy with `npx -p @chipzen-ai/bot chipzen-sdk init my-bot`, or copy
+This starter only checks or folds. It shows that the connection works; it isn't
+meant to win.
+
+Get a copy with
+`npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template poker`, or copy
 this folder out of the SDK repo. Both give you the same files: `init`
 writes exactly this starter (it only sets the project name in
-`package.json`).
+`package.json`). `--template poker` is in `@chipzen-ai/bot` from
+0.9.0; with an older release, leave it out.
 
 The included Dockerfile ships your strategy as a **single compiled
 binary** (via `bun build --compile`), not as readable `.js` source.
@@ -16,7 +21,7 @@ for what this protects (and what it doesn't).
 
 | File | Purpose |
 |---|---|
-| `bot.js` | Your bot. Subclass `Bot`, implement `decide()`. Keep `main()` and the `if (import.meta.main ...)` block at the bottom: the compiled image starts the bot through them. |
+| `bot.js` | Your bot. Subclass `Bot`, implement `decide()`. Keep `main()` and the `isProgram` lines at the bottom: the compiled image starts the bot through them. |
 | `package.json` | Pins the SDK version. Add your own deps here. |
 | `Dockerfile` | Multi-stage Bun build. The runtime image contains no `.js` source for the bot. |
 | `.dockerignore` | Keeps the build context tight (no node_modules, caches, secrets, etc.). |

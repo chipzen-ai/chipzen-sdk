@@ -114,8 +114,8 @@ see your bot check or fold.
 
 An answer that arrives after that is dropped. The next turn gets the full
 budget again. After three late turns in a row the server stops waiting for
-your bot and plays its turns at once; after 15 turns in a row played by the
-server, a heads-up match is lost. The poker SDKs do not cut off a slow
+your bot and plays its turns at once; after 15 turns in a row (60 in
+Open-Face Chinese) played by the server, a heads-up match is lost. The poker SDKs do not cut off a slow
 `decide()` for you.
 
 **How to detect.**
@@ -284,8 +284,8 @@ once and stay landed.
 - `docs/DEV-MANUAL.md` §4.3 (local harness uses a naive evaluator — do
   **not** trust local-harness win rates as ground truth for showdown
   outcomes).
-- `examples/reference-bot/bot.py` — example of a no-evaluator strategy
-  using only `hand_key()` shorthand (`AKs`, `AKo`).
+- `examples/reference-bot/bot.py` — example of a strategy without an
+  evaluator: it only sorts hands by rank and counts matching ranks.
 
 ---
 
@@ -534,12 +534,14 @@ exception, the bot's `main` exits, and the container terminates — the
 match runner classifies the disconnect as a forfeit and auto-folds the
 seat for every subsequent action.
 
-The Python SDK (`chipzen.client.run_bot`) handles this for you: it
-reconnects with exponential backoff (5 attempts by default, configurable
-via `RetryPolicy`), with the `reconnected` message carrying a
-`pending_request` so you can finish the in-flight turn without losing
-the budget. If you're using a starter SDK (JS, Rust) or a hand-rolled
-client, you own the reconnect logic.
+The Python, JavaScript and Rust SDKs (`run_bot`, `runBot`) handle this for
+you: they reconnect with exponential backoff (5 attempts by default,
+configurable via `RetryPolicy`), to the same match address and with the
+normal handshake. There is no `reconnected` message. If a remote bot's turn was
+still waiting, the same `turn_request` comes again with the same `request_id`:
+answer it at once. The attempts start again once the match goes on, except in Rust
+for a poker, 2-7 or OFC bot: there they count for the whole match. With a
+hand-rolled client you own the reconnect logic.
 
 The server holds your seat for a while, so reconnect at once:
 
@@ -548,6 +550,8 @@ The server holds your seat for a while, so reconnect at once:
 - **Any other remote match:** 120 seconds per drop.
 - In both, at most 3 returns per match. Turns that come up while you are away
   are played for you.
+- **Chess, Fog of War and Big Bad Bots:** no turn is held and the clock runs on.
+  At most 5 returns per match.
 
 Details: `docs/EXTERNAL-API-BOT-PROTOCOL.md` §8.6.
 
@@ -558,7 +562,8 @@ Details: `docs/EXTERNAL-API-BOT-PROTOCOL.md` §8.6.
 - API log: `bot_connector_disconnected_midmatch` (this is the canonical
   `bot_errors` reason).
 - The match ends early as a loss for your bot: after 15 turns in a row
-  that the server had to play for it, a heads-up match is lost.
+  (60 in Open-Face Chinese) that the server had to play for it, a heads-up
+  match is lost.
 
 **How to fix.**
 
@@ -596,7 +601,8 @@ async def main(url, token):
 
 Key points:
 
-- Cap retries (3-5 is reasonable; the server accepts 3 returns per match).
+- Cap retries (3-5 is reasonable; the server accepts 3 returns per match,
+  5 in chess, Fog of War and Big Bad Bots).
 - Exponential backoff with a cap (don't hammer the server on
   back-to-back failures).
 - Reset the counter after a clean connect, otherwise the second drop in
@@ -734,7 +740,7 @@ You probably know already, but signals to watch for:
 Reorder the work:
 
 1. **Ship a tight-aggressive rule bot first.** The starter at
-   `examples/reference-bot/bot.py` is ~85 lines and already beats random.
+   `examples/reference-bot/bot.py` is about 330 lines and already beats random.
    Tighten the preflop ranges, add positional awareness, add an
    opponent-betting-frequency tracker, and you'll outperform anything
    under three weeks of CFR development.
@@ -1382,8 +1388,12 @@ ENTRYPOINT ["python", "/bot/bot.py"]
 
 For Node, set `process.stdout.write` directly or use `console.log` (which
 is line-buffered against TTYs but flushes more aggressively than Python).
-For Rust, prefer `eprintln!` over `println!` for diagnostic output —
-stderr is unbuffered by default.
+For Rust, write diagnostic output to stderr, which is unbuffered by
+default, and use `let _ = writeln!(std::io::stderr(), "...");` (with
+`use std::io::Write;`). `eprintln!` and `println!` panic when nobody
+reads the output any more, for example because the program your bot was
+piped into has ended. In `decide()` such a panic replaces your answer
+with a safe action, every time.
 
 **Cross-references.**
 
@@ -1437,13 +1447,16 @@ method, so while a slow call is still running, later ticks get the default
 too. Once the bank is empty, every tick slower than 250 ms is a default for
 the rest of the match.
 
-**Detect.** `chipzen validate` warns on `bigbadbots_timing` when `act()` takes
-over 100 ms on the fixtures (stricter than the window). Override
+**Detect.** `chipzen-sdk validate` runs its 64 fight ticks on this clock:
+`bigbadbots_timing` warns when `act()` takes from the bank and fails when it
+runs out. A match has many more ticks, so take the warning seriously. Override
 `on_decision_latency(latency_ms)` to see live numbers.
 
 **Fix.** Move setup into `on_match_start()` (call `super()` first): build
 lookup tables from `state.rules` once. Keep `act()` to arithmetic over the
-state, with no I/O, no model loading and no per-tick logging. See
+state, with no I/O, no model loading and no per-tick logging. If you search,
+stop in time with `state.time_left_ms()` (from Python 0.11.0 and
+JavaScript 0.9.0). The pattern, and the clock:
 [`DEV-MANUAL.md` §10.3](DEV-MANUAL.md#103-the-per-tick-budget).
 
 ### 23. Overriding `on_match_start()` without calling `super()`
@@ -1455,7 +1468,8 @@ attribute ...` when it touches `state.rules`, and the SDK sends the default
 **Why it happens.** `BigBadBotsBot.on_match_start()` is what reads
 `match_start.game_config` into `self.rules`, and `state.rules` is filled from
 there. Override it without calling the parent and `state.rules` stays
-`None`. The same goes for `on_reconnected()`.
+`None`. The same goes for `on_reconnected()`, although the server does not send
+a `reconnected` message today.
 
 **Fix.** Call `super().on_match_start(match_info)` (and
 `super().on_reconnected(message)`) first, then do your own setup.
@@ -1555,7 +1569,7 @@ part per slot.
 
 ### 30. A Dockerfile that does not start through the log-cap wrapper
 
-**Symptom.** `chipzen validate` fails `bigbadbots_dockerfile` with
+**Symptom.** `chipzen-sdk validate` fails `bigbadbots_dockerfile` with
 `Big Bad Bots images must start through the log-cap wrapper: ...`, or the
 platform's review rejects the upload.
 
@@ -1572,7 +1586,7 @@ you; it comes from the starter folder.
 in the final build stage, and the `ENTRYPOINT`, which is
 `["python", "-I", "-S", "-u", "/opt/chipzen/log_cap.py", "--"]` in the Python
 starters and the same with `python3` in the JavaScript starter. Put your own
-bot command in `CMD`. Run `chipzen validate .` (or `npx chipzen-sdk validate .`)
+bot command in `CMD`. Run `chipzen-sdk validate .` (JavaScript: `npx chipzen-sdk validate .`)
 before every build: it reads the Dockerfile and names what is missing.
 
 ---

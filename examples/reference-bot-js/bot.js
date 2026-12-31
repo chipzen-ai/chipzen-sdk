@@ -22,7 +22,8 @@
  * the bot itself is competitive.
  *
  * If you're starting your own bot, scaffold one with
- * `chipzen-sdk init <name>` instead — that gives you a thin starter
+ * `npx -p @chipzen-ai/bot chipzen-sdk init <name> --template poker` instead
+ * (up to 0.8.1, leave out `--template poker`) — that gives you a thin starter
  * with the IP-protected Bun-compile Dockerfile.
  *
  * Environment:
@@ -31,6 +32,9 @@
  *   CHIPZEN_TICKET   Alternative single-use ticket; unused here but
  *                    forwarded so the image works in either flow.
  */
+
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 import { Action, Bot, runBot } from "@chipzen-ai/bot";
 
@@ -94,6 +98,8 @@ function preflopBucket(holeCards) {
  *   1 — one pair.
  *   2 — two pair.
  *   3 — three of a kind or better.
+ *
+ * It only counts matching ranks: straights and flushes are not seen.
  */
 function madeHandClass(holeCards, board) {
   const ranks = [...(holeCards ?? []), ...(board ?? [])].map((c) => c.rank);
@@ -163,7 +169,8 @@ class ReferenceBot extends Bot {
 
   onTurnResult(message) {
     const details = message.details ?? {};
-    if (details.seat === this._mySeat) return;
+    // Who acted is on the message itself, not in its details.
+    if ((message.seat ?? details.seat) === this._mySeat) return;
     if (details.action === "raise" || details.action === "all_in") {
       this._opponentRaisesThisHand++;
     }
@@ -184,7 +191,7 @@ class ReferenceBot extends Bot {
 
     const chosen =
       state.phase === "preflop"
-        ? this._decidePreflop(state, valid)
+        ? this._decidePreflop(state, valid, oppAggression)
         : this._decidePostflop(state, valid, oppAggression);
 
     log(
@@ -195,10 +202,10 @@ class ReferenceBot extends Bot {
     return chosen;
   }
 
-  _decidePreflop(state, valid) {
+  _decidePreflop(state, valid, oppAggression) {
     const bucket = preflopBucket(state.holeCards);
 
-    // Premium: open-raise to ~3x BB if we can, otherwise call.
+    // Premium: raise to 3x the minimum if we can, otherwise call.
     if (bucket === "premium") {
       const target = boundedRaise(state.minRaise > 0 ? state.minRaise * 3 : 0, state);
       if (target !== null && valid.includes("raise")) return Action.raiseTo(target);
@@ -208,7 +215,7 @@ class ReferenceBot extends Bot {
 
     // Strong: raise unopened pots, otherwise call cheap.
     if (bucket === "strong") {
-      if (state.toCall === 0 && valid.includes("raise")) {
+      if (oppAggression === 0 && valid.includes("raise")) {
         const target = boundedRaise(state.minRaise > 0 ? state.minRaise * 2 : 0, state);
         if (target !== null) return Action.raiseTo(target);
       }
@@ -283,7 +290,16 @@ export async function main() {
   });
 }
 
-if (import.meta.main || import.meta.url === `file://${process.argv[1]}`) {
+// Run main() when this file is the program: `node bot.js`, or the binary that
+// `bun build --compile` makes. Importing it (a test, `chipzen-sdk validate`)
+// runs nothing. Bun and newer versions of Node say which it is in
+// import.meta.main. Node 20 does not have it: there, compare the file that
+// `node` was started with to this file.
+const thisFile = fileURLToPath(import.meta.url);
+const isProgram =
+  import.meta.main ??
+  createRequire(thisFile).resolve(process.argv[1] ?? process.execPath) === thisFile;
+if (isProgram) {
   await main();
 }
 

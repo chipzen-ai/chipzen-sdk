@@ -157,6 +157,7 @@ class TestOpponents:
             CONFIG, request=_transport(HttpResult(status=404, body={}))
         )
         assert result["error"] == "endpoint_not_available"
+        assert "Chipzen#" not in result["note"]
         assert "join_rated_queue" in result["note"]
 
     def test_unexpected_status_is_surfaced_not_swallowed(self) -> None:

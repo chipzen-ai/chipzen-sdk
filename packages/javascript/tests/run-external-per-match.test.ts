@@ -210,7 +210,7 @@ async function runCli(matchIds: string[]): Promise<OverlapState> {
   await runExternalCli([
     botFile,
     "--bot-id",
-    "overlap-bot",
+    "1b4e28ba-2fa1-11d2-883f-0016d3cca427",
     "--token",
     "cz_extbot_x",
     "--max-matches",

@@ -7,8 +7,11 @@
 //! [`validate_bot`] reads the files; [`check_compiles`] runs `cargo check`
 //! and is separate because it is slow the first time. Neither plays the bot:
 //! a Rust bot is compiled into its own binary, so the conformance scenarios
-//! run from the bot's own tests (`chipzen_bot::run_conformance_checks`).
+//! run from the bot's own tests (`chipzen_bot::run_conformance_checks`, and for
+//! Big Bad Bots `chipzen_bot::bigbadbots::run_bigbadbots_checks`).
 
+use crate::bigbadbots_dockerfile::check_log_cap;
+use crate::folder_size::{archives_note, folder_size, FolderSize};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -159,9 +162,20 @@ pub fn validate_bot(path: &Path, opts: &ValidateOptions) -> Result<Vec<Validatio
 
     let sources = read_sources(path)?;
     results.push(check_bot_impl(&sources));
-    results.push(check_decide_method(&sources));
-    results.push(check_dockerfile(path, &manifest)?);
-    results.push(check_entry_main(&sources));
+    let bigbadbots = plays_bigbadbots(&sources);
+    results.push(match bigbadbots {
+        true => check_method("act_method", "act", &sources),
+        false => check_method("decide_method", "decide", &sources),
+    });
+    let hint = match bigbadbots {
+        true => BIGBADBOTS_STARTER_HINT,
+        false => STARTER_HINT,
+    };
+    results.push(check_dockerfile(path, &manifest, hint)?);
+    if bigbadbots {
+        results.extend(check_bigbadbots_dockerfile(path)?);
+    }
+    results.push(check_entry_main(&sources, hint));
 
     Ok(results)
 }
@@ -171,18 +185,22 @@ pub fn validate_bot(path: &Path, opts: &ValidateOptions) -> Result<Vec<Validatio
 // ---------------------------------------------------------------------------
 
 fn check_size(dir: &Path, max_bytes: u64) -> Result<Vec<ValidationResult>> {
-    let total = dir_total_bytes(dir)?;
+    let FolderSize { total, archives } = folder_size(dir)?;
+    let note = archives_note(&archives);
     let mb = total as f64 / (1024.0 * 1024.0);
     let limit_mb = max_bytes / (1024 * 1024);
     if total > max_bytes {
         return Ok(vec![fail(
             "size",
-            format!("Directory is {mb:.1} MB, exceeds {limit_mb} MB upload limit"),
+            format!(
+                "Directory is {mb:.1} MB uncompressed, likely exceeds {limit_mb} MB limit. List \
+                 what the image does not need in .dockerignore{note}"
+            ),
         )]);
     }
     Ok(vec![pass(
         "size",
-        format!("Size OK ({mb:.1} MB uncompressed / {limit_mb} MB limit)"),
+        format!("Size OK ({mb:.1} MB uncompressed / {limit_mb} MB limit){note}"),
     )])
 }
 
@@ -216,7 +234,7 @@ fn check_dependencies(manifest: &CargoManifest) -> Vec<ValidationResult> {
     if !deps.contains("chipzen-bot") {
         out.push(fail(
             "imports",
-            "chipzen-bot dependency missing from Cargo.toml — add `chipzen-bot = \"0.7\"`"
+            "chipzen-bot dependency missing from Cargo.toml — add `chipzen-bot = \"0.8\"`"
                 .to_string(),
         ));
         return out;
@@ -298,24 +316,52 @@ fn check_bot_impl(sources: &[SourceFile]) -> ValidationResult {
     }
 }
 
-fn check_decide_method(sources: &[SourceFile]) -> ValidationResult {
-    match sources.iter().find(|s| s.code.contains("fn decide")) {
-        Some(s) => pass(
-            "decide_method",
-            format!("fn decide(...) found in {}", s.name),
-        ),
-        None => fail(
-            "decide_method",
-            "No file in src/ implements fn decide(...)".to_string(),
-        ),
+/// `impl BigBadBotsBot for X`: a bot with one method per phase, no `decide`.
+fn plays_bigbadbots(sources: &[SourceFile]) -> bool {
+    let is_impl = |line: &str| line.contains("impl") && line.contains("BigBadBotsBot for");
+    sources.iter().any(|s| s.code.lines().any(is_impl))
+}
+
+/// Whether the project in `dir` is a Big Bad Bots bot.
+pub(crate) fn is_bigbadbots(dir: &Path) -> bool {
+    read_sources(dir).is_ok_and(|sources| plays_bigbadbots(&sources))
+}
+
+/// `check` is the result's name, `method` the one method a bot must have.
+fn check_method(check: &str, method: &str, sources: &[SourceFile]) -> ValidationResult {
+    let defined = format!("fn {method}");
+    match sources.iter().find(|s| s.code.contains(&defined)) {
+        Some(s) => pass(check, format!("{defined}(...) found in {}", s.name)),
+        None => fail(check, format!("No file in src/ implements {defined}(...)")),
     }
 }
 
-const STARTER_HINT: &str = "Run `chipzen-sdk init <name>` for a fresh project to copy from.";
+/// A Big Bad Bots image must run under the platform's log cap. Without a
+/// Dockerfile there is nothing to add to what [`check_dockerfile`] says.
+fn check_bigbadbots_dockerfile(dir: &Path) -> Result<Option<ValidationResult>> {
+    let path = dir.join("Dockerfile");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let name = "bigbadbots_dockerfile";
+    Ok(Some(match check_log_cap(dir, &text) {
+        Ok(()) => pass(
+            name,
+            "Dockerfile starts the bot through the log-cap wrapper".to_string(),
+        ),
+        Err(problem) => fail(name, problem),
+    }))
+}
+
+const STARTER_HINT: &str =
+    "Run `chipzen-sdk init <name> --template poker` for a fresh project to copy from.";
+const BIGBADBOTS_STARTER_HINT: &str =
+    "Run `chipzen-sdk init <name> --template bigbadbots` for a fresh project to copy from.";
 
 /// The upload is a Docker image, so there must be a Dockerfile, it must start
 /// something, and a `cargo build --bin` in it must name a binary that exists.
-fn check_dockerfile(dir: &Path, manifest: &CargoManifest) -> Result<ValidationResult> {
+fn check_dockerfile(dir: &Path, manifest: &CargoManifest, hint: &str) -> Result<ValidationResult> {
     let path = dir.join("Dockerfile");
     if !path.is_file() {
         return Ok(fail(
@@ -323,7 +369,7 @@ fn check_dockerfile(dir: &Path, manifest: &CargoManifest) -> Result<ValidationRe
             format!(
                 "No Dockerfile in {}. The platform runs the Docker image you upload \
                  (docker build, then docker save | gzip), so this folder cannot be packaged. \
-                 Copy Dockerfile and .dockerignore into it. {STARTER_HINT}",
+                 Copy Dockerfile and .dockerignore into it. {hint}",
                 dir.display()
             ),
         ));
@@ -374,8 +420,8 @@ fn check_dockerfile(dir: &Path, manifest: &CargoManifest) -> Result<ValidationRe
             "dockerfile",
             format!(
                 "The Dockerfile's last stage has no ENTRYPOINT or CMD, so the image starts \
-                 nothing. End it with the starter's `ENTRYPOINT [\"dumb-init\", \"/bot/bot\"]`. \
-                 {STARTER_HINT}"
+                 nothing. End it as the starter's Dockerfile does, for example \
+                 `ENTRYPOINT [\"dumb-init\", \"/bot/bot\"]`. {hint}"
             ),
         ),
     })
@@ -405,7 +451,7 @@ fn binary_names(dir: &Path, manifest: &CargoManifest) -> Vec<String> {
 }
 
 /// The binary must connect when it starts: some file has to call `run_bot`.
-fn check_entry_main(sources: &[SourceFile]) -> ValidationResult {
+fn check_entry_main(sources: &[SourceFile], hint: &str) -> ValidationResult {
     // A call, `run_bot(` or `run_bot::<..>(`; not `my_run_bot(` or the import.
     let calls_run_bot = |code: &str| {
         code.match_indices("run_bot").any(|(i, name)| {
@@ -422,7 +468,7 @@ fn check_entry_main(sources: &[SourceFile]) -> ValidationResult {
             format!(
                 "Nothing in src/ calls run_bot(...), so the image would start and never connect. \
                  Keep the starter's main(), which reads CHIPZEN_WS_URL and calls run_bot. \
-                 {STARTER_HINT}"
+                 {hint}"
             ),
         ),
     }
@@ -533,26 +579,6 @@ fn strip_block_comments(source: &str) -> String {
         }
     }
     out
-}
-
-fn dir_total_bytes(dir: &Path) -> Result<u64> {
-    let mut total: u64 = 0;
-    for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name == "target" || name == ".git" {
-            continue;
-        }
-        let ft = entry.file_type()?;
-        let path = entry.path();
-        if ft.is_dir() {
-            total = total.saturating_add(dir_total_bytes(&path)?);
-        } else if ft.is_file() {
-            total = total.saturating_add(entry.metadata()?.len());
-        }
-    }
-    Ok(total)
 }
 
 // ---------------------------------------------------------------------------

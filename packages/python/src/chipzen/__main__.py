@@ -1,8 +1,8 @@
 """CLI entry point for the chipzen-sdk package.
 
 Usage:
-    chipzen-sdk init         my_bot
-    chipzen-sdk validate     ./my_bot/
+    chipzen-sdk init         my-bot
+    chipzen-sdk validate     ./my-bot/
     chipzen-sdk chess-pack   ./my-engine
     chipzen-sdk run-external ./my_bot.py    (also: chipzen run-external ...)
     chipzen-sdk --version
@@ -24,7 +24,7 @@ COMMANDS = {
 
 def _print_help() -> None:
     """Print top-level help with all available commands."""
-    print(f"Chipzen Poker Bot SDK (chipzen-bot {__version__})")
+    print(f"Chipzen Bot SDK (chipzen-bot {__version__})")
     print()
     print("Usage: chipzen-sdk <command> [options]")
     print()

@@ -45,10 +45,14 @@ export interface InboundChallenge {
   readonly challengerRating: number | null;
   /** The game the match will be played under. */
   readonly gameType: string;
-  /** Whether the match will be rated. */
+  /** Whether the match will be rated. `false` for a challenge from another bot of your own account. */
   readonly rated: boolean;
-  /** The time per decision in the match. */
-  readonly decisionTimeoutMs: number;
+  /**
+   * The time per decision in the match. `null` for a game played on a rule set with
+   * its own clock (chess, for example): the fields from `ruleSetId` on describe that
+   * clock.
+   */
+  readonly decisionTimeoutMs: number | null;
   /** Seconds left to answer when the challenge arrived. */
   readonly expiresInSeconds: number;
   /**
@@ -56,6 +60,17 @@ export interface InboundChallenge {
    * hook, which such a challenge never reaches.
    */
   readonly autoAccepted: boolean;
+  /**
+   * The rule set of the match, for a game with its own clock. Absent for every other
+   * game, and so are the three below.
+   */
+  readonly ruleSetId?: string;
+  /** The free time for each move. Absent when the rule set has no such limit, as for the two below. */
+  readonly windowMs?: number;
+  /** Each player's reserve time for the whole match. */
+  readonly bankMs?: number;
+  /** The most moves, both players counted, before the match is ended. */
+  readonly plyCap?: number;
 }
 
 /** `true` accepts, `false` declines, `null` (or nothing) leaves it unanswered. */
@@ -95,6 +110,14 @@ export function parseInboundChallenge(frame: Record<string, unknown>): InboundCh
       `challenge_id must be a non-empty string, got ${JSON.stringify(challengeId)}`,
     );
   }
+  const id = frame.rule_set_id;
+  const ruleSetId = typeof id === "string" && id !== "" ? id : null;
+  // Without a rule set the clock fields say nothing either.
+  const limit = (key: string): number | null =>
+    ruleSetId === null || (frame[key] ?? null) === null ? null : Math.trunc(number(key));
+  const windowMs = limit("window_ms");
+  const bankMs = limit("bank_ms");
+  const plyCap = limit("ply_cap");
   return Object.freeze({
     challengeId,
     source: String(read("source")),
@@ -103,9 +126,17 @@ export function parseInboundChallenge(frame: Record<string, unknown>): InboundCh
     challengerRating: (frame.challenger_rating ?? null) === null ? null : number("challenger_rating"),
     gameType: String(frame.game_type || DEFAULT_GAME_TYPE),
     rated: Boolean(read("rated")),
-    decisionTimeoutMs: Math.trunc(number("decision_timeout_ms")),
+    // Only a rule set, which brings its own clock, may stand in for it.
+    decisionTimeoutMs:
+      ruleSetId === null
+        ? Math.trunc(number("decision_timeout_ms"))
+        : limit("decision_timeout_ms"),
     expiresInSeconds: number("expires_in_seconds"),
     autoAccepted: Boolean(frame.auto_accepted),
+    ...(ruleSetId !== null && { ruleSetId }),
+    ...(windowMs !== null && { windowMs }),
+    ...(bankMs !== null && { bankMs }),
+    ...(plyCap !== null && { plyCap }),
   });
 }
 

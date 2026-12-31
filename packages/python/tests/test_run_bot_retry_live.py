@@ -106,3 +106,20 @@ async def test_a_session_that_made_progress_gets_a_fresh_budget():
         await server.wait_closed()
     assert end is not None and end["reason"] == "complete"
     assert seen[0] == 5
+
+
+@pytest.mark.asyncio
+async def test_a_refused_seat_is_not_progress():
+    # How the platform refuses a seat after a drop: the whole handshake, an
+    # `error` frame, then the close.
+    refusal = {"type": "error", "code": "duplicate_participant", "message": "taken"}
+    server, url, seen = await _serve([[_HELLO, refusal]])
+    try:
+        with pytest.raises(ConnectionClosed):
+            await asyncio.wait_for(
+                run_bot(url, _FoldBot(), retry_policy=_policy(2), token="t"), _GUARD_S
+            )
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert seen[0] == 3

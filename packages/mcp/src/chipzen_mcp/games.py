@@ -18,3 +18,42 @@ from chipzen import ChessBot, FogOfWarBot
 
 # ``type[Any]`` because mypy refuses an abstract class for a ``type[MoveListBot]``.
 MOVE_GAMES: dict[str, type[Any]] = {"chess": ChessBot, "fogofwar": FogOfWarBot}
+
+#: Said wherever a match of one of these games is on its way.
+OWN_CLOCK_NOTE = (
+    "This game has its own clock: each turn's remaining_ms is the time you have for that move."
+)
+
+
+def clock_note(game: str) -> str:
+    """:data:`OWN_CLOCK_NOTE` to follow a sentence, or nothing for a game without one."""
+    return f" {OWN_CLOCK_NOTE}" if game in MOVE_GAMES else ""
+
+
+def rated_word(rated: object) -> str:
+    """How to name a match: "rated" only if the platform said so."""
+    return "a rated" if rated is True else "an unrated"
+
+
+#: The start of what the agent is told of a match that its bot was never called to.
+NEVER_CAME_NOTE = (
+    "The match that join_rated_queue found for you never started. Nothing was played, and it "
+    "is not a loss."
+)
+
+
+def not_started_note(queues_left: list[str]) -> str:
+    """What the agent is told of a match that was called off before it started.
+
+    ``queues_left``: the rated queues the bot is not in any more because of it.
+    """
+    note = (
+        "This match never started, because the other side did not join it. Nothing was "
+        "played, and it is not a loss."
+    )
+    if queues_left:
+        note += (
+            f" Your bot is not in the {' or '.join(queues_left)} queue any more. Call "
+            "join_rated_queue to wait for another opponent."
+        )
+    return note

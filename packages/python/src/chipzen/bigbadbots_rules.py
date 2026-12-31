@@ -205,12 +205,15 @@ class ForfeitRules:
 
 @dataclass(frozen=True, slots=True)
 class DeadlineRules:
-    """``rule_set.deadline``: the per-tick deadline and the time bank (sections 3.4, 3.5).
+    """``rule_set.deadline``: late answers and missed ticks (sections 3.4, 3.5).
+
+    The platform does not take the window and the bank from here: its
+    ``game_config.response_clock`` overrides both. Read ``state.clock``.
 
     Attributes:
-        deadline_ms: The per-tick deadline. Answer inside it and the time bank
-            is never touched.
-        time_bank_ms: Each seat's time bank per round, reset every round.
+        deadline_ms: The rule set's own response window. It applies only when
+            the server sends no ``response_clock``.
+        time_bank_ms: The rule set's own time bank, likewise.
         default_action_policy: What the server plays on a missed tick.
         late_answer: What happens to an answer that arrives too late.
         miss_counts_toward_forfeit: Whether missed ticks count toward the
