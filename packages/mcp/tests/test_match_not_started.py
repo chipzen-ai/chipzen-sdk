@@ -146,6 +146,69 @@ async def test_a_match_that_did_not_come_from_the_queue(queue: _Queue, game: str
     assert queue.sent == []
 
 
+#: The platform's own refusal. Its two minutes are meant for a match that is being played.
+NO_ROOM = HttpResult(
+    429, {"error_code": "CONCURRENT_MATCH_CAP", "message": "Busy.", "retry_after_s": 120}
+)
+
+
+@pytest.mark.parametrize("game", ["chess", "fogofwar"])
+async def test_joining_again_at_once_waits_until_the_platform_has_room(
+    queue: _Queue, monkeypatch: pytest.MonkeyPatch, game: str
+) -> None:
+    monkeypatch.setattr("chipzen_mcp.server.ROOM_RETRY_S", 0.05)
+    go = asyncio.Event()
+    async with _agent(_called_off(game), go) as agent:
+        go.set()
+        await agent.peek("wait_for_turn", timeout_ms=10_000)
+        queue.instead["join"] = [NO_ROOM, NO_ROOM]
+        [joined] = await agent.peek("join_rated_queue", game_type=game)
+        assert joined["status"] == "queued" and queue.count("join", game) == 3
+
+
+async def test_a_platform_without_room_for_longer_is_passed_on(
+    queue: _Queue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("chipzen_mcp.server.ROOM_RETRY_S", 0.1)
+    monkeypatch.setattr("chipzen_mcp.server.ROOM_WAIT_S", 2.0)
+    go = asyncio.Event()
+    async with _agent(_called_off("chess"), go) as agent:
+        go.set()
+        await agent.peek("wait_for_turn", timeout_ms=10_000)
+        queue.instead["join"] = [NO_ROOM] * 30
+        [refused] = await agent.peek("join_rated_queue", game_type="chess")
+        assert (refused["error"], refused["retry_after_s"]) == ("match_running", 120)
+        tries = queue.count("join")
+        assert 2 <= tries <= 21
+        # The time is up, so the next join is told at once.
+        [refused] = await agent.peek("join_rated_queue", game_type="chess")
+        assert refused["error"] == "match_running" and queue.count("join") == tries + 1
+
+
+async def test_no_room_without_such_a_match_is_told_at_once(queue: _Queue) -> None:
+    async with _agent(_called_off("chess"), asyncio.Event()) as agent:
+        queue.instead["join"] = [NO_ROOM]
+        [refused] = await agent.peek("join_rated_queue", game_type="chess")
+        assert refused["error"] == "match_running" and queue.count("join") == 1
+
+
+async def test_leaving_while_it_waits_for_room_ends_the_join(
+    queue: _Queue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("chipzen_mcp.server.ROOM_RETRY_S", 0.4)
+    go = asyncio.Event()
+    async with _agent(_called_off("chess"), go) as agent:
+        go.set()
+        await agent.peek("wait_for_turn", timeout_ms=10_000)
+        queue.instead["join"] = [NO_ROOM]
+        joining = asyncio.create_task(agent.peek("join_rated_queue", game_type="chess"))
+        await _until(lambda: queue.count("join") == 1)
+        await agent.peek("leave_rated_queue", game_type="chess")
+        [ended] = await joining
+        assert ended["error"] == "given_up"
+        assert queue.count("join") == 1 and queue.entries == {}
+
+
 async def test_an_agent_that_has_joined_again_is_not_told_to(queue: _Queue) -> None:
     go = asyncio.Event()
     async with _agent(_called_off("chess"), go) as agent:
