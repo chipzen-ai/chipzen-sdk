@@ -879,6 +879,39 @@ async def _in_thread(impl: Callable[..., dict[str, Any]], *args: Any, **more: An
         raise
 
 
+#: After a match that never started, the platform needs a moment before the account has
+#: room for the next one. So long after it, a join refused for that reason is repeated.
+ROOM_WAIT_S = 10.0
+ROOM_RETRY_S = 1.0
+
+
+def _wait_for_room(
+    refused: dict[str, Any],
+    registry: TurnRegistry | None,
+    again: Callable[[], dict[str, Any] | None],
+    *,
+    given_up: Callable[[], bool],
+) -> dict[str, Any] | None:
+    """Repeat a join that found no room only because a match was called off just now.
+
+    Any other reply is returned as it is, and so is this one once the time is up.
+    ``None``: given up meanwhile.
+    """
+    result: dict[str, Any] | None = refused
+    while result is not None and result.get("server_error_code") == "CONCURRENT_MATCH_CAP":
+        since = None if registry is None else registry.since_not_started()
+        pause = max(ROOM_RETRY_S, float(result.get("retry_after_s") or 0))
+        if since is None or since + pause > ROOM_WAIT_S:
+            return result
+        until = time.monotonic() + pause
+        while (left := until - time.monotonic()) > 0:
+            if given_up():
+                return None
+            time.sleep(min(left, 0.1))
+        result = None if given_up() else again()
+    return result
+
+
 def _not_done(game: str) -> dict[str, Any]:
     return {
         "status": "error",
@@ -1037,18 +1070,24 @@ def join_rated_queue_impl(
             given_up=cancelled if game else lambda: False,
         )
 
-    def join_after_check() -> dict[str, Any] | None:
+    def join_again() -> dict[str, Any] | None:
         # A match can have started meanwhile.
         return _refuse_game(config, registry, str(game)) or join()
 
+    def given_up() -> bool:
+        return cancelled() or waits.leaves(game or POKER) != left
+
+    first = join()
+    if first is not None and game is not None:
+        first = _wait_for_room(first, registry, join_again, given_up=given_up)
     result = _check_and_retry(
         config,
         session,
         game,
-        join() or _not_done(game or POKER),
-        join_after_check,
+        first or _not_done(game or POKER),
+        join_again,
         call=call,
-        given_up=lambda: cancelled() or waits.leaves(game or POKER) != left,
+        given_up=given_up,
         request=request,
     )
     if registry is not None and result.get("status") in ("queued", "matched"):
