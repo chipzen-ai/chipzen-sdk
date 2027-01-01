@@ -88,19 +88,33 @@ fn places(end: &Value) -> Option<BTreeMap<u64, u64>> {
     if !places.values().all(|place| *place == 1 + ahead(place)) {
         return None; // not a finishing order
     }
-    if order.is_some() && places.len() == 2 {
-        // Two seats with the same chips are listed one after the other all the same.
-        let stacks = by_seat(end.get("results"), "final_stack")?;
-        let mut ranked: Vec<_> = places.iter().collect();
-        ranked.sort_by_key(|(_, place)| **place);
-        let mut chips = ranked.iter().map(|(seat, _)| stacks.get(*seat));
-        let (more, less) = (chips.next()??, chips.next()??);
-        if more < less {
-            return None;
+    if order.is_none() {
+        return Some(places);
+    }
+    if let Some(winner) = count(end.get("forfeit_winner_seat")) {
+        if places.len() == 2 && places.contains_key(&winner) {
+            for (seat, place) in &mut places {
+                *place = if *seat == winner { 1 } else { 2 };
+            }
+            return Some(places);
         }
-        if more == less {
-            places.values_mut().for_each(|place| *place = 1);
+    }
+    let stacks = by_seat(end.get("results"), "final_stack")?;
+    if stacks.len() != places.len() {
+        return None;
+    }
+    let mut ranked: Vec<_> = places.iter_mut().collect();
+    ranked.sort_by_key(|(_, place)| **place);
+    let mut ahead: Option<(u64, u64)> = None;
+    for (seat, place) in ranked {
+        let chips = *stacks.get(seat)?;
+        match ahead {
+            Some((_, more)) if more < chips => return None,
+            // Seats with the same chips are listed one after the other all the same.
+            Some((shared, same)) if same == chips && chips > 0 => *place = shared,
+            _ => {}
         }
+        ahead = Some((*place, chips));
     }
     Some(places)
 }
@@ -128,8 +142,20 @@ fn result(end: &Value, seat: Option<u64>, game_type: Option<&str>) -> String {
     }
 }
 
+/// True if the relay made the message itself, without a result.
+///
+/// It closes this connection. The match may go on, or its real end may follow.
+fn result_unknown(end: &Value) -> bool {
+    let results = end.get("results").and_then(Value::as_array);
+    end.get("source").and_then(Value::as_str) == Some("gateway")
+        && results.is_none_or(|rows| rows.is_empty())
+}
+
 /// What the line says after `match <id>:`.
 fn match_end_text(end: &Value, seat: Option<u64>, game_type: Option<&str>) -> String {
+    if result_unknown(end) {
+        return "connection closed by the server, result not known".to_string();
+    }
     let reason = end.get("reason").and_then(Value::as_str);
     let status = match end.get("terminal_status") {
         None => Some("completed"),
@@ -177,7 +203,12 @@ impl MatchEndLog {
         game_type: Option<&str>,
     ) {
         let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        if told.insert(match_id.to_string()) {
+        let news = if result_unknown(end) {
+            !told.contains(match_id)
+        } else {
+            told.insert(match_id.to_string())
+        };
+        if news {
             let text = match_end_text(end, seat, game_type);
             log_line!("chipzen-sdk: match {}: {text}", clean(match_id));
         }

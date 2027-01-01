@@ -162,6 +162,19 @@ describe("the line", () => {
     expect(lines()).toEqual(["chipzen-sdk: match m1: ended, you won after 237 hands"]);
   });
 
+  it("still comes after the relay closed the connection without a result", async () => {
+    const won = named("poker: won");
+    const pause: Step = () => new Promise((resolve) => setTimeout(resolve, 30));
+    const gateway = {
+      m1: [named("the relay's own message"), won].map((c) => [hello(), start(1), ending(c)]),
+    };
+    await run([hello(), matched("m1"), pause, matched("m1")], gateway, 2);
+    expect(lines()).toEqual([
+      "chipzen-sdk: match m1: connection closed by the server, result not known",
+      "chipzen-sdk: match m1: ended, you won after 237 hands",
+    ]);
+  });
+
   it("names the match when two run side by side", async () => {
     const c = named("poker: lost");
     // m1 starts first and ends last, and has another seat.

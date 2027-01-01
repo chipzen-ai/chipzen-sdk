@@ -130,7 +130,11 @@ async fn play<B: AnyBot>(
     let count: usize = plays.sum();
     let sent: Vec<Value> = matches
         .iter()
-        .map(|(_, scripts)| scripts.last().unwrap().last().unwrap().1.clone())
+        .flat_map(|(_, scripts)| {
+            scripts
+                .iter()
+                .map(|script| script.last().unwrap().1.clone())
+        })
         .collect();
     let matches = matches
         .into_iter()
@@ -266,6 +270,24 @@ async fn a_match_offered_again_after_its_end_gets_no_second_line() {
     if let Some(lines) = lines_of(test, played).await {
         let won = "chipzen-sdk: match m1: ended, you won after 237 hands";
         assert_eq!(lines, [won]);
+    }
+}
+
+#[tokio::test]
+async fn the_end_still_comes_after_the_relay_closed_without_a_result() {
+    let none = Value::Null;
+    let connections = ["the relay's own message", "poker: won"]
+        .map(|name| now([hello(&none), start(&json!(1)), ending(&case(name), "m1")]));
+    let mut lobby = now([hello(&none), matched("m1", &none)]);
+    lobby.push((100, matched("m1", &none)));
+    let test = "the_end_still_comes_after_the_relay_closed_without_a_result";
+    let played = play(|| Plain, lobby, vec![("m1", connections.to_vec())]);
+    if let Some(lines) = lines_of(test, played).await {
+        let wanted = [
+            "chipzen-sdk: match m1: connection closed by the server, result not known",
+            "chipzen-sdk: match m1: ended, you won after 237 hands",
+        ];
+        assert_eq!(lines, wanted);
     }
 }
 

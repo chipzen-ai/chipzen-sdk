@@ -123,7 +123,9 @@ def _ends(caplog) -> list[str]:
         for record in caplog.records
         if record.name == "chipzen.external"
         and record.levelno == logging.INFO
-        and record.getMessage().partition(": ")[2].startswith(("ended", "cancelled"))
+        and record.getMessage()
+        .partition(": ")[2]
+        .startswith(("ended", "cancelled", "connection closed"))
         and record.getMessage().startswith("match ")
     ]
 
@@ -175,6 +177,23 @@ async def test_a_match_offered_again_after_its_end_gets_no_second_line(caplog):
     results = await _run([match], [script], max_matches=2)
     assert match.connects == 2 and len(results) == 2
     assert _ends(caplog) == ["match m1: ended, you won after 237 hands"]
+
+
+async def test_the_end_still_comes_after_the_relay_closed_without_a_result(caplog):
+    caplog.set_level(logging.INFO)
+    relay, won = CASES["the relay's own message"]["end"], CASES["poker: won"]["end"]
+
+    class Twice(_EndMatch):
+        async def play(self, seat) -> None:
+            await seat.send({"type": "match_start", "seats": [{"seat": 1, "is_self": True}]})
+            await seat.send({**(relay if self.connects == 1 else won), "type": "match_end"})
+
+    match = Twice("m1", won)
+    await _run([match], [[match.matched(), match.over, 0.2, match.matched()]], max_matches=2)
+    assert _ends(caplog) == [
+        "match m1: connection closed by the server, result not known",
+        "match m1: ended, you won after 237 hands",
+    ]
 
 
 async def test_two_matches_side_by_side(caplog):

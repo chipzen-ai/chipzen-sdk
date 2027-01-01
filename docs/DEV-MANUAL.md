@@ -480,8 +480,10 @@ bot_id = "<bot-uuid>"
 chipzen run-external my_bot.py   # targets prod (chipzen.ai) by default
 ```
 
-When a match is over, the log has one line that says how it went for your bot, such as
-`match <id>: ended, you won after 237 hands` (all three SDKs).
+When the server says that a match is over, the log gets one line that says how it went
+for your bot, such as `match <id>: ended, you won after 237 hands` (all three SDKs). There
+is none if the connection was lost for good before that. In Python it is an `INFO` line: a
+script that calls `run_external_bot` itself sees it after `logging.basicConfig(level="INFO")`.
 
 The CLI also reads `CHIPZEN_BOT_ID` and `CHIPZEN_EXTBOT_TOKEN`, the names the
 MCP server and the reference client use. A flag wins over `chipzen.toml`, and

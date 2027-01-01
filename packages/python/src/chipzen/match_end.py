@@ -82,16 +82,21 @@ def _places(end: Mapping[str, Any]) -> dict[int, int] | None:
     for place in places.values():
         if place != 1 + sum(other < place for other in places.values()):
             return None  # not a finishing order
-    if by_order and len(places) == 2:
-        # Two seats with the same chips are listed one after the other all the same.
-        stacks = _by_seat(end.get("results"), "final_stack")
-        if stacks is None or stacks.keys() != places.keys():
+    if not by_order:
+        return places
+    winner = _count(end.get("forfeit_winner_seat"))
+    if len(places) == 2 and winner in places:
+        return {seat: 1 if seat == winner else 2 for seat in places}
+    stacks = _by_seat(end.get("results"), "final_stack")
+    if stacks is None or stacks.keys() != places.keys():
+        return None
+    ranked = sorted(places, key=places.__getitem__)
+    for ahead, seat in zip(ranked, ranked[1:]):
+        if stacks[ahead] < stacks[seat]:
             return None
-        first, second = sorted(places, key=places.__getitem__)
-        if stacks[first] == stacks[second]:
-            return dict.fromkeys(places, 1)
-        if stacks[first] < stacks[second]:
-            return None
+        if stacks[ahead] == stacks[seat] > 0:
+            # Seats with the same chips are listed one after the other all the same.
+            places[seat] = places[ahead]
     return places
 
 
@@ -110,8 +115,19 @@ def _result(end: Mapping[str, Any], seat: int | None, game_type: Any) -> str:
     return ", you won" if places[seat] == 1 else ", you lost"
 
 
+def _result_unknown(end: Mapping[str, Any]) -> bool:
+    """True if the relay made the message itself, without a result.
+
+    It closes this connection. The match may go on, or its real end may follow.
+    """
+    results = end.get("results")
+    return end.get("source") == "gateway" and not (isinstance(results, list) and results)
+
+
 def match_end_text(end: Mapping[str, Any], seat: int | None, game_type: Any = None) -> str:
     """What the line says after ``match <id>:``."""
+    if _result_unknown(end):
+        return "connection closed by the server, result not known"
     reason, status = end.get("reason"), end.get("terminal_status", "completed")
     code = _clean(end.get("error_code"))
     why = f" ({code})" if code else ""
@@ -142,8 +158,9 @@ class MatchEndLog:
         try:
             if match_id in self._told:
                 return
-            self._told.add(match_id)
             try:
+                if not _result_unknown(end):
+                    self._told.add(match_id)
                 text = match_end_text(end, seat, game_type)
             except Exception:  # noqa: BLE001 - a message nobody thought of
                 text = "ended"

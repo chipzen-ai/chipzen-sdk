@@ -80,15 +80,21 @@ function placesOf(end: Message): Map<number, number> | null {
   const all = [...places.values()];
   // Anything else is not a finishing order.
   if (!all.every((place) => place === 1 + all.filter((other) => other < place).length)) return null;
-  if (byOrder && places.size === 2) {
-    // Two seats with the same chips are listed one after the other all the same.
-    const stacks = bySeat(end.results, "final_stack");
-    const [first, second] = [...places].sort((a, b) => a[1] - b[1]).map(([seat]) => seat);
-    const more = stacks?.get(first!);
-    const less = stacks?.get(second!);
-    if (stacks?.size !== 2 || more === undefined || less === undefined) return null;
-    if (more === less) return new Map([...places.keys()].map((seat) => [seat, 1]));
-    if (more < less) return null;
+  if (!byOrder) return places;
+  const winner = count(end.forfeit_winner_seat);
+  if (places.size === 2 && winner !== null && places.has(winner)) {
+    return new Map([...places.keys()].map((seat) => [seat, seat === winner ? 1 : 2]));
+  }
+  const stacks = bySeat(end.results, "final_stack");
+  if (stacks?.size !== places.size) return null;
+  let ahead: { place: number; chips: number } | null = null;
+  for (const [seat, listed] of [...places].sort((a, b) => a[1] - b[1])) {
+    const chips = stacks.get(seat);
+    if (chips === undefined || (ahead !== null && ahead.chips < chips)) return null;
+    // Seats with the same chips are listed one after the other all the same.
+    const place: number = ahead !== null && chips > 0 && ahead.chips === chips ? ahead.place : listed;
+    places.set(seat, place);
+    ahead = { place, chips };
   }
   return places;
 }
@@ -107,8 +113,19 @@ function resultOf(end: Message, seat: number | null, gameType: unknown): string 
   return place === 1 ? ", you won" : ", you lost";
 }
 
+/**
+ * True if the relay made the message itself, without a result.
+ *
+ * It closes this connection. The match may go on, or its real end may follow.
+ */
+function resultUnknown(end: Message): boolean {
+  const known = Array.isArray(end.results) && end.results.length > 0;
+  return end.source === "gateway" && !known;
+}
+
 /** What the line says after `match <id>:`. */
 export function matchEndText(end: Message, seat: number | null, gameType?: unknown): string {
+  if (resultUnknown(end)) return "connection closed by the server, result not known";
   const status = end.terminal_status === undefined ? "completed" : end.terminal_status;
   const code = clean(end.error_code);
   const why = code ? ` (${code})` : "";
@@ -133,9 +150,9 @@ export class MatchEndLog {
   tell(matchId: string, end: Message, seat: number | null, gameType?: unknown): void {
     try {
       if (this.told.has(matchId)) return;
-      this.told.add(matchId);
       let text = "ended";
       try {
+        if (!resultUnknown(end)) this.told.add(matchId);
         text = matchEndText(end, seat, gameType);
       } catch {
         // A message nobody thought of.
