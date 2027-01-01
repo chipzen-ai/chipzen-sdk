@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Seek, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 const SERVER: &str = include_str!("package_check/server.py");
@@ -139,9 +140,13 @@ fn build_and_play(
     if data["games"][game].is_null() {
         return Err(format!("there is no recording of {game}"));
     }
-    // Names only have to differ from those of another check on this computer.
+    // Names only have to differ from those of another check on this computer, also of one
+    // that starts in the same microsecond in another thread of this process.
+    static CHECKS: AtomicU32 = AtomicU32::new(0);
+    let nth = CHECKS.fetch_add(1, Ordering::Relaxed);
     let since_1970 = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
-    let name = format!("pkgcheck-{}-{}", std::process::id(), since_1970.as_micros());
+    let micros = since_1970.as_micros();
+    let name = format!("pkgcheck-{}-{micros}-{nth}", std::process::id());
     let image = format!("{name}:bot");
 
     println!("Building the package (docker build)...");

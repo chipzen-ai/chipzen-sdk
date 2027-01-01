@@ -81,7 +81,7 @@ ls -A    # .dockerignore  .gitignore  Dockerfile  README.md  bot.py  log_cap.py 
 ```
 
 This writes the Rusher starter into `my-bot/`. The template is in `chipzen-bot`
-from the release after 0.10.0. If `init` stops with an error about
+from 0.11.0. If `init` stops with an error about
 `--template`, your release does not have it: copy the folder instead.
 
 **Or copy a starter folder.** This works with every release, and it is the way to
@@ -287,7 +287,7 @@ Each has a section in the dev manual chapter.
    match**, never refilled between rounds. The platform announces both in
    `match_start` as `game_config.response_clock` (`deadline_ms`,
    `time_bank_ms`, `bank_scope`), not in `state.rules.deadline`, which still
-   shows the rule set's older numbers. In releases after `chipzen-bot` 0.10.0,
+   shows the rule set's older numbers. From `chipzen-bot` 0.11.0 on,
    `state.clock` has the window and what is left of your bank, and
    `state.time_left_ms()` the time left for this answer. A slow `act()` spends
    the bank for the rest of the match; an empty bank means defaults. See

@@ -3,10 +3,10 @@
 Get from zero to a Chipzen-compatible bot image, locally validated and
 ready to upload, in ~10 minutes.
 
-This page starts from the **Python poker starter**, which `chipzen-sdk init`
-writes for you. It checks when it can and folds otherwise. You change
-`decide()`, check the bot, build the image, and produce the upload tarball. Once
-that loop works, put in your own strategy.
+This page starts from the **Python poker starter**, which
+`chipzen-sdk init my-bot --template poker` writes for you. It checks when it can
+and folds otherwise. You change `decide()`, check the bot, build the image, and
+produce the upload tarball. Once that loop works, put in your own strategy.
 
 **Building a Big Bad Bots bot?** This page is for poker. The robot-fighting
 game has its own walkthrough:
@@ -60,8 +60,8 @@ The package is published on PyPI at https://pypi.org/project/chipzen-bot/.
 
 | Language | Install | Create a bot | Starter |
 |---|---|---|---|
-| JavaScript | `npm install @chipzen-ai/bot` | `npx chipzen-sdk init my-bot` | [`packages/javascript/starters/javascript/`](../packages/javascript/starters/javascript/) |
-| Rust | `cargo install chipzen-sdk` (see below) | `chipzen-sdk init my-bot` | [`packages/rust/starters/rust/`](../packages/rust/starters/rust/) |
+| JavaScript | `npm install @chipzen-ai/bot` | `npx chipzen-sdk init my-bot --template poker` | [`packages/javascript/starters/javascript/`](../packages/javascript/starters/javascript/) |
+| Rust | `cargo install chipzen-sdk` (see below) | `chipzen-sdk init my-bot --template poker` | [`packages/rust/starters/rust/`](../packages/rust/starters/rust/) |
 
 The Rust install, and every build of a Rust bot on your computer, needs a C linker
 and the OpenSSL headers. On Debian and Ubuntu, first run
@@ -71,9 +71,13 @@ run `rustup update`.
 ## 2. Create your bot
 
 ```bash
-chipzen-sdk init my-bot
+chipzen-sdk init my-bot --template poker
 cd my-bot
 ```
+
+`--template poker` is there from Python 0.11.0, JavaScript 0.9.0 and Rust
+0.8.0. If `init` stops with an error about `--template`, your release does not have
+it: leave it out. `init` then writes the same poker starter.
 
 You get a folder with `bot.py`, `Dockerfile`, `requirements.txt`, `README.md`,
 `.dockerignore` and `.gitignore`. Run every command below from this folder.

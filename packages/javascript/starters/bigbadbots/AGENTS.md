@@ -35,7 +35,7 @@ Needs Node.js 20+ and npm, Git and Docker. Already in a folder that `init`
 created? Run `npm install` and skip the rest.
 
 ```bash
-# The Rusher starter. In @chipzen-ai/bot from the release after 0.8.1.
+# The Rusher starter. In @chipzen-ai/bot from 0.9.0.
 npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots
 cd my-bot
 npm install
@@ -44,7 +44,7 @@ npm install
 If `init` stops with an error about `--template`, copy the folder instead:
 
 ```bash
-# Its package.json depends on @chipzen-ai/bot ^0.8.0
+# Its package.json depends on @chipzen-ai/bot ^0.8.0 || ^0.9.0
 # (Big Bad Bots support is in 0.4.0 and later; the Dockerfile check in
 # `chipzen-sdk validate` needs 0.5.0).
 git clone https://github.com/chipzen-ai/chipzen-sdk.git

@@ -23,7 +23,8 @@ shows off everything the protocol exposes:
 pot odds, and has no draw recognition. The point of this file is to
 show that the SDK can carry real strategy state cleanly, not to win
 matches. If you're starting your own bot, run
-`chipzen-sdk init <name>` instead — that gives you a thin scaffold
+`chipzen-sdk init <name> --template poker` instead (up to 0.7.0, leave
+out `--template poker`) — that gives you a thin scaffold
 with the IP-protected `cargo build --release` Dockerfile.
 
 The Python and JavaScript ports of this same logic live at
@@ -46,7 +47,7 @@ no Dockerfile of its own).
 
 ## Installing from crates.io
 
-This bot's `Cargo.toml` pulls `chipzen-bot = "0.7"` straight from
+This bot's `Cargo.toml` pulls `chipzen-bot = ">=0.7, <0.9"` straight from
 crates.io, so `cargo run` above just works — the crate is published at
 [crates.io/crates/chipzen-bot](https://crates.io/crates/chipzen-bot).
 

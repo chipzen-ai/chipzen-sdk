@@ -59,12 +59,12 @@ More detail:
 ## 2. Install the SDK
 
 Big Bad Bots support is in the JavaScript SDK (`@chipzen-ai/bot`) from 0.4.0.
-The starter's `package.json` already depends on it (`"@chipzen-ai/bot": "^0.8.0"`),
+The starter's `package.json` already depends on it (`"@chipzen-ai/bot": "^0.8.0 || ^0.9.0"`),
 so `npm install` in step 3 installs it. To add it to a bot folder of your own
 instead:
 
 ```bash
-npm install @chipzen-ai/bot@^0.8.0
+npm install @chipzen-ai/bot@^0.9.0
 ```
 
 ## 3. Create your bot
@@ -78,7 +78,7 @@ ls -A    # .dockerignore  .gitignore  Dockerfile  README.md  bot.js  log_cap.py 
 ```
 
 This writes the Rusher starter into `my-bot/`. `--template` is in
-`@chipzen-ai/bot` from the release after 0.8.1. If `init` stops with an error about
+`@chipzen-ai/bot` from 0.9.0. If `init` stops with an error about
 `--template`, your release does not have it: copy the folder in place of the
 first line, then go on from `cd my-bot`.
 
@@ -286,8 +286,8 @@ npx chipzen-sdk run-external bot.js --bot-id <your-bot-id> --token <your-token>
    match**, never refilled between rounds. The platform announces both in
    `match_start` as `game_config.response_clock` (`deadline_ms`,
    `time_bank_ms`, `bank_scope`), not in `state.rules.deadline`, which still
-   shows the rule set's older numbers. In releases after `@chipzen-ai/bot`
-   0.8.1, `state.clock` has the window (`windowMs`) and what is left of your
+   shows the rule set's older numbers. From `@chipzen-ai/bot` 0.9.0
+   on, `state.clock` has the window (`windowMs`) and what is left of your
    bank (`myBankMs`), and `state.timeLeftMs()` is the time left for this
    answer. With 0.8.1 or older, read `matchInfo.game_config.response_clock` in
    `onMatchStart(matchInfo)` (call `super.onMatchStart(matchInfo)` first).

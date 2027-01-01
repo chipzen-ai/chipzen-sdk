@@ -19,9 +19,12 @@ Python 3.10+. One runtime dependency (`websockets`; on 3.10 also `tomli`).
 ## 2. Scaffold a bot project
 
 ```bash
-chipzen-sdk init my-bot
+chipzen-sdk init my-bot --template poker
 cd my-bot
 ```
+
+`--template poker` is there from 0.11.0. With an older release, leave it
+out: `init` writes the same poker starter.
 
 `init` writes a copy of the Python starter
 ([`starters/python/`](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/python/starters/python)):

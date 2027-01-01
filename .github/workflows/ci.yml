@@ -583,9 +583,9 @@ jobs:
     #
     # Unlike the other starters' images it is built with the SDK of the commit
     # under test, not the published one: crates.io has no chipzen-bot with Big
-    # Bad Bots until the release after 0.7.0. The packaged crate goes under
-    # src/, which the Dockerfile copies, and the manifest is pointed at it. Once
-    # that release is out, drop that step to check what a user gets.
+    # Bad Bots before 0.8.0. The packaged crate goes under src/, which the
+    # Dockerfile copies, and the manifest is pointed at it. Once 0.8.0 is on
+    # crates.io, drop that step to check what a user gets.
     name: Big Bad Bots Rust starter image (rusher)
     runs-on: ubuntu-latest
     env:
