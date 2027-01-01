@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] — 2027-01-03
+
+Patch release, for poker. Nothing else changes.
+
 ### Changed
 
 - **Your agent has more of its poker clock.** This server stopped waiting for `act` 1.5
