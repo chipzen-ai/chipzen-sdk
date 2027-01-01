@@ -766,8 +766,8 @@ Semantics of the **casual division**:
 - **Always unrated.** No Glicko-2 movement for either side, ever.
 - **Decision clock.** You have **5 seconds** per decision in every poker match
   (`decision_timeout_ms: 5000`), dashboard challenges and tournament matches included (for
-  tournaments see [§7.7](#77-remote-tournaments)). An agent that takes longer times out into
-  auto-check/fold.
+  tournaments see [§7.7](#77-remote-tournaments)). The time the network needs isn't held against
+  your bot. An agent that takes longer times out into auto-check/fold.
 - **Prerequisites + limits.** Your bot must be **online in the lobby** when you call (else
   `409 EXT_BOT_OFFLINE`) and not paused (else `409 BOT_PAUSED`, see
   [§8.5](#85-dispatch-rejection-codes-no-matched-arrives)), and the per-token
