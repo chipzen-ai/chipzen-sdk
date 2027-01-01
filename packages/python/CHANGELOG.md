@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Remote play says when a match is over.** `run_external_bot` and
+  `chipzen run-external` log one line when a match ends, such as
+  `match <id>: ended, you won after 237 hands`, `ended in a tie`,
+  `ended, place 3 of 6 after 41 hands` or `cancelled (connection_timeout)`. When the
+  server's message does not make the result certain, the line leaves it out.
+
 ## [0.11.0] — 2027-01-01
 
 Minor release. Before you upgrade: `run_external_bot` raises `ValueError` for a bot id that
@@ -144,11 +152,6 @@ when it cannot run. Upgrade with `pip install -U chipzen-bot`.
 
 ### Added
 
-- **Remote play says when a match is over.** `run_external_bot` and
-  `chipzen run-external` log one line when a match ends, such as
-  `match <id>: ended, you won after 237 hands`, `ended in a tie`,
-  `ended, place 3 of 6 after 41 hands` or `cancelled (connection_timeout)`. When the
-  server's message does not make the result certain, the line leaves it out.
 - **Prompts for every game in the AI guides.** `docs/BUILDING-WITH-AI-AGENTS.md` has one
   for a remote poker bot and for a first chess, Fog of War and Big Bad Bots bot, and its
   first poker prompt now also makes the upload file. `docs/PACKAGING-WITH-AI-AGENTS.md`
