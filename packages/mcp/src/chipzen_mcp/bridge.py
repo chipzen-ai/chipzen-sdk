@@ -49,15 +49,17 @@ from chipzen_mcp.move_clock import RULE_SET_FIELDS, rule_set_clock
 
 logger = logging.getLogger("chipzen_mcp.bridge")
 
-#: Decision clock the bridge assumes when a match doesn't announce one.
-#: The agent-division target is ~30s unrated (chipzen-ai/Chipzen#3750);
-#: the authoritative value is whatever ``match_start.turn_timeout_ms`` says.
-DEFAULT_TURN_TIMEOUT_MS = 30_000
+#: Decision clock the bridge assumes when a match doesn't announce one: after
+#: this process restarted in the middle of a match, no ``match_start`` comes. The
+#: shortest clock a poker match runs on, because a guess above the real clock
+#: loses the turn. Otherwise ``match_start.turn_timeout_ms`` counts.
+DEFAULT_TURN_TIMEOUT_MS = 5_000
 
 #: Subtracted from the announced clock before the bridge gives up waiting
 #: for an ``act`` call, so the fallback action still reaches the server
-#: comfortably inside the real deadline.
-DEFAULT_SAFETY_MARGIN_MS = 1_500
+#: inside the real deadline. As at the move-list games (``move_bridge.py``): on a
+#: 5-second clock every second of margin is a fifth of the agent's time.
+DEFAULT_SAFETY_MARGIN_MS = 500
 
 #: How many FINISHED matches the registry retains before evicting the oldest
 #: (by result recency). This bounds ``TurnRegistry._matches`` over a long-lived
@@ -520,7 +522,7 @@ class TurnRegistry:
         Called by :meth:`ExternalSession.stop` so a session that dies with a
         turn in flight unwinds promptly (chipzen-ai/Chipzen#3900). Without
         this, ``BridgeBot.decide`` sits on its per-turn event for the rest of
-        the ~28.5s decision budget while blocking the SDK session thread, so
+        the decision budget while blocking the SDK session thread, so
         ``stop()``'s ``thread.join(timeout)`` times out and the process lingers
         to the stop cap (~10s) before abandoning the thread.
 
