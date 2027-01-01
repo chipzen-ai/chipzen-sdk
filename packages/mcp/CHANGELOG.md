@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.4.0] — not released yet
+## [0.4.0] — 2027-01-01
 
 Minor release. It needs `chipzen-bot` 0.11.0 or newer and `mcp` 1.27 or newer; an upgrade
 of `chipzen-mcp` with `pip` or `uvx` brings both. Poker plays as in 0.3.4.
