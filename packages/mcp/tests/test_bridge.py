@@ -433,6 +433,23 @@ class TestBridgeBot:
         answerer.join()
         assert action.action == "raise" and action.amount == 60
 
+    def test_an_agent_gets_four_and_a_half_of_five_seconds(self) -> None:
+        for announced in ({"turn_timeout_ms": 5000}, {}):  # {}: no clock was announced
+            registry = TurnRegistry()
+            bot = BridgeBot(registry)
+            bot.on_match_start({"match_id": MATCH, **announced})
+            seen = []
+
+            def answer(registry=registry, seen=seen) -> None:
+                seen.append(registry.wait_for_any_turn(2.0))
+                registry.submit_action(MATCH, Action.check())
+
+            answerer = threading.Thread(target=answer)
+            answerer.start()
+            bot.decide(_turn_state(valid_actions=["check", "raise"]))
+            answerer.join()
+            assert seen[0].deadline_at - seen[0].published_at == pytest.approx(4.5)
+
     def test_decide_times_out_to_check_when_legal(self) -> None:
         registry = TurnRegistry()
         bot = self._started_bot(registry, timeout_ms=50, margin_ms=0)
