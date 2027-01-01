@@ -289,6 +289,8 @@ class TurnRegistry:
         self._closed = False
         #: Matches that never started, until the agent has been told.
         self._untold: list[str] = []
+        #: When the last such match was called off (``time.monotonic``).
+        self._not_started_at: float | None = None
         #: What the agent has to know of joins whose match never came.
         self._queue_news: list[QueueNews] = []
         #: Told the id of a match that never started. Returns the rated queues the bot is
@@ -570,6 +572,7 @@ class TurnRegistry:
                 record.not_started = True
                 record.queues_left = queues_left
                 self._untold.append(match_id)
+                self._not_started_at = time.monotonic()
             # Set by the SDK at the games whose lost connection it can tell
             # from a result (chipzen-bot newer than 0.8.1); absent otherwise.
             if end.get("connection_lost") is True:
@@ -617,6 +620,12 @@ class TurnRegistry:
                         "queues_left": list(record.queues_left),
                     }
             return None
+
+    def since_not_started(self) -> float | None:
+        """Seconds since a match was called off before it started, if one was."""
+        with self._lock:
+            at = self._not_started_at
+        return None if at is None else time.monotonic() - at
 
     def match_never_came(self, news: QueueNews) -> None:
         """A join of a rated queue found an opponent, and no match came."""
