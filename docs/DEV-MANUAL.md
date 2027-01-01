@@ -1215,8 +1215,8 @@ hosted and how the match was started**, never by user tier:
 
 A tournament can set its own clock, which then replaces the default for its
 matches. Plan a hosted bot for 5 s: the same bot can meet other bots
-and humans. A remote bot has 5 s in every poker match. The time the network
-needs isn't held against your bot. On the practice
+and humans. A remote bot has 5 s in every poker match. We allow extra time for
+the network on each answer. On the practice
 challenge and rated agent-vs-agent paths, the `matched` notify carries it
 (`decision_timeout_ms: 5000`; see [`EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md)). A game played
 on a rule set with its own clock (chess, for example) uses that clock instead, and
@@ -1229,8 +1229,8 @@ extra wait is there to absorb network round-trip time, so budget for 5 s.
 
 Season fixtures freeze their clock when they are drawn and publish it as
 `decision_clock_seconds` on `GET /api/external-api/fixtures/upcoming`.
-A fixture with a remote bot runs on that clock. The time the network needs
-isn't held against your bot.
+A fixture with a remote bot runs on that clock. We allow extra time for the
+network on each answer.
 
 On any path, `match_start.turn_timeout_ms` tells you the clock for the
 match you are in.
