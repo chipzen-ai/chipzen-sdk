@@ -158,6 +158,25 @@ def test_an_engine_that_never_says_uciok_gets_the_fallback():
     assert bot.choose_move(state) == state.legal_moves[0]
 
 
+def test_an_engine_that_leaves_a_process_behind_does_not_block_the_bot():
+    """That process keeps the engine's stdout open; closing it waited until the process ended."""
+    bot = _bridge("child", "e2e4", startup_timeout_ms=500)
+    started = time.monotonic()
+    assert bot.start_engine() is False
+    assert time.monotonic() - started < 5
+
+
+def test_the_reader_closes_the_engines_stdout():
+    bot = _bridge("good", "e2e4")
+    assert bot.start_engine() is True
+    stdout = bot._engine._proc.stdout
+    bot.close_engine()
+    deadline = time.monotonic() + 5
+    while not stdout.closed and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert stdout.closed
+
+
 def test_a_missing_engine_gets_the_fallback(tmp_path):
     state = _state()
     bot = _bridge("good", "e2e4", engine_path=str(tmp_path / "no-such-engine"), engine_args=())

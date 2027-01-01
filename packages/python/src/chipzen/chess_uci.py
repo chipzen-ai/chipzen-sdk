@@ -134,6 +134,10 @@ class UciEngine:
         except (OSError, ValueError):  # pragma: no cover - the pipe closed under us
             pass
         lines.put(None)
+        try:
+            stdout.close()
+        except OSError:  # pragma: no cover
+            pass
 
     def send(self, line: str) -> bool:
         """Write one command. ``False`` if the engine is gone."""
@@ -168,7 +172,12 @@ class UciEngine:
                 return line
 
     def close(self, grace_s: float = 0.5) -> None:
-        """Send ``quit`` and stop the process."""
+        """Send ``quit`` and stop the process.
+
+        The reader thread closes the engine's stdout. Closing it here would wait
+        for that thread, which reads until every process the engine started has
+        ended: an engine that leaves one running would block the bot for good.
+        """
         proc = self._proc
         if proc is None:
             return
@@ -181,12 +190,11 @@ class UciEngine:
                 proc.wait(timeout=grace_s)
             except subprocess.TimeoutExpired:  # pragma: no cover
                 pass
-        for stream in (proc.stdin, proc.stdout):
-            if stream is not None:
-                try:
-                    stream.close()
-                except OSError:  # pragma: no cover
-                    pass
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:  # pragma: no cover
+                pass
         self._proc = None
 
 

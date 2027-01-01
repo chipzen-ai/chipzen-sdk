@@ -15,13 +15,16 @@ except as the mode says:
   ``wtime`` it reads on until one comes, and answers nothing before that;
 - ``silent``: never answers a ``go``;
 - ``crash``: exits on ``go``;
-- ``mute``: never answers ``uci``.
+- ``mute``: never answers ``uci``;
+- ``child``: never answers ``uci`` either, and starts a process that keeps stdout open for
+  ten seconds, whatever happens to the engine.
 
 Every command received is appended to the log file, if one is given.
 """
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import time
 
@@ -33,6 +36,8 @@ def main() -> int:
     pending = False
     goes = 0
     wants_clock = False
+    if mode == "child":
+        subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
 
     def say(text: str) -> None:
         sys.stdout.write(text + "\n")
@@ -47,7 +52,7 @@ def main() -> int:
             continue
         wants_clock = False
         if command == "uci":
-            if mode == "mute":
+            if mode in ("mute", "child"):
                 continue
             say("id name FakeEngine")
             say("option name Hash type spin default 16 min 1 max 1024")
