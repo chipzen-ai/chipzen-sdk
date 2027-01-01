@@ -24,6 +24,7 @@ import {
 import type { Bot } from "./bot.js";
 import { _protocolCloseFor, _protocolCloseLog, ProtocolCloseError } from "./close_codes.js";
 import { _surviveClosedOutput } from "./closed_output.js";
+import { ownSeat } from "./match_end.js";
 import {
   _turnSeatContext,
   Action,
@@ -320,6 +321,8 @@ interface SessionContext {
    * to every session of a match. Without it the session starts afresh.
    */
   bigBadBots?: _BigBadBotsSeat;
+  /** Takes this bot's seat, once a message named it. One for all connections of a match. */
+  seatSeen?: { seat: number | null };
 }
 
 /**
@@ -596,6 +599,8 @@ async function playSession(
       }
       lastSeq = msg.seq;
     }
+
+    if (ctx.seatSeen?.seat === null) ctx.seatSeen.seat = ownSeat(msg);
 
     let movedOn: boolean;
     if (bbb) {

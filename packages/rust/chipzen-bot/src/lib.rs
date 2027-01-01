@@ -69,6 +69,7 @@ mod external;
 mod lobby_challenges;
 mod lobby_liveness;
 mod lobby_retry;
+mod match_end;
 mod models;
 mod play;
 mod replaced;
