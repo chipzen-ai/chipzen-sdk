@@ -44,7 +44,7 @@ npm install
 If `init` stops with an error about `--template`, copy the folder instead:
 
 ```bash
-# Its package.json depends on @chipzen-ai/bot ^0.8.0 || ^0.9.0
+# Its package.json depends on @chipzen-ai/bot ^0.9.0
 # (Big Bad Bots support is in 0.4.0 and later; the Dockerfile check in
 # `chipzen-sdk validate` needs 0.5.0).
 git clone https://github.com/chipzen-ai/chipzen-sdk.git
