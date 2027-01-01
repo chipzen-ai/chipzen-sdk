@@ -46,6 +46,7 @@ from chipzen.close_codes import PROTOCOL_CLOSE_LOG, ProtocolCloseError, protocol
 from chipzen.closed_output import survive_closed_output
 from chipzen.fogofwar import STATE_SHAPE as FOGOFWAR_STATE_SHAPE
 from chipzen.fogofwar import parse_fogofwar_turn_request
+from chipzen.match_end import own_seat
 from chipzen.models import (
     POKER_STATE_SHAPES,
     Action,
@@ -279,6 +280,9 @@ class _StepSeat:
     def __init__(self, *, step_game: bool = False) -> None:
         #: Known from the ``matched`` push, or learned from the server ``hello``.
         self.step_game = step_game
+        #: This bot's seat, once a message named it (any game). A new connection may
+        #: not be told again.
+        self.own_seat: int | None = None
         #: The last request received, on any connection.
         self.asked_id: Any = None
         #: The last request answered, while an ``action_rejected`` for it can be retried.
@@ -1130,6 +1134,8 @@ async def _session_loop(
             continue
 
         msg_type = payload.get("type")
+        if seat.own_seat is None:
+            seat.own_seat = own_seat(payload)
         if seat.step_game:
             moved_on = msg_type == "turn_request" and payload.get("request_id") != seat.asked_id
         else:

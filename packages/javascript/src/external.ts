@@ -84,6 +84,7 @@ import {
   resolveLobbySilenceTimeoutMs,
 } from "./lobby_liveness.js";
 import { causeOfError, LobbyClose, LobbyRetry } from "./lobby_retry.js";
+import { MatchEndLog } from "./match_end.js";
 import { DEFAULT_RETRY_POLICY, RetryPolicy } from "./retry.js";
 import { VERSION } from "./version.js";
 
@@ -435,6 +436,9 @@ interface PlayMatchParams {
   supportedGames: readonly string[] | null;
   userAgent: string;
   transport: Transport;
+  /** The game the `matched` message named; none means poker. */
+  gameType: unknown;
+  ends: MatchEndLog;
 }
 
 /**
@@ -452,7 +456,7 @@ interface PlayMatchParams {
  * state across the gap.
  *
  * Returns the `match_end` payload, or `null` if the match could not be
- * completed within the reconnect budget.
+ * completed within the reconnect budget. `ends` logs how the match ended.
  *
  * Throws {@link BotDecisionError} (safeMode=false) without retrying — a
  * deterministic bot bug is terminal.
@@ -471,6 +475,7 @@ async function playOneMatch(params: PlayMatchParams): Promise<Record<string, unk
   const { gatewayUrl, matchId, token, bot, policy, transport } = params;
   let attempt = 0;
   const bigBadBots = new _BigBadBotsSeat();
+  const seatSeen: { seat: number | null } = { seat: null };
   for (;;) {
     let conn: ExternalConnection | null = null;
     let reason: string;
@@ -495,10 +500,12 @@ async function playOneMatch(params: PlayMatchParams): Promise<Record<string, unk
           safeMode: params.safeMode,
           supportedGames: params.supportedGames,
           bigBadBots,
+          seatSeen,
         },
         conn.reader,
       );
       if (end !== null) {
+        params.ends.tell(matchId, end, seatSeen.seat, params.gameType);
         return end; // clean match_end — done
       }
       // _runSession returned null: the socket closed without a match_end
@@ -569,6 +576,8 @@ interface LobbyOnceParams {
   /** The caller's `lobby` and `onLobbyState` options, or `null`. */
   lobby: LobbyControl | null;
   onLobbyState: LobbyStateCallback | null;
+  /** Logs one line when a match ends. Caller-owned, so it outlives a lobby reconnect. */
+  ends: MatchEndLog;
 }
 
 /**
@@ -731,6 +740,8 @@ async function runLobbyOnce(p: LobbyOnceParams): Promise<"stopped" | "evicted" |
           supportedGames: p.supportedGames,
           userAgent: p.userAgent,
           transport: p.transport,
+          gameType: msg.game_type,
+          ends: p.ends,
         }).then(
           (end) => {
             task.done = true;
@@ -1006,6 +1017,7 @@ export async function runExternalBot(
   const matchTasks: MatchTask[] = [];
   const completed = { value: 0 };
   const replaced = new Set<string>();
+  const ends = new MatchEndLog();
 
   // --- Lobby session loop with reconnect/backoff -------------------------
   const retry = new LobbyRetry(policy);
@@ -1051,6 +1063,7 @@ export async function runExternalBot(
         challenges,
         lobby,
         onLobbyState,
+        ends,
       });
     } catch (err) {
       // connect() itself failed.

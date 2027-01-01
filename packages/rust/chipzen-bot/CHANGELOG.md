@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Remote play says when a match is over.** `run_external_bot` logs one line when a match
+  ends, such as `match <id>: ended, you won after 237 hands`, `ended in a tie`,
+  `ended, place 3 of 6 after 41 hands` or `cancelled (connection_timeout)`. When the
+  server's message does not make the result certain, the line leaves it out.
 - **Big Bad Bots** (#155). Implement `BigBadBotsBot`: `act()` for the fight, and
   optionally `choose_body()`, `bid()` and `fit()`, which default to the protocol's own
   answers. Start it in its wrapper, `run_bot(&url, BigBadBots(my_bot), options)` or

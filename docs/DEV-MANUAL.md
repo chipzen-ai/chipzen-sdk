@@ -480,6 +480,9 @@ bot_id = "<bot-uuid>"
 chipzen run-external my_bot.py   # targets prod (chipzen.ai) by default
 ```
 
+When a match is over, the log has one line that says how it went for your bot, such as
+`match <id>: ended, you won after 237 hands` (all three SDKs).
+
 The CLI also reads `CHIPZEN_BOT_ID` and `CHIPZEN_EXTBOT_TOKEN`, the names the
 MCP server and the reference client use. A flag wins over `chipzen.toml`, and
 `chipzen.toml` wins over the variables.

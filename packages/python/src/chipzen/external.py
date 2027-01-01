@@ -85,6 +85,7 @@ from chipzen.lobby_state import (
     LobbyStateCallback,
     report_state,
 )
+from chipzen.match_end import MatchEndLog
 from chipzen.retry import DEFAULT_RETRY_POLICY, RetryPolicy
 
 logger = logging.getLogger("chipzen.external")
@@ -411,6 +412,7 @@ async def _play_one_match(
     user_agent: str,
     supported_games: list[str] | None = None,
     game_type: str = _DEFAULT_GAME_TYPE,
+    ends: MatchEndLog | None = None,
 ) -> dict | None:
     """Play one match end-to-end over the per-match gateway WS, reconnecting
     across a mid-match drop.
@@ -437,7 +439,7 @@ async def _play_one_match(
     brought a new request, as in :func:`chipzen.client.run_bot`.
 
     Returns the ``match_end`` payload, or ``None`` if the match could not be
-    completed within the reconnect budget.
+    completed within the reconnect budget. ``ends`` logs how the match ended.
 
     A ``4000`` close (or the ``replaced_by_new_connection`` error frame before
     it) means another connection of this bot took the seat over. That is not a
@@ -495,6 +497,8 @@ async def _play_one_match(
                     seat=seat,
                 )
             if end is not None:
+                if ends is not None:
+                    ends.tell(match_id, end, seat.own_seat, game_type)
                 return end  # clean match_end — done
             # _run_session returned None: the socket closed without a match_end
             # (a drop, or keepalive killed a stalled socket). Try to resume.
@@ -572,6 +576,7 @@ async def _run_lobby_once(
     lobby: LobbyControl | None = None,
     on_lobby_state: LobbyStateCallback | None = None,
     challenges: ChallengeDesk | None = None,
+    ends: MatchEndLog | None = None,
 ) -> str:
     """Hold ONE lobby connection and dispatch every ``matched`` it delivers.
 
@@ -610,6 +615,8 @@ async def _run_lobby_once(
     seat this client at: their game is one it cannot play, or its reconnect to a
     step game was refused. Such a match is recorded once as a result with no
     ``end``, and a later ``matched`` for it is ignored.
+
+    ``ends`` (caller-owned too) logs one line when a match ends.
 
     ``lobby`` (caller-owned) can send on this connection once the server's
     ``hello`` has offered lobby states. The caller detaches it afterwards.
@@ -839,6 +846,7 @@ async def _run_lobby_once(
                         user_agent=user_agent,
                         supported_games=declared_games,
                         game_type=game_type,
+                        ends=ends,
                     ),
                     name=match_id,  # how a repeat ``matched`` finds this task
                 )
@@ -1146,6 +1154,7 @@ async def run_external_bot(
     completed = [0]
     replaced: set[str] = set()
     refused: set[str] = set()
+    ends = MatchEndLog()
 
     logger.info("external: connecting lobby %s", lobby_url)
 
@@ -1180,6 +1189,7 @@ async def run_external_bot(
                 lobby=lobby,
                 on_lobby_state=on_lobby_state,
                 challenges=challenges,
+                ends=ends,
             )
         except (OSError, websockets.WebSocketException) as exc:
             # connect() itself failed, or a send did.

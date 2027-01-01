@@ -7,6 +7,7 @@ Files that more than one package uses.
 | [`log_cap.py`](log_cap.py) | The platform's per-match log-cap wrapper. Every Big Bad Bots image starts through it: its ENTRYPOINT is `python -I -S -u /opt/chipzen/log_cap.py --` and the bot command is `CMD`. Stdlib only. |
 | [`log_cap.py.sha256`](log_cap.py.sha256) | The pinned sha256 of `log_cap.py`. |
 | [`folder_size_cases.json`](folder_size_cases.json) | Bot folders, and which of their files the size check of `validate` counts. The Python, JavaScript and Rust tests all read it, so the three checks cannot drift apart. |
+| [`match_end_cases.json`](match_end_cases.json) | `match_end` messages, and the line that remote play logs for each. The Python, JavaScript and Rust tests all read it, so the three SDKs say the same. |
 | [`rusher_answers.json`](rusher_answers.json) | What the Rusher starter answers to recorded requests. The Python and Rust tests both read it, so the two starters cannot drift apart. `packages/python/tests/test_rusher_answers.py` writes it. |
 
 `log_cap.py` is a byte-identical copy of the platform's own wrapper

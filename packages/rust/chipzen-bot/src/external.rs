@@ -53,6 +53,7 @@ use crate::error::Error;
 use crate::lobby_challenges::{ChallengeDesk, INBOUND_CHALLENGES};
 use crate::lobby_liveness::{lobby_silence_log, LobbyLiveness, LobbySilenceTimeout};
 use crate::lobby_retry::{cause_of_error, Cause, LobbyClose, LobbyRetry};
+use crate::match_end::{MatchEndLog, SeatWatch};
 use crate::play::{AnyBot, Player};
 use crate::replaced::log_line;
 use crate::retry::RetryPolicy;
@@ -602,6 +603,7 @@ where
     // Ids of matches a task in `match_tasks` is still playing. Owned here for
     // the same reason as `match_tasks`: it must outlive a lobby reconnect.
     let live: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let ends = Arc::new(MatchEndLog::default());
     let mut match_tasks: JoinSet<()> = JoinSet::new();
     // The bot that answers challenges, if it wants to. Also outlives a reconnect.
     let challenges = B::answers_challenges().then(|| ChallengeDesk::new(factory()));
@@ -623,6 +625,7 @@ where
             &fatal,
             &replaced,
             &live,
+            &ends,
             &mut match_tasks,
             challenges.as_ref(),
             &mut close,
@@ -760,6 +763,8 @@ enum LobbyStatus {
 /// `challenges` is `None` when the bot does not answer challenges: the capability
 /// is then not declared.
 ///
+/// `ends` logs one line when a match ends.
+///
 /// `close` takes whether the lobby let us in and how the socket closed.
 #[allow(clippy::too_many_arguments)]
 async fn run_lobby_once<B, F, T>(
@@ -773,6 +778,7 @@ async fn run_lobby_once<B, F, T>(
     fatal: &Arc<Mutex<Option<Error>>>,
     replaced: &Arc<Mutex<HashSet<String>>>,
     live: &Arc<Mutex<HashSet<String>>>,
+    ends: &Arc<MatchEndLog>,
     match_tasks: &mut JoinSet<()>,
     challenges: Option<&ChallengeDesk>,
     close: &mut LobbyClose,
@@ -929,13 +935,23 @@ where
                 let stop = Arc::clone(stop);
                 let fatal = Arc::clone(fatal);
                 let replaced = Arc::clone(replaced);
+                let ends = Arc::clone(ends);
+                let game_type = msg["game_type"].as_str().map(String::from);
 
                 match_tasks.spawn(async move {
                     // Dropped when the task ends however it ends (finished,
                     // gave up, panicked or aborted), which un-marks the match.
                     let _live_match = live_match;
-                    let outcome =
-                        play_one_match(&*transport, &gateway_url, &match_id, bot, &session).await;
+                    let outcome = play_one_match(
+                        &*transport,
+                        &gateway_url,
+                        &match_id,
+                        game_type.as_deref(),
+                        bot,
+                        &session,
+                        &ends,
+                    )
+                    .await;
                     record_match_outcome(
                         outcome, &match_id, &session, &results, &completed, &stop, &fatal,
                         &replaced,
@@ -1080,8 +1096,8 @@ fn record_match_outcome(
 /// across the gap.
 ///
 /// Returns the `match_end` payload, or `Ok(None)` if the match could not be
-/// completed within the reconnect budget. A [`Error::BotDecision`] is
-/// terminal and propagates immediately (never reconnect-retried).
+/// completed within the reconnect budget. `ends` logs how the match ended.
+/// A [`Error::BotDecision`] is terminal and propagates immediately (never reconnect-retried).
 ///
 /// A `4000` close (or the `replaced_by_new_connection` error frame before
 /// it) means another connection of this bot took the seat over. That is not
@@ -1097,8 +1113,10 @@ async fn play_one_match<B, T>(
     transport: &T,
     gateway_url: &str,
     match_id: &str,
+    game_type: Option<&str>,
     bot: B,
     session: &SessionParams,
+    ends: &MatchEndLog,
 ) -> Result<Option<Value>, Error>
 where
     B: AnyBot,
@@ -1122,6 +1140,8 @@ where
     let mut attempt: u32 = 0;
     // Connections in a row that brought no new request.
     let mut stalled: u32 = 0;
+    // This bot's seat, once a message named it, on any connection.
+    let mut seat = None;
     loop {
         let (token, user_agent) = (&session.token, &session.user_agent);
         let connect = if own_clock {
@@ -1132,7 +1152,11 @@ where
         .await;
 
         match connect {
-            Ok((mut reader, mut writer)) => {
+            Ok((reader, mut writer)) => {
+                let mut reader = SeatWatch {
+                    reader,
+                    seat: &mut seat,
+                };
                 let played = player.session(&mut reader, &mut writer, &ctx).await;
                 if player.progressed() {
                     attempt = 0;
@@ -1142,7 +1166,10 @@ where
                 }
                 match played {
                     // Clean match_end — done.
-                    Ok(Some(end)) => return Ok(Some(end)),
+                    Ok(Some(end)) => {
+                        ends.tell(match_id, &end, seat, game_type);
+                        return Ok(Some(end));
+                    }
                     // Socket closed without a match_end (a drop). Try to resume.
                     Ok(None) => {}
                     // Deterministic bot bug — terminal, never reconnect-retry.
