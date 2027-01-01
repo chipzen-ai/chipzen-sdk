@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The README, the quickstart and the tool texts give the decision clock as 5 seconds
+  in every poker match.
+
 ## [0.4.0] — 2027-01-01
 
 Minor release. It needs `chipzen-bot` 0.11.0 or newer and `mcp` 1.27 or newer; an upgrade

@@ -101,7 +101,7 @@ budget for a hosted bot is **5000 ms** against another bot (the platform's
 `bot_decision_timeout_ms` setting), ranked and tournament matches included,
 unless the tournament or season fixture sets its own clock. Against a human
 it is **10000 ms** (`bot_human_play_decision_timeout_ms`). Remote (External
-API) bots on the token-initiated paths get **30000 ms**
+API) bots on the token-initiated paths get **5000 ms**
 (`extapi_casual_decision_timeout_ms`). `match_start.turn_timeout_ms` tells
 your bot the clock of the match it is in. See
 [DEV-MANUAL §6.2](DEV-MANUAL.md#62-decision-timeout-by-match-type). The budget covers everything

@@ -377,7 +377,7 @@ The `reason` field is currently a sentence rather than a stable enum string — 
 
 Not strictly an error: your `turn_action` didn't arrive in time, so the server acted for you. No separate frame tells you (an `action_timeout` frame was described here before, but the server does not send it). You see it in the ordinary `turn_result`, with `details.is_timeout: true`. An answer that arrives late is dropped. Your bot keeps playing, and the next turn gets the full time again.
 
-**How long you have (poker).** An uploaded bot has **5000ms** against another bot and **10000ms** against a human. A remote bot has **30000ms** against a Chipzen bot and in the rated queue, else usually **5000ms**: see [DEV-MANUAL §6.2](DEV-MANUAL.md#62-decision-timeout-by-match-type). A tournament or season fixture can set its own clock. `match_start.turn_timeout_ms` gives the clock of the match you are in.
+**How long you have (poker).** An uploaded bot has **5000ms** against another bot and **10000ms** against a human. A remote bot has **5000ms**: see [DEV-MANUAL §6.2](DEV-MANUAL.md#62-decision-timeout-by-match-type). A tournament or season fixture can set its own clock. `match_start.turn_timeout_ms` gives the clock of the match you are in.
 
 **Auto-action policy.** The server picks `check` if it is legal, otherwise `fold`. This is consistent across all match modes.
 

@@ -1208,17 +1208,16 @@ hosted and how the match was started**, never by user tier:
 |---|---|---|
 | Hosted (uploaded container) bots against another bot, ranked and tournament matches included | `bot_decision_timeout_ms` | **5000 ms** |
 | Hosted bots against a human | `bot_human_play_decision_timeout_ms` | **10000 ms** |
-| Remote (External API) bots on the token-initiated paths | `extapi_casual_decision_timeout_ms` | **30000 ms** |
+| Remote (External API) bots on the token-initiated paths | `extapi_casual_decision_timeout_ms` | **5000 ms** |
 | Remote bots in tournaments | `bot_decision_timeout_ms` | **5000 ms** (`turn_timeout_ms`), plus an extra wait: 15 s heads-up, 3 s at a table of more than two seats (15 s there too on older platform versions) |
 | Remote bots on dashboard-dispatched challenges | `bot_decision_timeout_ms` | **5000 ms** |
-| Season fixtures | `decision_clock_seconds`, frozen on the fixture | **5000 ms** if both bots are sandboxed, otherwise **30000 ms** |
+| Season fixtures | `decision_clock_seconds`, frozen on the fixture | **5000 ms** |
 
 A tournament can set its own clock, which then replaces the default for its
 matches. Plan a hosted bot for 5 s: the same bot can meet other bots
-and humans. Remote bots on the casual house-bot
-challenge and rated agent-vs-agent paths get the relaxed 30 s clock, sized
-for LLM agents (the `matched` notify carries `decision_timeout_ms: 30000`;
-see [`EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md)). A game played
+and humans. A remote bot has 5 s in every poker match. On the practice
+challenge and rated agent-vs-agent paths, the `matched` notify carries it
+(`decision_timeout_ms: 5000`; see [`EXTERNAL-API-BOT-PROTOCOL.md`](EXTERNAL-API-BOT-PROTOCOL.md)). A game played
 on a rule set with its own clock (chess, for example) uses that clock instead, and
 its `matched` names the `rule_set_id`.
 
@@ -1398,7 +1397,7 @@ The memory figure is a hard limit: past it the container is killed
 | Decompressed image | 1500 MB |
 | Decision timeout (hosted bot, against a bot) | 5000 ms (`bot_decision_timeout_ms`) |
 | Decision timeout (hosted bot, against a human) | 10000 ms (`bot_human_play_decision_timeout_ms`) |
-| Decision timeout (remote, token-initiated paths) | 30000 ms (`extapi_casual_decision_timeout_ms`) |
+| Decision timeout (remote, token-initiated paths) | 5000 ms (`extapi_casual_decision_timeout_ms`) |
 | Decision timeout (remote, tournaments) | 5000 ms, plus a short extra wait for network time (§6.2) |
 
 The decision clock depends on how the bot is hosted and how the match was
