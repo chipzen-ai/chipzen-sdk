@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.9.0] — not released yet
+## [0.9.0] — 2027-01-01
 
 Minor release. Before you upgrade: `runBot` rejects when its retries are used up, where it
 resolved with `null`; `validate` can fail a bot that passed before (three players, a crash in
