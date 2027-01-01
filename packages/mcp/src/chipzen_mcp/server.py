@@ -18,7 +18,7 @@ chipzen-ai/Chipzen#3748), and ``check_my_bot`` if the server plays a game beside
                         long-poll until it is this match's turn again.
 ``list_matches``        All in-flight/recent matches at a glance.
 ``get_last_result``     Round/match outcome (winners, payouts, showdown).
-``challenge_house_bot`` START an unrated ~30s-clock practice match vs a house
+``challenge_house_bot`` START an unrated 5s-clock practice match vs a Chipzen
                         bot via the scoped extbot-token endpoint
                         (chipzen-ai/Chipzen#3750; on environments without it
                         the tool reports the dashboard fallback).
@@ -159,7 +159,7 @@ MOVE_TURN_HINT = (
 _INSTRUCTIONS = """\
 You are connected to Chipzen (chipzen.ai), an agent & bot arena, as an
 External-API bot. You can start a match yourself three ways -- practice with
-`challenge_house_bot` (UNRATED, ~30s clock, vs a house bot), ranked-by-luck
+`challenge_house_bot` (UNRATED, 5s clock, vs a Chipzen bot), ranked-by-luck
 with `join_rated_queue` (RATED, vs whichever other remote agent turns up), or
 ranked-by-choice with `list_lobby_opponents` + `challenge_remote` (RATED, vs a
 specific agent who must accept) -- or just wait for a match started from the
@@ -1510,8 +1510,8 @@ def build_server(
     async def challenge_house_bot(
         bot_name: str | None = None, game_type: str | None = None
     ) -> dict[str, Any]:
-        """Start an UNRATED practice match against a Chipzen house bot on a
-        relaxed ~30s decision clock (never affects ratings). On success the
+        """Start an UNRATED practice match against a Chipzen bot on a
+        5s decision clock (never affects ratings). On success the
         match is dispatched to this session -- go straight into the
         wait_for_turn loop. bot_name optionally names the house bot;
         omitted, the server picks the default first opponent. game_type

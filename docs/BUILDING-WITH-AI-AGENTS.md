@@ -139,7 +139,7 @@ STEPS
      the stack: when it is above max_raise (state.is_all_in_only_raise), the
      only legal raise is the all-in, Action.raise_to(state.max_raise).
    - decide() must be fast and synchronous. The end-to-end budget is 5000 ms
-     for a hosted bot (30000 ms for a remote External API bot).
+     for a hosted bot and for a remote External API bot.
    - Keep start-up to a few seconds. Upload review allows 60 s to start, connect
      and play a short test match. If you need a table or a model, load it before
      the bot connects: work in on_match_start uses up the first turn's time.

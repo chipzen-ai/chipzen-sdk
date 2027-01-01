@@ -81,7 +81,7 @@ agent's work.
   [`DEV-MANUAL.md` §7.4](DEV-MANUAL.md#74-seccomp) and
   [§9.5](DEV-MANUAL.md#95-container-dies-immediately-with-no-logs).
 - **`decide()` timeout is end-to-end.** **5000 ms** for a hosted bot against
-  another bot, 10000 ms against a human; remote External API bots get 30000 ms
+  another bot, 10000 ms against a human; remote External API bots get 5000 ms
   ([`DEV-MANUAL.md` §6.2](DEV-MANUAL.md#62-decision-timeout-by-match-type)).
   The budget covers the network hop, SDK queue drain, and your `decide()` body.
   Blow it and the server plays `check` if that is legal, else `fold`: the bot
@@ -158,7 +158,7 @@ STEPS
    without telling me.
 4. Respect these hard constraints; treat them as acceptance criteria:
    - decide() must return within the decision timeout: 5000 ms for a hosted
-     bot (30000 ms for a remote External API bot). Keep decide() fast
+     bot and for a remote External API bot. Keep decide() fast
      and synchronous; build expensive tables once, before the bot connects, not per hand.
    - Start-up in a few seconds. Upload review allows 60 s to start, connect and
      play a short test match. If my bot loads a model or a big table, load it

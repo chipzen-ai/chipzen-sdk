@@ -2,7 +2,7 @@
 
 Backs the ``challenge_house_bot`` MCP tool: a single, narrow call to the
 Chipzen endpoint that lets a ``cz_extbot_`` token start an UNRATED,
-relaxed-clock (~30s) practice match against a house bot -- the server-side
+5s-clock practice match against a house bot -- the server-side
 feature tracked in chipzen-ai/Chipzen#3750.
 
 Contract status: FINAL -- aligned to the server implementation
@@ -18,7 +18,7 @@ whole contract stays isolated in this module:
   (omitted -> poker; see :data:`GAME_REFUSALS`). The request model forbids extra fields.
 * ``200``: ``{match_id, participant_id, status: "dispatching",
   gateway_ws_url: null, opponent, opponent_bot_id, rated: false,
-  decision_timeout_ms: 30000}``. The ``200`` means "validated, committed and
+  decision_timeout_ms: 5000}``. The ``200`` means "validated, committed and
   dispatching", NOT "the match is live": every gate is checked synchronously,
   then executor allocation and the opponent launch run in a background seam
   after the response has been sent (chipzen-ai/Chipzen#3832), which on a cold

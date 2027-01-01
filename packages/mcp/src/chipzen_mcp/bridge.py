@@ -325,8 +325,7 @@ class TurnRegistry:
         """Record a match the platform dispatched to us.
 
         ``turn_timeout_ms`` is the match's announced decision clock (from
-        ``match_start``; the casual agent division advertises + enforces
-        ~30s per chipzen-ai/Chipzen#3750), surfaced in match summaries so
+        ``match_start``; 5s at poker), surfaced in match summaries so
         the agent can see the clock it is playing under. At a move-list game
         it is the latest request's clock, so it changes from move to move.
 
@@ -878,7 +877,7 @@ class BridgeBot(Bot):
             self._turn_timeout_ms = int(announced)
         # Surface the announced clock on the match record too, so
         # list_matches / get_match_state show what clock each match runs
-        # under (~30s for house-bot practice and the rated queue, 5s in a tournament).
+        # under (5s at poker).
         self._registry.match_started(
             self._match_id, turn_timeout_ms=self._turn_timeout_ms, began=True
         )

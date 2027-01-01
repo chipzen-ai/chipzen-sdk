@@ -603,7 +603,7 @@ async def _session_loop(
 
         ``bot.decide`` is synchronous user code and may legitimately block for
         the whole decision clock -- an LLM agent thinking, or the MCP bridge
-        waiting on the agent's ``act`` call (up to ~28.5s at the 30s casual
+        waiting on the agent's ``act`` call (up to ~4.5s at poker's 5s
         clock). Running it inline on the session's event loop would pin that
         loop: the same loop holds the External-API lobby WS (keepalive/ping) and
         co-schedules every concurrent match, so one outstanding decision left
