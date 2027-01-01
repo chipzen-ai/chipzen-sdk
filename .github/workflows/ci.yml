@@ -119,6 +119,11 @@ jobs:
         run: mypy src/
       - name: Test
         run: pytest -q --cov=chipzen_mcp --cov-report=term-missing --cov-fail-under=85
+      - name: Start and stop on the oldest allowed mcp
+        run: |
+          oldest=$(sed -n 's/^ *"mcp>=\([0-9.]*\),.*/\1/p' pyproject.toml)
+          pip install "mcp==$oldest"
+          pytest -q tests/test_transport.py
 
   python-wheel-smoke:
     # The release workflow publishes a WHEEL, but the rest of CI only ever
@@ -583,9 +588,9 @@ jobs:
     #
     # Unlike the other starters' images it is built with the SDK of the commit
     # under test, not the published one: crates.io has no chipzen-bot with Big
-    # Bad Bots until the release after 0.7.0. The packaged crate goes under
-    # src/, which the Dockerfile copies, and the manifest is pointed at it. Once
-    # that release is out, drop that step to check what a user gets.
+    # Bad Bots before 0.8.0. The packaged crate goes under src/, which the
+    # Dockerfile copies, and the manifest is pointed at it. Once 0.8.0 is on
+    # crates.io, drop that step to check what a user gets.
     name: Big Bad Bots Rust starter image (rusher)
     runs-on: ubuntu-latest
     env:

@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Your agent has more of its poker clock.** This server stopped waiting for `act` 1.5
+  seconds before the match's limit, and now stops half a second before it, as in chess.
+  In a match with 5 seconds per decision, an agent gets 4.5 seconds instead of 3.5.
+
+### Fixed
+
+- After this server restarted in the middle of a poker match, it assumed 30 seconds per
+  decision, also where the match gives 5, and missed the turn. It assumes 5 now.
+
+## [0.4.0] — 2027-01-01
+
+Minor release. It needs `chipzen-bot` 0.11.0 or newer and `mcp` 1.27 or newer; an upgrade
+of `chipzen-mcp` with `pip` or `uvx` brings both. Poker plays as in 0.3.4.
+
 The entries about chess and Fog of War prepare for later: rated and remote play for
 these games is not open yet on chipzen.ai.
 
@@ -32,11 +48,13 @@ these games is not open yet on chipzen.ai.
 - On Python 3.10 and 3.11, the server could take 10 seconds to stop if the lobby
   connection closed at the same moment.
 - The package contains the LICENSE file.
+- **The server tells your agent's host its own version.** It gave the version of the
+  `mcp` library.
 - **The setup steps name the buttons on chipzen.ai as they are today:** My Bots,
   Add bot, Connect a remote bot. The README gives the 5 s decision clock of
   tournaments (it said 2 s).
 - `get_status` shows `reconnecting` with the attempt while the SDK waits out an
-  outage of the platform (a `chipzen-bot` newer than 0.8.1 keeps trying).
+  outage of the platform.
 
 ### Changed
 
@@ -44,17 +62,20 @@ these games is not open yet on chipzen.ai.
   check: the platform's check for a game is an optional self-test. The server still runs
   it by itself if the platform refuses for that reason.
 - The company name in the package metadata is corrected to Chipzen Ltd.
+- **`chipzen-bot` dependency floor raised to `>=0.11.0`**, the first release that can
+  show waiting challenges in `get_status`.
+- **`mcp` dependency floor raised to `>=1.27`.** Before 1.21.1 the server does not start
+  with a current `pydantic`. Before 1.27, closing the agent while it waits for a turn
+  left the server running for 5 more seconds.
 - The log line the SDK writes when it answers in place of the bot (`your bot's answer
   was replaced`) goes through the log guard. At a chess match it says that it
   happened, without the reason and the move, which can quote the game state.
 - **The lobby is told which games the server plays** (`CHIPZEN_SUPPORTED_GAMES`),
-  as each match already is. This needs a `chipzen-bot` newer than 0.8.1.
-- **`chipzen-bot` dependency floor raised to `>=0.8.1`.**
+  as each match already is.
 - **`get_last_result` can say that the connection was lost.** When the SDK
   reports that a match's connection was lost for good, it answers `status:
   "connection_lost"` with `match_end: null` instead of a match end with no
-  results. This needs a `chipzen-bot` newer than 0.8.1. Nothing changes at
-  Hold'em, 2-7 Triple Draw and OFC tables.
+  results. Nothing changes at Hold'em, 2-7 Triple Draw and OFC tables.
 
 ### Added
 
@@ -101,17 +122,15 @@ these games is not open yet on chipzen.ai.
   `challenge_id`, `challenger_name`, `challenger_rating`, `game_type` and
   `expires_in_seconds`. One leaves the list when you accept or decline it, or when it
   expires. Additive: the accept, decline and list tools are unchanged, and
-  `list_remote_challenges` stays the complete list. It needs a `chipzen-bot` newer
-  than 0.10.0 and a platform that offers `inbound_challenges`; otherwise the list is
-  empty.
+  `list_remote_challenges` stays the complete list. On a platform that doesn't offer
+  `inbound_challenges` the list is empty.
 - **A bridge for chess, beside the poker bridge.** With
   `CHIPZEN_SUPPORTED_GAMES=poker,chess` the server also plays chess matches,
   in the same session as poker ones; each match's `game_type` picks the bridge.
   `act` takes one of the turn's `state.legal_moves` as its `action`, the clock
   is each request's own, and a turn that is not answered in time gets a random
   legal move, with a warning in the log. The default is still poker only, and
-  poker matches are played exactly as before. This needs a `chipzen-bot` newer
-  than 0.8.1.
+  poker matches are played exactly as before.
 - **At a chess match, `act` never plays a late move and says what was sent.**
   It needs the turn's `request_id`. Its reply has `sent`: `your_move`, or
   `fallback` with the random move (`sent_move`) that was played because the

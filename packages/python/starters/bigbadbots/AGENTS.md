@@ -38,7 +38,7 @@ python3 -m venv .venv          # Windows: py -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -U chipzen-bot
 
-# The Rusher starter. In chipzen-bot from the release after 0.10.0.
+# The Rusher starter. In chipzen-bot from 0.11.0.
 chipzen-sdk init my-bot --template bigbadbots
 cd my-bot
 ```

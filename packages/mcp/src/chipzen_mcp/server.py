@@ -71,6 +71,7 @@ from chipzen import Action
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
+from chipzen_mcp import __version__
 from chipzen_mcp.bridge import (
     POKER,
     SUBMIT_ACCEPTED,
@@ -1402,6 +1403,8 @@ def build_server(
     if checks:
         instructions += _CHECK_INSTRUCTIONS
     mcp = FastMCP("chipzen", instructions=instructions)
+    # FastMCP has no parameter for it, and would tell the host its own version.
+    mcp._mcp_server.version = __version__
 
     def tool(name: str) -> Callable[[_ToolFn], _ToolFn]:
         """Register ``name`` with its title and behaviour hints."""

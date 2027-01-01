@@ -37,7 +37,9 @@ await runBot(process.env.CHIPZEN_WS_URL!, new MyBot(), {
 });
 ```
 
-To upload a bot, start from `npx -p @chipzen-ai/bot chipzen-sdk init my-bot` and put
+To upload a bot, start from
+`npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template poker` (up to 0.8.1, leave
+out `--template poker`: `init` writes the same starter) and put
 your `decide()` in its `bot.js`, without the types: that file is plain JavaScript, so
 write `decide(state) {`. The last lines of the file start the bot only when it is the
 program; `chipzen-sdk validate` imports the file, so it needs them and the exported
@@ -54,7 +56,7 @@ class: extend `BigBadBotsBot` and implement `act(state)`, one fight tick;
 validate` runs the Big Bad Bots conformance checks on it. Big Bad Bots
 support ships in `@chipzen-ai/bot` 0.4.0 and later. Start with
 `npx -p @chipzen-ai/bot chipzen-sdk init my-bot --template bigbadbots`
-(releases after 0.8.1), or copy the starter folder. See the
+(from 0.9.0), or copy the starter folder. See the
 [JavaScript Big Bad Bots quickstart](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/BIGBADBOTS-QUICKSTART-JAVASCRIPT.md)
 and the [Rusher starter](https://github.com/chipzen-ai/chipzen-sdk/tree/main/packages/javascript/starters/bigbadbots/rusher).
 
@@ -79,13 +81,13 @@ passed one shared instance; on those versions, use the script form above.)
 (`npm install @chipzen-ai/bot@^0.8.1`): up to 0.8.0 the command said this for
 every bot that imports the installed package.
 
-**Challenges from other bots** (releases after 0.8.1). Another remote bot can
+**Challenges from other bots** (from 0.9.0). Another remote bot can
 challenge yours by name. Answer it with `onChallenge(challenge)` on your `Bot`, or
 with the `onChallenge` option of `runExternalBot` when you pass a factory: `true`
 accepts, `false` declines, `null` leaves it to expire. See
 [DEV-MANUAL §2.7](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/DEV-MANUAL.md#inbound-challenges).
 
-**Out of the lobby, still connected** (releases after 0.8.1). Pass
+**Out of the lobby, still connected** (from 0.9.0). Pass
 `lobby: new LobbyControl()` to `runExternalBot` and call its `leaveLobby()`: the bot
 still plays its fixtures and tournaments, but uses no daily lobby allowance.
 `enterLobby()` puts it back. See

@@ -56,8 +56,8 @@ changes the numbers.
 
 ## Get a copy
 
-Big Bad Bots support is in `chipzen-bot` and `chipzen-sdk` from the release
-after 0.7.0. With that release installed:
+Big Bad Bots support is in `chipzen-bot` and `chipzen-sdk` from 0.8.0.
+With that release installed:
 
 ```bash
 cargo install chipzen-sdk

@@ -62,3 +62,13 @@ def test_glama_json_names_the_maintainers() -> None:
     glama = json.loads((REPO_ROOT / "glama.json").read_text(encoding="utf-8"))
     assert glama["$schema"] == "https://glama.ai/mcp/schemas/server.json"
     assert glama["maintainers"] == ["Dave-London"]
+
+
+def test_released_wheel_contains_the_licence_of_the_repo() -> None:
+    """The sdist takes the repo's LICENSE, and the release builds the wheel from it."""
+    pyproject = (PACKAGE_DIR / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"../../LICENSE" = "LICENSE"' in pyproject
+    workflow = REPO_ROOT / ".github" / "workflows" / "release-mcp.yml"
+    lines = workflow.read_text(encoding="utf-8").splitlines()
+    (build,) = (line for line in lines if "run: python -m build" in line)
+    assert "--wheel" not in build

@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] — 2027-01-01
+
+Minor release (pre-1.0). Before you upgrade: it needs Rust 1.88; `ActionKind` can no longer be
+cast with `as`; `run_bot` returns `Error::RetriesExhausted` where it returned `Ok(None)` after a
+lost match; `run_conformance_checks` is stricter, so `cargo test` can fail for a bot that passed.
+Upgrade with `chipzen-bot = "0.8"`.
+
 ### Added
 
 - **Remote play says when a match is over.** `run_external_bot` logs one line when a match
@@ -81,6 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A seat taken over while `decide()` runs is not taken back.** When an answer cannot be
+  sent, the SDK first reads what the server sent meanwhile.
 - **`run_conformance_checks` plays messages with the fields a match has.** The seat
   that acted was inside the `details` of `turn_result`; the server sends it on the
   message itself. All its messages have the fields of the protocol documents now, `pot`
@@ -674,6 +683,7 @@ and
 
 Apache-2.0.
 
+[0.8.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.8.0
 [0.7.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.7.0
 [0.6.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.6.0
 [0.5.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/rust-v0.5.1

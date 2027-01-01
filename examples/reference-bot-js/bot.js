@@ -22,7 +22,8 @@
  * the bot itself is competitive.
  *
  * If you're starting your own bot, scaffold one with
- * `chipzen-sdk init <name>` instead — that gives you a thin starter
+ * `npx -p @chipzen-ai/bot chipzen-sdk init <name> --template poker` instead
+ * (up to 0.8.1, leave out `--template poker`) — that gives you a thin starter
  * with the IP-protected Bun-compile Dockerfile.
  *
  * Environment:
