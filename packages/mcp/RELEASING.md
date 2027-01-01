@@ -99,11 +99,6 @@ configured them for that package, no new environment is needed here.)
      previous version.
 
    All three must agree with the tag you push in step 3.
-
-   **After the next `chipzen-bot` release, not before it:** with
-   `chipzen-bot` 0.10.0 the server starts, but challenges pushed to the agent do not
-   reach it. Raise the `chipzen-bot` floor in `pyproject.toml` to that release in the
-   same PR.
 2. **Verify locally**:
    ```bash
    cd packages/mcp
@@ -111,7 +106,9 @@ configured them for that package, no new environment is needed here.)
    python -m build
    ls dist/  # expect chipzen_mcp-X.Y.Z.tar.gz + .whl
    ```
-3. **Tag the release** (after merging the version-bump PR to `main`):
+3. **Tag the release** (after merging the version-bump PR to `main`). If
+   [`pyproject.toml`](pyproject.toml) needs a new `chipzen-bot`, publish that one to
+   PyPI first; until then nobody can install this package:
    ```bash
    git checkout main
    git pull
