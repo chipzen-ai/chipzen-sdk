@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The README, the quickstart and the tool texts give the decision clock as 5 seconds
   in every poker match.
+- **Your agent has more of its poker clock.** This server stopped waiting for `act` 1.5
+  seconds before the match's limit, and now stops half a second before it, as in chess.
+  In a match with 5 seconds per decision, an agent gets 4.5 seconds instead of 3.5.
+
+### Fixed
+
+- After this server restarted in the middle of a poker match, it assumed 30 seconds per
+  decision, also where the match gives 5, and missed the turn. It assumes 5 now.
 
 ## [0.4.0] — 2027-01-01
 
