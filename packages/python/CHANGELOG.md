@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A chess engine that leaves a process running no longer blocks the bot.** If such an
+  engine was not ready after ten seconds, or had to be restarted, `UciBridgeBot` waited
+  for the other process to end, so the bot could hang before it connected.
+
 ## [0.11.0] — 2027-01-01
 
 Minor release. Before you upgrade: `run_external_bot` raises `ValueError` for a bot id that
