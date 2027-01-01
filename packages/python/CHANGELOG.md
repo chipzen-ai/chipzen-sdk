@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.11.0] — not released yet
+## [0.11.0] — 2027-01-01
 
 Minor release. Before you upgrade: `run_external_bot` raises `ValueError` for a bot id that
 is not a UUID; a poker `decide()` that returns something other than an `Action` is folded;

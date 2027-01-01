@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.0] — not released yet
+## [0.8.0] — 2027-01-01
 
 Released with `chipzen-bot` 0.8.0, which it requires. It needs Rust 1.88. `validate` can fail a
 bot that passed before, and `--package-check` ends with exit code 1 when it cannot run. In the

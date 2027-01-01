@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.0] — not released yet
+## [0.8.0] — 2027-01-01
 
 Minor release (pre-1.0). Before you upgrade: it needs Rust 1.88; `ActionKind` can no longer be
 cast with `as`; `run_bot` returns `Error::RetriesExhausted` where it returned `Ok(None)` after a
