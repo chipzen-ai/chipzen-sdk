@@ -188,4 +188,5 @@ The Big Bad Bots pin is in two files that a test keeps equal:
 [`starters/bigbadbots/rusher/Cargo.toml`](starters/bigbadbots/rusher/Cargo.toml) and
 [`chipzen-sdk/src/templates/bigbadbots/manifest.toml`](chipzen-sdk/src/templates/bigbadbots/manifest.toml).
 The published CLI writes the second one into new projects, so move both straight to the
-new minor in the bump PR.
+new minor in the bump PR. Until that version is on crates.io, the "Big Bad Bots Rust
+starter image" CI job builds the starter with the commit's own SDK.

@@ -665,6 +665,8 @@ one challenge at a time. A panic counts as `None`.
   the lobby, or the platform refuses the challenge and your bot never hears of it.
   Every other game needs no entry there, so a list without `poker` still gets poker
   challenges. Your bot must also have the game in its supported game types (§2.8).
+  **Remote play for chess, Fog of War and Big Bad Bots is not open yet**, so a remote
+  bot gets no matches in them. The examples here show how it works once it opens.
   - Python: `ChessBot`, `FogOfWarBot`, `BigBadBotsBot` and a `{game_type: bot}`
     mapping list their games by themselves. Otherwise pass
     `run_external_bot(..., supported_games=["poker", "chess"])`, which replaces that

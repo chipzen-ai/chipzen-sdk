@@ -84,8 +84,8 @@ agent's work.
   another bot, 10000 ms against a human; remote External API bots get 5000 ms
   ([`DEV-MANUAL.md` §6.2](DEV-MANUAL.md#62-decision-timeout-by-match-type)).
   The budget covers the network hop, SDK queue drain, and your `decide()` body.
-  Blow it and the server safe-defaults to fold — the bot looks like it's
-  playing badly when it's actually timing out.
+  Blow it and the server plays `check` if that is legal, else `fold`: the bot
+  looks like it's playing badly when it's actually timing out.
 - **Start fast.** Upload review gives your bot 60 s to start, connect and play a
   short test match. A real match waits 90 s for it to connect, container launch
   included; a bot that is late does not play

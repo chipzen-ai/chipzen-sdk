@@ -645,7 +645,7 @@ Key rules:
 2. **Always pick from `valid_actions`.** Never invent actions, never assume a particular set. The server is authoritative.
 3. **One `turn_action` per `turn_request`.** Don't pre-emptively submit. Wait for the prompt.
 4. **`pong` only in response to `ping`.** Never send `pong` proactively.
-5. **Catch your own exceptions.** A crash in `decide()` becomes a timeout (auto-fold) on the server side and a `bot_decision_timeout` entry in `bot_errors` (section 5). Wrap your strategy code in `try/except` and fall back to `check`/`fold`.
+5. **Catch your own exceptions.** A crash in `decide()` becomes a timeout on the server side (it plays `check` if legal, else `fold`) and a `bot_decision_timeout` entry in `bot_errors` (section 5). Wrap your strategy code in `try/except` and fall back to `check`/`fold`.
 
 ## See also
 
