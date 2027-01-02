@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A remote chess or Fog of War bot keeps 400 ms for the way of its answer, not 150**
+  (`send_margin_ms`). From far away an answer takes longer than 150 ms, so a bot that used
+  its whole clock could lose on time. Measured there and back: about 150 ms from the Middle
+  East, 250 ms from South-East Asia, now and then 400 ms. A bot that sets `send_margin_ms`
+  itself keeps its value, and an uploaded bot stays at 150 ms.
+
 ## [0.11.0] — 2027-01-01
 
 Minor release. Before you upgrade: `run_external_bot` raises `ValueError` for a bot id that

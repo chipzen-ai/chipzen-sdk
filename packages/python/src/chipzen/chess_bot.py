@@ -46,6 +46,20 @@ from chipzen.replaced import ReplacedAnswers
 logger = logging.getLogger("chipzen")
 
 
+#: ``send_margin_ms`` of a remote bot that doesn't set its own. A remote bot's answer
+#: travels over the internet: measured, 150 ms there and back from the Middle East and
+#: 250 ms from South-East Asia, now and then 400.
+REMOTE_SEND_MARGIN_MS = 400
+
+
+def use_remote_send_margin(bot: ChipzenBot) -> None:
+    """Give *bot* :data:`REMOTE_SEND_MARGIN_MS`, unless its class or the bot itself sets one."""
+    if not isinstance(bot, MoveListBot) or "send_margin_ms" in vars(bot):
+        return
+    if next(c for c in type(bot).__mro__ if "send_margin_ms" in vars(c)) is MoveListBot:
+        bot.send_margin_ms = REMOTE_SEND_MARGIN_MS
+
+
 class MoveListBot(ChipzenBot):
     """The shared base of :class:`ChessBot` and :class:`chipzen.FogOfWarBot`.
 
@@ -63,6 +77,7 @@ class MoveListBot(ChipzenBot):
     #: How long before ``timeout_ms`` the SDK stops waiting for
     #: :meth:`choose_move` and sends the fallback. It covers the time the
     #: answer spends in transit, which the platform counts against the clock.
+    #: A remote bot that leaves this alone gets :data:`REMOTE_SEND_MARGIN_MS`.
     send_margin_ms: int = 150
 
     #: The match's ``match_start.game_config``, parsed by the default

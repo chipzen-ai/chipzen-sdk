@@ -247,7 +247,7 @@ class _AnswerClock:
         while one of your hooks blocks the SDK is only seen after the hook, and
         the value is then too high by that wait.
 
-        The bot's ``send_margin_ms`` (150 by default) **is** in it: the SDK
+        The bot's ``send_margin_ms`` (150 by default, 400 in a remote bot) **is** in it: the SDK
         stops waiting for ``choose_move`` when that much is left, and sends the
         fallback move. So stop a search well above ``send_margin_ms``, not at 0.
         To keep your bank, stop above ``clock.my_bank_ms + send_margin_ms``.
