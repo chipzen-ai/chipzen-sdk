@@ -160,7 +160,7 @@ shows `clock.window_ms`, your bank (`my_bank_ms`) and your opponent's
   connecting; anything still loading when the first request arrives is
   charged to that move.
 - `ChessBot.send_margin_ms` (default 150 ms, at least 50 ms) is that margin. In a remote
-  bot (`run_external_bot`) it is 400 ms, in releases after `chipzen-bot` 0.11.0, unless you
+  bot (`run_external_bot`) it is 400 ms (from `chipzen-bot` 0.11.1), unless you
   set it yourself: `send_margin_ms = 250` in your class. The SDK stops
   waiting for `choose_move` `send_margin_ms` before `timeout_ms` runs out and
   sends `fallback_move(state)` (the first legal move unless you override it),

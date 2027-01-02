@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] — 2027-01-02
+
+One change, for remote chess and Fog of War bots. Upgrade with `pip install -U chipzen-bot`.
+
 ### Changed
 
 - **A remote chess or Fog of War bot keeps 400 ms for the way of its answer, not 150**
@@ -1096,6 +1100,7 @@ debugging at the wire level:
 Apache-2.0 (changed from MIT in earlier internal builds — aligns with
 the chipzen-sdk repo's root LICENSE).
 
+[0.11.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.11.1
 [0.11.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.11.0
 [0.10.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.10.0
 [0.9.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.9.0
