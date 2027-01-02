@@ -119,6 +119,11 @@ jobs:
         run: mypy src/
       - name: Test
         run: pytest -q --cov=chipzen_mcp --cov-report=term-missing --cov-fail-under=85
+      - name: Start and stop on the oldest allowed mcp
+        run: |
+          oldest=$(sed -n 's/^ *"mcp>=\([0-9.]*\),.*/\1/p' pyproject.toml)
+          pip install "mcp==$oldest"
+          pytest -q tests/test_transport.py
 
   python-wheel-smoke:
     # The release workflow publishes a WHEEL, but the rest of CI only ever
@@ -581,11 +586,10 @@ jobs:
     # The Rust Big Bad Bots starter (issue #155), checked as the JavaScript one
     # above: a short match against the compiled bot, by the same script.
     #
-    # Unlike the other starters' images it is built with the SDK of the commit
-    # under test, not the published one: crates.io has no chipzen-bot with Big
-    # Bad Bots until the release after 0.7.0. The packaged crate goes under
-    # src/, which the Dockerfile copies, and the manifest is pointed at it. Once
-    # that release is out, drop that step to check what a user gets.
+    # It is built with the published SDK, as a user builds it. Only in a PR that
+    # raises the pin to a version crates.io doesn't have yet is it built with the
+    # SDK of the commit: the packaged crate goes under src/, which the
+    # Dockerfile copies, and the manifest is pointed at it.
     name: Big Bad Bots Rust starter image (rusher)
     runs-on: ubuntu-latest
     env:
@@ -607,9 +611,17 @@ jobs:
           pnpm build
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal --no-self-update
-      - name: Copy the starter, with this commit's SDK
+      - name: Copy the starter, with this commit's SDK if the pinned one isn't published
         run: |
           cp -r packages/rust/starters/bigbadbots/rusher "$STARTER_DIR"
+          if said=$(cargo generate-lockfile --manifest-path "$STARTER_DIR/Cargo.toml" 2>&1); then
+            rm "$STARTER_DIR/Cargo.lock"
+            echo "The pinned chipzen-bot is published."
+            exit 0
+          fi
+          echo "$said"
+          # Any other error, such as no network, is a failure.
+          grep -q 'failed to select a version for the requirement `chipzen-bot' <<< "$said"
           cargo package --manifest-path packages/rust/Cargo.toml -p chipzen-bot --no-verify --allow-dirty --quiet
           mkdir "$STARTER_DIR/src/chipzen-bot"
           tar -xzf packages/rust/target/package/chipzen-bot-*.crate \

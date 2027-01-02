@@ -15,8 +15,9 @@ The wrapper:
    ``chipzen.toml``.
 3. Dynamically imports the user's bot module from a filesystem path
    using :func:`importlib.util.spec_from_file_location`, with the bot's
-   folder first on ``sys.path``, as ``python bot.py`` has it. The dev
-   doesn't have to fight ``PYTHONPATH`` or build a package.
+   folder on ``sys.path``, last, so an installed or standard module with
+   the same name wins over a file there. The dev doesn't have to fight
+   ``PYTHONPATH`` or build a package.
 4. Discovers the :class:`chipzen.Bot` subclass defined in that file
    (single subclass auto-selected; multiple subclasses require
    ``--bot-class <name>``).

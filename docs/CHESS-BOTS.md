@@ -167,8 +167,8 @@ shows `clock.window_ms`, your bank (`my_bank_ms`) and your opponent's
   so a slow bot still moves. While that late `choose_move` is still running,
   later requests get the fallback directly.
 - `state.time_left_ms()` is what is left of the window and your bank together, right
-  now, counted from when the SDK received the request (chess and Fog of War, in
-  releases after `chipzen-bot` 0.10.0). **The send margin is included**: the SDK sends
+  now, counted from when the SDK received the request (chess and Fog of War, from
+  `chipzen-bot` 0.11.0). **The send margin is included**: the SDK sends
   the fallback move when `send_margin_ms` is left, so a search has to stop above that.
   The time your answer spends on the network is not known to it either.
 - Your process keeps running between requests, so thinking on the opponent's
@@ -287,7 +287,7 @@ changes `/bot/engine/net.nnue` to a Windows path otherwise. PowerShell needs not
 | `--no-build` | Stop when the bot folder is ready, to change `bot.py` first. Needs no Docker, and does not run the engine. |
 | `--force` | Replace the files an earlier `chess-pack` wrote, with any changes you made to them. Your other files stay. |
 
-`chess-pack` is in `chipzen-bot` from 0.10.0, `--clock-times` from the release after it.
+`chess-pack` is in `chipzen-bot` from 0.10.0, `--clock-times` from 0.11.0.
 
 Both starters are in [`packages/python/starters/chess/`](../packages/python/starters/chess/).
 

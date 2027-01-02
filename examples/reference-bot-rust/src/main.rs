@@ -22,7 +22,8 @@
 //! the bot itself is competitive.
 //!
 //! If you're starting your own bot, scaffold one with
-//! `chipzen-sdk init <name>` instead — that gives you a thin starter
+//! `chipzen-sdk init <name> --template poker` instead (up to 0.7.0, leave out
+//! `--template poker`) — that gives you a thin starter
 //! with the IP-protected `cargo build --release` Dockerfile.
 
 use chipzen_bot::{run_bot, Action, Bot, Card, GameState, RunBotOptions};

@@ -22,8 +22,9 @@ shows off everything the protocol exposes:
 pot odds, and has no draw recognition. The point of this file is to
 show that the SDK can carry real strategy state cleanly, not to win
 matches. If you're starting your own bot, run
-`chipzen-sdk init <name>` instead — that gives you a thin scaffold
-with the IP-protected Bun-compile Dockerfile.
+`npx -p @chipzen-ai/bot chipzen-sdk init <name> --template poker`
+instead (up to 0.8.1, leave out `--template poker`) — that gives you a
+thin scaffold with the IP-protected Bun-compile Dockerfile.
 
 The Python and Rust ports of this same logic live at
 [`../reference-bot/`](../reference-bot/) and
@@ -46,7 +47,7 @@ no Dockerfile of its own).
 
 ## Installing from npm
 
-This bot's `package.json` pulls `@chipzen-ai/bot ^0.8.0` straight from
+This bot's `package.json` pulls `@chipzen-ai/bot ^0.9.0` straight from
 the npm registry, so `npm install` above just works — the package is
 published at
 [npmjs.com/package/@chipzen-ai/bot](https://www.npmjs.com/package/@chipzen-ai/bot).

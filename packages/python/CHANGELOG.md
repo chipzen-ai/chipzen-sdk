@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   East, 250 ms from South-East Asia, now and then 400 ms. A bot that sets `send_margin_ms`
   itself keeps its value, and an uploaded bot stays at 150 ms.
 
+## [0.11.0] — 2027-01-01
+
+Minor release. Before you upgrade: `run_external_bot` raises `ValueError` for a bot id that
+is not a UUID; a poker `decide()` that returns something other than an `Action` is folded;
+`validate` can fail a bot that passed before (three players, a crash in `decide()`, an engine
+that misses more than half of its moves); `validate --package-check` ends with exit code 1
+when it cannot run. Upgrade with `pip install -U chipzen-bot`.
+
 ### Fixed
 
 - **`validate` no longer counts files that do not get into the image** towards the 250 MB
@@ -1088,6 +1096,8 @@ debugging at the wire level:
 Apache-2.0 (changed from MIT in earlier internal builds — aligns with
 the chipzen-sdk repo's root LICENSE).
 
+[0.11.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.11.0
+[0.10.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.10.0
 [0.9.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.9.0
 [0.8.1]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.8.1
 [0.8.0]: https://github.com/chipzen-ai/chipzen-sdk/releases/tag/python-v0.8.0

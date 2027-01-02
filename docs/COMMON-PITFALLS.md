@@ -47,7 +47,7 @@
 
 ## Table of contents
 
-1. [`decide()` exceeds the 5000 ms budget — auto-fold + ELO loss](#1-decide-exceeds-the-5000-ms-budget--auto-fold--elo-loss)
+1. [`decide()` exceeds the 5000 ms budget — auto check/fold + ELO loss](#1-decide-exceeds-the-5000-ms-budget--auto-checkfold--elo-loss)
 2. [Card encoding mismatch (`As` vs `AS` vs `A♠`)](#2-card-encoding-mismatch-as-vs-as-vs-a)
 3. [Hand-evaluator format mismatch — pluggable evaluators don't match the wire format](#3-hand-evaluator-format-mismatch--pluggable-evaluators-dont-match-the-wire-format)
 4. [Missing or stale `request_id` echo — every action gets rejected](#4-missing-or-stale-request_id-echo--every-action-gets-rejected)
@@ -83,7 +83,7 @@
 
 ---
 
-## 1. `decide()` exceeds the 5000 ms budget — auto-fold + ELO loss
+## 1. `decide()` exceeds the 5000 ms budget — auto check/fold + ELO loss
 
 **Symptom.**
 
@@ -521,7 +521,7 @@ legal sets didn't even intersect.
 - Container exits with code 1 after a brief network hiccup.
 - API log: `bot_connector_disconnected_midmatch` for your participant.
 - The match's `bot_errors` list: `reason=bot_connector_disconnected_midmatch`.
-- Match completes with one bot eliminated by auto-fold for every
+- Match completes with one bot eliminated by automatic checks and folds for every
   post-disconnect hand — exactly the silent-fold-cascade pattern from
   CZ issue 1682.
 
@@ -531,8 +531,8 @@ WebSocket connections drop. Container networking glitches; the server
 restarts a stuck task; a TCP keepalive expires under an idle proxy. Most
 naive raw-WebSocket clients propagate the disconnect as a hard
 exception, the bot's `main` exits, and the container terminates — the
-match runner classifies the disconnect as a forfeit and auto-folds the
-seat for every subsequent action.
+match runner then plays the seat's turns itself: `check` if legal, else
+`fold`, for every subsequent action.
 
 The Python, JavaScript and Rust SDKs (`run_bot`, `runBot`) handle this for
 you: they reconnect with exponential backoff (5 attempts by default,
@@ -631,7 +631,7 @@ Key points:
   stack) and then never sends another action.
 - API log: `bot_decision_timeout` on the *next* hand that doesn't
   arrive.
-- Match status: `completed` after the auto-fold timeout streak trips,
+- Match status: `completed` after the streak of automatic actions trips,
   with the *winner* of the elimination hand showing as the
   `BOT_UNRESPONSIVE` side.
 
@@ -1455,8 +1455,8 @@ runs out. A match has many more ticks, so take the warning seriously. Override
 **Fix.** Move setup into `on_match_start()` (call `super()` first): build
 lookup tables from `state.rules` once. Keep `act()` to arithmetic over the
 state, with no I/O, no model loading and no per-tick logging. If you search,
-stop in time with `state.time_left_ms()` (releases after Python 0.10.0 and
-JavaScript 0.8.1). The pattern, and the clock:
+stop in time with `state.time_left_ms()` (from Python 0.11.0 and
+JavaScript 0.9.0). The pattern, and the clock:
 [`DEV-MANUAL.md` §10.3](DEV-MANUAL.md#103-the-per-tick-budget).
 
 ### 23. Overriding `on_match_start()` without calling `super()`

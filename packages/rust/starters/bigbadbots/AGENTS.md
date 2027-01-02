@@ -36,7 +36,7 @@ Needs Rust 1.88 or newer (run `rustup update`) and Docker. On Debian and Ubuntu 
 `init` created? Skip this.
 
 ```bash
-# Big Bad Bots is in chipzen-sdk and chipzen-bot from the release after 0.7.0.
+# Big Bad Bots is in chipzen-sdk and chipzen-bot from 0.8.0.
 cargo install chipzen-sdk
 chipzen-sdk init my-bot --template bigbadbots
 cd my-bot

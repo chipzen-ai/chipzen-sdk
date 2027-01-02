@@ -2,8 +2,8 @@
 
 Get from nothing to an uploaded Big Bad Bots bot, written in Rust.
 
-**You need the release after 0.7.0** of `chipzen-bot` and `chipzen-sdk`. Release
-0.7.0 and older have no Big Bad Bots support, and the commands below do not work
+**You need `chipzen-bot` and `chipzen-sdk` 0.8.0 or newer.** Release 0.7.0 and older
+have no Big Bad Bots support, and the commands below do not work
 with them.
 
 The game, the platform and the loop are the same in every language. This page has

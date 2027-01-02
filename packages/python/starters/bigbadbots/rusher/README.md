@@ -14,7 +14,7 @@ Create your own copy, change it, upload it.
 chipzen-sdk init my-bot --template bigbadbots
 ```
 
-The template is in `chipzen-bot` from the release after 0.10.0. With 0.10.0 or
+The template is in `chipzen-bot` from 0.11.0. With 0.10.0 or
 older, copy this folder from the SDK repo instead:
 
 ```bash

@@ -905,7 +905,7 @@ Reconnecting is only possible when the server `hello` listed `reconnect` in `cap
 
 ### 11.3 Reconnection Budget
 
-In the poker games each participant has a per-match budget of **3 reconnections**. In chess, Fog of War and Big Bad Bots a remote bot has 5, and an uploaded bot cannot reconnect. After the budget is exhausted, a dropped participant cannot come back. The match goes on without it and the auto-action policy plays its turns. In a two-player match, the game's own rule for missed turns decides it. At a larger table the seat plays on that way until its chips are gone.
+In the poker games each participant has a per-match budget of **3 reconnections**. In chess, Fog of War and Big Bad Bots a remote bot has 5, and an uploaded bot cannot reconnect. (Remote play for these three games is not open yet.) After the budget is exhausted, a dropped participant cannot come back. The match goes on without it and the auto-action policy plays its turns. In a two-player match, the game's own rule for missed turns decides it. At a larger table the seat plays on that way until its chips are gone.
 
 ---
 
